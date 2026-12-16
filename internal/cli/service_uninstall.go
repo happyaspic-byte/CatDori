@@ -57,7 +57,7 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 		return errors.New("expected an install.sh marker owned by this user")
 	}
 	data, err := instance.ReadPrivate(installed)
-	if err != nil || string(data) != "catdori-install-v1\n" {
+	if err != nil || string(data) != maintenance.InstallMarker {
 		return errors.New("not managed by install.sh; remove the binary via the original installation method")
 	}
 	installLock, err := maintenance.LockInstallation(exe)
@@ -133,8 +133,15 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 			return err
 		}
 		if len(names) == 0 {
-			if err := c.stop(ctx); err != nil {
+			stopped, err := c.stopHub(ctx)
+			if err != nil {
 				return err
+			}
+			if stopped {
+				tx = append(tx, func(ctx context.Context) error {
+					_, e := c.startHealth(ctx)
+					return e
+				})
 			}
 		} else {
 			for _, name := range []string{timerUnit, hubUnit} {
@@ -154,6 +161,14 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 			return err
 		}
 	}
+	use, err := maintenance.LockReplacement(exe)
+	if err != nil {
+		return err
+	}
+	if use == nil {
+		return errors.New("missing installation marker")
+	}
+	defer use.Unlock()
 	if len(names) > 0 {
 		for _, name := range []string{timerUnit, hubUnit} {
 			if prior[name].enabled {

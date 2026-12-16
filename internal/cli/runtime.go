@@ -18,6 +18,7 @@ import (
 
 	"github.com/happyaspic-byte/CatDori/internal/hub"
 	"github.com/happyaspic-byte/CatDori/internal/instance"
+	"github.com/happyaspic-byte/CatDori/internal/maintenance"
 	"github.com/happyaspic-byte/CatDori/internal/worker"
 )
 
@@ -90,6 +91,19 @@ func (c *client) serve(ctx context.Context) error {
 		return err
 	}
 	defer lock.Unlock()
+	// Release installation use before the instance lock. A completed stop
+	// can then immediately proceed to an update or uninstall.
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	use, err := maintenance.LockHub(exe)
+	if err != nil {
+		return err
+	}
+	if use != nil {
+		defer use.Unlock()
+	}
 	cfg, err := instance.Load(c.home)
 	if err != nil {
 		return err
@@ -191,27 +205,34 @@ func (c *client) startHealth(ctx context.Context) (json.RawMessage, error) {
 	}
 }
 func (c *client) stop(ctx context.Context) error {
+	_, err := c.stopHub(ctx)
+	return err
+}
+
+// stopHub reports whether this operation actually stopped a running hub.
+// Failed maintenance restores only services that were active beforehand.
+func (c *client) stopHub(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	if c.managed() {
-		return c.system(ctx, "stop")
+		return c.changeService(ctx, "stop")
 	}
 	if _, err := instance.Load(c.home); err != nil {
-		return err
+		return false, err
 	}
 	if lock, err := instance.Lock(c.home); err == nil {
-		return lock.Unlock()
+		return false, lock.Unlock()
 	}
 	if _, err := c.request(ctx, "POST", "shutdown", struct{}{}); err != nil {
-		return err
+		return false, err
 	}
 	for {
 		if lock, err := instance.Lock(c.home); err == nil {
-			return lock.Unlock()
+			return true, lock.Unlock()
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("shutdown timed out")
+			return false, errors.New("shutdown timed out")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

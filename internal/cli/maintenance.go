@@ -92,13 +92,14 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 		result["version"] = instance.Version
 		return c.emit(result)
 	}
+	var stopped bool
 	if restart {
 		// Skip an avoidable outage when the hub still owns work. The
 		// locked check below catches admissions racing this first read.
 		if err = maintenance.CheckIdle(ctx, c.home); err != nil {
 			return err
 		}
-		if err = c.stop(ctx); err != nil {
+		if stopped, err = c.stopHub(ctx); err != nil {
 			return err
 		}
 	}
@@ -114,7 +115,7 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 		return candidate.Apply(ctx)
 	}
 	err = apply(ctx, staged)
-	if restart {
+	if restart && (err == nil || stopped) {
 		after, statErr := os.Stat(exe)
 		startCtx, startCancel := context.WithTimeout(context.Background(), c.timeout)
 		defer startCancel()

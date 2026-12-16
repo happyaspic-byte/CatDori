@@ -82,6 +82,66 @@ func checkInstalled(t *testing.T, path, label string, data []byte) {
 	}
 }
 
+func TestInstallationUse(t *testing.T) {
+	exe, dir := updateInstallation(t, []byte("fixture"))
+	portable := func() {
+		t.Helper()
+		if l, err := LockHub(exe); err != nil || l != nil {
+			t.Fatalf("standalone startup acquired a lock or failed: %v, %v", l, err)
+		}
+	}
+	portable()
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("standalone startup created installation state")
+	}
+	writeUpdateFile(t, exe+".installed", []byte("other installer"), 0600)
+	portable()
+	writeUpdateFile(t, exe+".installed", []byte("catdori-install-v1\n"), 0600)
+	hub := func() func() {
+		t.Helper()
+		l, err := LockHub(exe)
+		if err != nil || l == nil {
+			t.Fatalf("acquire shared installation lock: %v", err)
+		}
+		return func() {
+			if err := l.Unlock(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first, second := hub(), hub()
+	first()
+	prepared, err := LockInstallation(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Unlock()
+	if _, err := LockReplacement(exe); err == nil {
+		t.Fatal("one live hub still holds the installation")
+	}
+	second()
+	change, err := LockReplacement(exe)
+	if err != nil || change == nil {
+		t.Fatalf("acquire exclusive installation lock: %v", err)
+	}
+	if _, err := LockHub(exe); err == nil {
+		t.Fatal("hub started during replacement")
+	}
+	if err := os.Remove(exe + ".installed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockHub(exe); err == nil {
+		t.Fatal("hub started during marker removal")
+	}
+	if err := change.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	portable() // A later standalone binary may reuse the installation path.
+	writeUpdateFile(t, exe+".installed", []byte("catdori-install-v1\n"), 0600)
+	restarted := hub() // Startup may overlap the preparation lock during restart.
+	restarted()
+}
+
 func TestUpdateAndRollback(t *testing.T) {
 	before, after := updateBuilds(t)
 	newDigest := updateSum(after)

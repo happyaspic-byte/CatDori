@@ -21,6 +21,8 @@ import (
 const (
 	updateLimit = 512 << 20
 	commandPath = "github.com/happyaspic-byte/CatDori/cmd/catdori"
+	// InstallMarker is the receipt written next to an install.sh binary.
+	InstallMarker = "catdori-install-v1\n"
 )
 
 type updateSource struct {
@@ -168,6 +170,21 @@ func LockInstallation(executable string) (*flock.Flock, error) {
 }
 
 func updateLock(path string) (*flock.Flock, error) {
+	l, err := installationLockFile(path, "lock")
+	if err != nil {
+		return nil, err
+	}
+	ok, err := l.TryLock()
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("another CatDori update or rollback is running")
+	}
+	return l, nil
+}
+
+func installationLockFile(path, name string) (*flock.Flock, error) {
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return nil, err
 	}
@@ -175,19 +192,80 @@ func updateLock(path string) (*flock.Flock, error) {
 	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("update directory must be private (0700) and not a link")
 	}
-	lock := filepath.Join(path, "lock")
+	lock := filepath.Join(path, name)
 	if st, err := os.Lstat(lock); err == nil && !st.Mode().IsRegular() {
 		return nil, errors.New("invalid update lock file")
 	} else if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	l := flock.New(lock)
-	ok, err := l.TryLock()
+	return flock.New(lock), nil
+}
+
+// LockHub shares an installed executable across homes for the lifetime of a
+// serving hub. A standalone binary does not require a writable installation.
+func LockHub(executable string) (*flock.Flock, error) {
+	return installationUse(executable, true)
+}
+
+// LockReplacement is separate from the update preparation lock. Hold it
+// only around replacement/removal, never while waiting for a hub to restart.
+func LockReplacement(executable string) (*flock.Flock, error) {
+	return installationUse(executable, false)
+}
+
+func installationUse(executable string, shared bool) (*flock.Flock, error) {
+	dir := installationState(executable)
+	path := executable + ".installed"
+	marker, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	installed := false
+	if err == nil && marker.Mode().IsRegular() && marker.Size() == int64(len(InstallMarker)) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		installed = string(data) == InstallMarker
+	}
+	if !installed {
+		// During removal the marker can disappear before the binary. An
+		// existing use lock must still be honored in that interval.
+		if _, e := os.Lstat(filepath.Join(dir, "running")); os.IsNotExist(e) {
+			return nil, nil
+		} else if e != nil {
+			return nil, e
+		}
+	}
+	before, err := os.Stat(executable)
+	if err != nil {
+		return nil, err
+	}
+	l, err := installationLockFile(dir, "running")
+	if err != nil {
+		return nil, err
+	}
+	try := l.TryLock
+	if shared {
+		try = l.TryRLock
+	}
+	ok, err := try()
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return nil, errors.New("another CatDori update or rollback is running")
+		if shared {
+			return nil, errors.New("installation maintenance in progress; retry startup after it finishes")
+		}
+		return nil, errors.New("another hub uses this installation; stop it with its own --home first")
+	}
+	if current, e := os.Stat(executable); e != nil || !os.SameFile(before, current) {
+		l.Unlock()
+		return nil, errors.New("installation changed while acquiring its use lock")
+	}
+	if !installed {
+		// A standalone binary can reuse the path after removal.
+		return nil, l.Unlock()
 	}
 	return l, nil
 }
@@ -427,6 +505,13 @@ func (p *PreparedUpdate) Apply(ctx context.Context) error {
 	}
 	if !p.Changed() {
 		return nil // A repeated install must retain the earlier rollback.
+	}
+	use, err := LockReplacement(p.executable)
+	if err != nil {
+		return err
+	}
+	if use != nil {
+		defer use.Unlock()
 	}
 	candidate, st, err := openUpdateFile(p.candidate)
 	if err != nil {

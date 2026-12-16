@@ -130,25 +130,31 @@ func (s userService) inspect(ctx context.Context, name string, registered bool) 
 }
 
 func (c *client) system(ctx context.Context, action string) error {
+	_, err := c.changeService(ctx, action)
+	return err
+}
+
+func (c *client) changeService(ctx context.Context, action string) (bool, error) {
 	s, err := c.service()
 	if err != nil {
-		return err
+		return false, err
 	}
 	r, receipt, err := s.registration()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if receipt == nil {
-		return errors.New("missing systemd registration")
+		return false, errors.New("missing systemd registration")
 	}
 	if _, err := s.readUnit(r, hubUnit); err != nil {
-		return err
+		return false, err
 	}
-	if _, err := s.inspect(ctx, hubUnit, true); err != nil {
-		return err
+	state, err := s.inspect(ctx, hubUnit, true)
+	if err != nil {
+		return false, err
 	}
 	_, err = systemctl(ctx, action, hubUnit)
-	return err
+	return state.active, err
 }
 
 // Undo actions run in reverse under a fresh timeout even if the initiating
@@ -163,7 +169,7 @@ func (tx *serviceChanges) finish(err *error) {
 	defer cancel()
 	for i := len(*tx) - 1; i >= 0; i-- {
 		if e := (*tx)[i](ctx); e != nil {
-			*err = errors.Join(*err, fmt.Errorf("systemd rollback: %w", e))
+			*err = errors.Join(*err, fmt.Errorf("service rollback: %w", e))
 		}
 	}
 }

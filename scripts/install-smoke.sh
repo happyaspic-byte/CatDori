@@ -6,8 +6,17 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 bin="$tmp/bin"
 export CATDORI_HOME="$tmp/private hub"
-trap 'if [[ -x "$bin/catdori" ]]; then "$bin/catdori" stop >/dev/null || :; fi; rm -rf -- "$tmp"' EXIT
+other="$tmp/second hub"
 name="catdori-$(go env GOHOSTOS)-$(go env GOHOSTARCH)"
+cleanup() {
+  for home in "$CATDORI_HOME" "$other"; do
+    if [[ -x "$tmp/$name" && -f "$home/control.json" ]]; then
+      "$tmp/$name" --home "$home" stop >/dev/null || :
+    fi
+  done
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
 go build -trimpath -o "$tmp/$name" -ldflags "-X github.com/happyaspic-byte/CatDori/internal/instance.Version=0.1.0-smoke" ./cmd/catdori
 go build -trimpath -o "$tmp/new" -ldflags "-X github.com/happyaspic-byte/CatDori/internal/instance.Version=0.2.0-smoke" ./cmd/catdori
 hash() {
@@ -24,8 +33,25 @@ install_local
 if install_local; then echo 'overwrote existing installation'; exit 1; fi
 export HOME="$tmp"
 export XDG_CONFIG_HOME="$tmp/.config"
-addr=$(node -e 'const s=require("net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log("127.0.0.1:"+s.address().port);s.close()})')
+address() {
+  node -e 'const s=require("net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log("127.0.0.1:"+s.address().port);s.close()})'
+}
 client() { "$bin/catdori" "$@"; }
+second() { client --home "$other" "$@"; }
+reject_shared_change() {
+  local before version
+  before=$(second health --json)
+  version=$(client version)
+  if client --json "$@" >"$tmp/out" 2>"$tmp/err"; then
+    echo "changed an installation used by another hub: $1"
+    exit 1
+  fi
+  test ! -s "$tmp/out"
+  grep -F 'another hub' "$tmp/err"
+  test -s "$bin/catdori.installed"
+  test "$(client version)" = "$version"
+  test "$(second health --json)" = "$before"
+}
 test "$(client version)" = 0.1.0-smoke
 if client uninstall; then echo 'uninstalled without confirmation'; exit 1; fi
 client uninstall --yes
@@ -33,9 +59,24 @@ test ! -e "$bin/catdori"
 test ! -e "$bin/catdori.installed"
 test ! -e "$CATDORI_HOME"
 install_local
-client setup --listen "$addr" --omp "$tmp/no-local-omp" --yes
+second setup --listen "$(address)" --omp "$tmp/no-local-omp" --yes
+second start
+reject_shared_change uninstall --yes
+test ! -e "$CATDORI_HOME"
+client setup --listen "$(address)" --omp "$tmp/no-local-omp" --yes
+reject_shared_change uninstall --yes
+reject_shared_change update --file "$tmp/new" --sha256 "$(hash "$tmp/new")"
+reject_shared_change update --restart --file "$tmp/new" --sha256 "$(hash "$tmp/new")"
+if client health; then echo 'started a previously stopped hub on failure'; exit 1; fi
 client start
+started=$(client health --json)
+client update --restart --json --file "$bin/catdori" --sha256 "$(hash "$bin/catdori")" | grep -F '"changed":false'
+test "$(client health --json)" = "$started"
+reject_shared_change uninstall --yes
 client health
+reject_shared_change update --restart --file "$tmp/new" --sha256 "$(hash "$tmp/new")"
+client health
+second stop
 if client project add accidental-local "$tmp/projects" --remote-only; then
   echo 'registered a local directory despite --remote-only'
   exit 1
@@ -70,6 +111,13 @@ check_change() {
 client update --json --restart --file "$tmp/new" --sha256 "$(hash "$tmp/new")" | check_change update 0.2.0-smoke
 test "$(client version)" = 0.2.0-smoke
 client health --json | grep -F '0.2.0-smoke'
+second start
+reject_shared_change rollback --restart
+client health --json | grep -F '0.2.0-smoke'
+client stop
+reject_shared_change rollback
+client start
+second stop
 record="$bin/.catdori.updates/$(hash "$bin/catdori").rollback"
 cp "$record" "$tmp/valid.rollback"
 printf 'interrupted' > "$record"
