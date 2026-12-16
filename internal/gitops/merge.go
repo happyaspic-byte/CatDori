@@ -1,0 +1,122 @@
+package gitops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+func (gate Gate) evidence() error {
+	author, reviewer := strings.TrimSpace(gate.Author), strings.TrimSpace(gate.Reviewer)
+	switch {
+	case !gate.Enabled:
+		return errors.New("automatic merge is disabled")
+	case !validSHA(gate.SHA) || !managedBranch(gate.Branch):
+		return errors.New("missing tested task identity")
+	case gate.TestSHA != gate.SHA || gate.ReviewSHA != gate.SHA:
+		return errors.New("missing or stale test and independent review evidence")
+	case author == "" || reviewer == "" || strings.EqualFold(author, reviewer):
+		return errors.New("independent reviewer required")
+	}
+	return nil
+}
+
+// Check is a local explanation of the merge decision. Merge repeats it on
+// fresh API data and lets GitHub enforce repository protections.
+func (gate Gate) Check(p Pull) error {
+	if err := gate.evidence(); err != nil {
+		return err
+	}
+	switch {
+	case p.Number <= 0 || p.SHA != gate.SHA || p.Branch != gate.Branch ||
+		!validBranch(gate.Base) || p.Base != gate.Base || !validSHA(p.BaseSHA) || p.Base == p.Branch:
+		return errors.New("pull request does not match the tested branch, target and SHA")
+	case p.State != "open" || p.Draft || p.Merged:
+		return errors.New("pull request must be open and ready for review")
+	case p.Review != "none" && p.Review != "approved":
+		return errors.New("GitHub review is incomplete or requests changes")
+	case p.CI != "success" || summarize(p.Checks) != "success":
+		return errors.New("CI has not passed")
+	case !p.Mergeable:
+		return errors.New("GitHub has not confirmed a clean, mergeable pull request")
+	}
+	for _, required := range gate.RequiredChecks {
+		found := false
+		for _, check := range p.Checks {
+			if check.Name == required && required != "" {
+				if check.State != "success" {
+					return fmt.Errorf("required check %q did not pass", required)
+				}
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("required check %q missing", required)
+		}
+	}
+	return nil
+}
+
+// Merge requests a regular merge commit with the exact approved head SHA.
+// It never modifies repository rules, retries a write, or requests a bypass.
+// The caller can distinguish an ambiguous result by reconciling with Status.
+func (g GitHub) Merge(ctx context.Context, repo string, number int, gate Gate) (string, error) {
+	if err := gate.evidence(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(g.Token) == "" {
+		return "", errors.New("a GitHub token is required for merges")
+	}
+	base, err := g.base(ctx, repo, gate.Base)
+	if err != nil {
+		return "", err
+	}
+	gate.Base = base
+	p, err := g.Status(ctx, repo, number)
+	if err != nil {
+		return "", err
+	}
+	if err := gate.Check(p); err != nil {
+		return "", err
+	}
+	var comparison struct {
+		State    string `json:"status"`
+		Behind   *int   `json:"behind_by"`
+		Ancestor struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := g.get(ctx, repo, "/compare/"+p.BaseSHA+"..."+p.SHA+"?per_page=1", &comparison); err != nil {
+		return "", err
+	}
+	if comparison.State != "ahead" || comparison.Behind == nil || *comparison.Behind != 0 || comparison.Ancestor.SHA != p.BaseSHA {
+		return "", errors.New("target branch is not included in the tested head, update and reverify")
+	}
+	last, err := g.pull(ctx, repo, number)
+	if err != nil {
+		return "", err
+	}
+	if !p.sameRevision(last) || !last.Mergeable || last.Draft {
+		return "", errors.New("pull request changed before merge")
+	}
+	var answer struct {
+		Merged bool   `json:"merged"`
+		SHA    string `json:"sha"`
+	}
+	path := fmt.Sprintf("/pulls/%d/merge", number)
+	payload := map[string]string{"sha": gate.SHA, "merge_method": "merge"}
+	if err := g.request(ctx, http.MethodPut, repo, path, payload, &answer); err != nil {
+		return "", err
+	}
+	if !answer.Merged || !validSHA(answer.SHA) {
+		return "", errors.New("GitHub did not confirm merge")
+	}
+	confirmed, err := g.pull(ctx, repo, number)
+	if err != nil || !confirmed.Merged || confirmed.SHA != gate.SHA || confirmed.Branch != gate.Branch ||
+		confirmed.Base != gate.Base || confirmed.MergeSHA != answer.SHA {
+		return "", errors.New("merge outcome uncertain; reconcile pull request before proceeding")
+	}
+	return answer.SHA, nil
+}

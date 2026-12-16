@@ -1,0 +1,136 @@
+package omp
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+)
+
+func collectingTurn() (*turn, *[]Event) {
+	events := []Event{}
+	tr := &turn{
+		runtime: &runtime{prefix: "catdori:fixture:"}, requestID: "request",
+		inbox: make(chan Control), dialogs: map[string]dialog{},
+		emit: func(e Event) error { events = append(events, e); return nil },
+	}
+	return tr, &events
+}
+
+func TestPromptBoundary(t *testing.T) {
+	base := Request{Dir: t.TempDir(), SessionDir: t.TempDir(), SessionID: "my-agent", Prompt: "task", Model: "gateway/vendor/id"}
+	image := Image{MimeType: "image/png", Data: testPNG}
+	r := base
+	r.Images = []Image{image}
+	cmd, err := prompt(r)
+	if err != nil || cmd.Message != base.Prompt || len(cmd.Images) != 1 || cmd.Images[0].Data != image.Data {
+		t.Fatalf("unexpected prompt: %v", err)
+	}
+	for name, mutate := range map[string]func(*Request){
+		"directory":        func(r *Request) { r.Dir = "relative" },
+		"sessions":         func(r *Request) { r.SessionDir = "relative" },
+		"session id":       func(r *Request) { r.SessionID = "" },
+		"extension":        func(r *Request) { r.SuperkitPath = "relative" },
+		"approval":         func(r *Request) { r.ApprovalMode = "trust" },
+		"limit":            func(r *Request) { r.MaxCost = math.NaN() },
+		"agents":           func(r *Request) { r.MaxAgents = -1 },
+		"model flag":       func(r *Request) { r.Model = "--agent-dir" },
+		"model whitespace": func(r *Request) { r.Model = "gateway/other id" },
+		"thinking":         func(r *Request) { r.Thinking = "unknown" },
+		"workflow":         func(r *Request) { r.Workflow = "imaginary" },
+		"review":           func(r *Request) { r.ReadOnly = true; r.Workflow = "workflowz" },
+		"empty":            func(r *Request) { r.Prompt = "\t\n" },
+		"slash":            func(r *Request) { r.Prompt = "  /session" },
+		"shell":            func(r *Request) { r.Prompt = "\t !!false" },
+		"escaped too long": func(r *Request) { r.Prompt = strings.Repeat("<", 1<<19) },
+		"oversized image":  func(r *Request) { r.Images = []Image{{MimeType: "image/png", Data: strings.Repeat("A", 1<<20)}} },
+		"image mime":       func(r *Request) { r.Images = []Image{{MimeType: "image/jpeg", Data: testPNG}} },
+		"image payload":    func(r *Request) { r.Images = []Image{{MimeType: "image/png", Data: "not.base64"}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := base
+			mutate(&v)
+			if _, err := prompt(v); err == nil {
+				t.Fatal("accepted invalid request")
+			}
+		})
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	allowed := []string{"PATH=/bin", "PI_CODING_AGENT_DIR=/profile", "GATEWAY_API_KEY=test", "OMP_PROFILE=my-profile"}
+	src := append(slices.Clone(allowed), "CATDORI_SECRET=x", "telegram_token=x", "DISCORD_TOKEN=x", "SLACK_TOKEN=x", "GIT_SSH=x", "GH_TOKEN=x", "GITHUB_TOKEN=x", "GITHUB_ENTERPRISE_TOKEN=x", "GH_ENTERPRISE_TOKEN=x")
+	if dst := Environment(src); !slices.Equal(dst, allowed) {
+		t.Fatal("runtime inherited control-plane configuration or lost provider settings")
+	}
+}
+
+func TestSessionIdentity(t *testing.T) {
+	id := sessionID("project/task1")
+	if id != sessionID(id) || id != sessionID("project/task1") || id == sessionID("project/task2") {
+		t.Fatal("session IDs must be stable, UUID-compatible and distinct")
+	}
+}
+
+func TestArguments(t *testing.T) {
+	dir := t.TempDir()
+	p := &runtime{scratch: dir}
+	args, err := p.args(Request{Dir: dir, SessionDir: filepath.Join(dir, "sessions"), SessionID: "stable", MaxAgents: 3, MaxCost: 0.3}, false)
+	if err != nil || !slices.Contains(args, "--extension") || !slices.Contains(args, "write") || !slices.Contains(args, "0.3") {
+		t.Fatalf("args=%v err=%v", args, err)
+	}
+	file, err := os.ReadFile(filepath.Join(dir, "observer.ts"))
+	if err != nil || p.prefix == "" || !strings.Contains(string(file), p.prefix) || strings.Contains(string(file), "__RUN_NONCE__") {
+		t.Fatal("observer not scoped to this process")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "limits.yml"))
+	if err != nil || !strings.Contains(string(data), "maxConcurrency: 3") {
+		t.Fatal("missing task cap")
+	}
+	reviewer := &runtime{scratch: t.TempDir()}
+	args, err = reviewer.args(Request{ReadOnly: true, SuperkitPath: dir, ApprovalMode: "yolo"}, true)
+	if err != nil || reviewer.prefix != "" || slices.Contains(args, "--extension") || !slices.Contains(args, "read,grep,glob") || !slices.Contains(args, "always-ask") || !slices.Contains(args, "--no-session") {
+		t.Fatalf("unexpected review arguments: %v %v", args, err)
+	}
+}
+
+func TestDiagnosticBoundaries(t *testing.T) {
+	for _, msg := range []string{"No default model selected.", "No models available."} {
+		for i := 0; i <= len(msg); i++ {
+			var d startupDiagnostics
+			_, _ = d.Write([]byte("ignored private value " + msg[:i]))
+			_, _ = d.Write([]byte(msg[i:] + " private value"))
+			if !errors.Is(d.err, ErrNoModel) || strings.Contains(string(d.match), "private") {
+				t.Fatalf("unexpected diagnostic split at %d", i)
+			}
+		}
+	}
+	var d startupDiagnostics
+	_, _ = d.Write([]byte("private value"))
+	if d.err != nil || len(d.match) != 0 {
+		t.Fatal("unrecognized stderr should be discarded")
+	}
+}
+
+func TestCapabilitiesExcludeSensitiveFields(t *testing.T) {
+	m := rpc.ModelInfo{Provider: "proxy", ID: "test", BaseURL: "https://private.invalid", Headers: map[string]string{"Authorization": "private"}, ContextWindow: rpc.Ptr(int64(1000))}
+	rows := []rpc.ModelPickerRow{{ID: "test", Provider: "proxy", Thinking: []rpc.ConfiguredThinkingLevel{"auto", "low"}, Roles: []rpc.ModelPickerRole{{Role: "smol"}}}}
+	out := projectModels([]rpc.ModelInfo{m}, rows)
+	if len(out) != 1 || out[0].ContextWindow != 1000 || !slices.Equal(out[0].Thinking, []string{"auto", "low"}) || !slices.Equal(out[0].Roles, []string{"smol"}) {
+		t.Fatalf("bad model projection: %#v", out)
+	}
+	s := projectState(rpc.SessionState{Model: &m, ConfiguredThinkingLevel: rpc.Ptr(rpc.ConfiguredThinkingLevelAuto), ThinkingLevel: rpc.Ptr(rpc.ThinkingLevel("low")), ContextUsage: &rpc.ContextUsage{Tokens: 25, ContextWindow: 500, Percent: 5}, UsageLimit: &rpc.UsageLimitState{Value: rpc.UsageLimitLowPriority{ResetsAtSec: 1600000000}}})
+	if s.Model != "proxy/test" || s.Thinking != "low" || s.ConfiguredThinking != "auto" || s.ContextTokens != 25 || s.ContextWindow != 500 || s.ContextPercent != 5 || s.UsageLimit != "low_priority" || s.ResetsAt != 1600000000 {
+		t.Fatalf("bad state projection: %#v", s)
+	}
+	payload, err := json.Marshal([]any{out, s})
+	if err != nil || strings.Contains(string(payload), "private") {
+		t.Fatal("raw model secrets surfaced")
+	}
+}

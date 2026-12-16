@@ -33,7 +33,7 @@
 | `super-research workflowz` | Superkit, task, eval | `<omp-super-research-pointer>`와 `workflow-notice` |
 | `super-graph workflowz` | Superkit, task, eval | `<omp-super-graph-pointer>`와 `workflow-notice` |
 
-대조군으로 `--tools read,grep,glob`만 허용하고 `super-graph workflowz`를 실행했다. 그래프 포인터는 남았지만 `workflow-notice`가 사라졌다. 이 때문에 CatDori는 전문 포인터와 연결된 기본 키워드의 증거를 모두 요구한다. 도구 조건은 기본 키워드 공지가 생기는 최소 조건이다. 스킬 절차를 실제 수행하려면 파일 읽기, 작업에 필요한 쓰기 권한과 개별 도구가 추가로 필요할 수 있다. 이 실험은 활성화 여부를 검증했다. 모델이 실제로 연구 보고서를 만들거나 하위 에이전트를 호출했다는 뜻은 아니다.
+대조군으로 `--tools read,grep,glob`만 허용하고 `super-graph workflowz`를 실행했다. 그래프 포인터는 남았지만 `workflow-notice`가 사라졌다. 이 때문에 CatDori는 전문 포인터와 연결된 기본 키워드의 증거를 모두 요구한다. 이번 실험에서 super-plan, super-run, super-research에는 일반 SUPER 정책 블록도 함께 나타났으므로 이 세 모드에서는 해당 정책까지 확인한다. 도구 조건은 기본 키워드 공지가 생기는 최소 조건이다. 스킬 절차를 실제 수행하려면 파일 읽기, 작업에 필요한 쓰기 권한과 개별 도구가 추가로 필요할 수 있다. 이 실험은 활성화 여부를 검증했다. 모델이 실제로 연구 보고서를 만들거나 하위 에이전트를 호출했다는 뜻은 아니다.
 
 OMP 설치본 및 `packages/coding-agent/src/modes/magic-keywords.ts:88–136`에서 도구 조건을, `session/magic-keywords.ts`에서 소문자 단독 단어와 코드·마크업 제외 규칙을 확인했다. `session/model-controls.ts`의 `applyAutoThinkingLevel`은 자동 Thinking이 켜지고 해당 모델이 지원하는 경우 `ultrathink`를 최고 지원 수준으로 해석한다. 사용자가 지정한 고정 Thinking이나 추론 미지원 모델에서 최고 단계가 된다고 단정할 수 없다.
 

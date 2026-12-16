@@ -1,0 +1,435 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/happyaspic-byte/CatDori/internal/gitops"
+	"github.com/happyaspic-byte/CatDori/internal/omp"
+)
+
+// Exercise the same executable/argv boundary used by the CLI. The test
+// command records its worker PID once and blocks until explicitly released.
+func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "worker-agent":
+			if err := Agent(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			os.Exit(0)
+		case "check-task":
+			os.Exit(checkTask(os.Args[2:]))
+		}
+	}
+	os.Exit(m.Run())
+}
+
+func checkTask(args []string) int {
+	if len(args) != 2 {
+		return 2
+	}
+	f, err := os.OpenFile(args[0], os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return 3
+	}
+	_, err = fmt.Fprintln(f, os.Getppid())
+	if f.Close() != nil || err != nil {
+		return 4
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(args[1]); err == nil {
+			if string(data) == "ok" {
+				return 0
+			}
+			return 7
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return 8
+}
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tmp(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	return dir
+}
+
+func local(t testing.TB) Target {
+	t.Helper()
+	return Target{Root: tmp(t), StateDir: filepath.Join(tmp(t), "private data #1")}
+}
+
+func probe(t *testing.T, target Target) Target {
+	t.Helper()
+	h, err := Probe(t.Context(), target)
+	must(t, err)
+	if h.Identity == "" || h.OS == "" || h.Arch == "" || h.CPUs < 1 || h.DiskMB == 0 ||
+		h.RAMMB == 0 || h.FreeMB > h.RAMMB || h.CPU < 0 || h.CPU > 100 || h.Tools["git"] == "" {
+		t.Fatalf("incomplete sample: %+v", h)
+	}
+	target.Identity = h.Identity
+	return target
+}
+
+func open(t testing.TB, target Target) *ledger {
+	t.Helper()
+	conf, err := defaults(target)
+	must(t, err)
+	l, err := openLedger(t.Context(), conf.StateDir)
+	must(t, err)
+	t.Cleanup(func() { l.db.Close() })
+	return l
+}
+
+func TestIdentityScopeAndProtocol(t *testing.T) {
+	ctx := t.Context()
+	target := probe(t, local(t))
+	bad := target
+	bad.Identity = token()
+	if _, err := Probe(ctx, bad); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("unrecognized identity: %v", err)
+	}
+	_, err := Poll(ctx, target, "missing", 0)
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown attempt: %v", err)
+	}
+	j := Job{ID: "test", TaskID: "task", Dir: ".", Prompt: "message"}
+	for _, dir := range []string{"", "..", tmp(t)} {
+		j.Dir = dir
+		if _, err := Start(ctx, target, j); !errors.Is(err, ErrRejected) {
+			t.Fatalf("outside root accepted (%s): %v", dir, err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		must(t, os.Symlink(tmp(t), filepath.Join(target.Root, "escape")))
+		j.Dir = "escape"
+		if _, err := Start(ctx, target, j); !errors.Is(err, ErrRejected) {
+			t.Fatalf("symlink accepted: %v", err)
+		}
+	}
+	j.Dir = "."
+	j.ID = "../abc"
+	if _, err := Start(ctx, target, j); !errors.Is(err, ErrRejected) {
+		t.Fatalf("bad ID accepted: %v", err)
+	}
+	for _, host := range []string{"-oProxyCommand", "x y", "x@-h", "x@foo@bar", "user@foo:22", "x\ny", "host;echo"} {
+		if Validate(Target{Host: host, Root: "/tmp"}) == nil {
+			t.Fatalf("invalid SSH destination %q accepted", host)
+		}
+	}
+	for _, host := range []string{"name@alias", "127.0.0.1", "local-host", "user@::1"} {
+		must(t, Validate(Target{Host: host, Root: "/tmp"}))
+	}
+	for _, input := range []string{"", "{}", `{"version":2}`, `{"version":1,"foo":"x"}`, `{"version":1} {}`} {
+		var buf bytes.Buffer
+		if err := serve(strings.NewReader(input), &buf, ""); err == nil || buf.Len() != 0 {
+			t.Fatal("accepted malformed frame")
+		}
+	}
+	var buf bytes.Buffer
+	data, err := json.Marshal(request{Version: protocol, Op: "probe", Root: tmp(t)})
+	must(t, err)
+	must(t, serve(bytes.NewReader(data), &buf, target.Root))
+	var r response
+	must(t, decode(buf.Bytes(), &r))
+	if r.Error == "" {
+		t.Fatal("forced-command root bypassed")
+	}
+}
+
+func TestConcurrentFirstConnection(t *testing.T) {
+	target := local(t)
+	errs := make(chan error, 16)
+	ids := make(chan string, 16)
+	for range cap(ids) {
+		go func() {
+			conf, err := defaults(target)
+			if err != nil {
+				errs <- err
+				return
+			}
+			l, err := openLedger(t.Context(), conf.StateDir)
+			if err != nil {
+				errs <- err
+				return
+			}
+			ids <- l.identity
+			errs <- l.db.Close()
+		}()
+	}
+	for range cap(ids) {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	close(ids)
+	var id string
+	for next := range ids {
+		if next == "" || (id != "" && next != id) {
+			t.Fatal("worker identity did not persist")
+		}
+		id = next
+	}
+}
+
+func TestEventLedgerAndRetention(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	l := open(t, target)
+	j := Job{ID: "run1", TaskID: "task1", Session: "main", Dir: ".", Prompt: "hello"}
+	must(t, l.reserve(ctx, target, j))
+	retry := j
+	retry.Prompt = "changed"
+	if err := l.reserve(ctx, target, retry); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	retry.ID = "run2"
+	if err := l.reserve(ctx, target, retry); !errors.Is(err, ErrBusy) {
+		t.Fatal(err)
+	}
+	retry.TaskID = "task2"
+	if err := l.reserve(ctx, target, retry); !errors.Is(err, ErrBusy) {
+		t.Fatal(err)
+	}
+	_, err := l.db.Exec("UPDATE attempts SET state='running' WHERE id=?", j.ID)
+	must(t, err)
+	for i := range 260 {
+		must(t, l.appendEvent(ctx, j.ID, omp.Event{Kind: "assistant", Text: strconv.Itoa(i)}))
+	}
+	must(t, l.appendEvent(ctx, j.ID, omp.Event{Kind: "approval", ID: "dialog", Text: "allow?"}))
+	if l.ack(ctx, j.ID, 261) == nil {
+		t.Fatal("acked running job")
+	}
+	c := omp.Control{Kind: "answer", Approved: true, ID: "dialog"}
+	must(t, l.control(ctx, j.ID, c))
+	must(t, l.control(ctx, j.ID, c))
+	change := c
+	change.Approved = false
+	if err := l.control(ctx, j.ID, change); !errors.Is(err, ErrConflict) {
+		t.Fatal("changed answer accepted", err)
+	}
+	inbox := make(chan omp.Control, 2)
+	must(t, l.deliver(ctx, j.ID, inbox))
+	must(t, l.control(ctx, j.ID, c))
+	must(t, l.deliver(ctx, j.ID, inbox))
+	if len(inbox) != 1 || <-inbox != c {
+		t.Fatal("control delivery not idempotent")
+	}
+	must(t, l.finish(ctx, j.ID, Running, Snapshot{State: Succeeded, Result: omp.Result{Text: "done"}}))
+	cursor := int64(0)
+	for pages := 0; ; pages++ {
+		s, err := l.status(ctx, j.ID, cursor)
+		must(t, err)
+		if s.State != Succeeded || s.Result.Text != "done" || len(s.Events) == 0 || pages > 2 {
+			t.Fatalf("unexpected receipt, page %d", pages)
+		}
+		for _, e := range s.Events {
+			if e.Seq != cursor+1 || cursor < 260 && e.Event.Text != strconv.Itoa(int(cursor)) {
+				t.Fatal("unordered events")
+			}
+			cursor++
+		}
+		if cursor != s.Cursor {
+			t.Fatal("cursor mismatch")
+		}
+		if !s.More {
+			break
+		}
+	}
+	if cursor != 261 || l.ack(ctx, j.ID, 260) == nil {
+		t.Fatal("incorrect final cursor accepted")
+	}
+	must(t, l.ack(ctx, j.ID, cursor))
+	must(t, l.ack(ctx, j.ID, cursor))
+	must(t, l.prune(ctx))
+	if _, err := l.status(ctx, j.ID, 0); err != nil {
+		t.Fatal("recent receipt unexpectedly pruned", err)
+	}
+	_, err = l.db.Exec("UPDATE attempts SET ack=1 WHERE id=?", j.ID)
+	must(t, err)
+	must(t, l.prune(ctx))
+	must(t, l.reserve(ctx, target, j))
+	if _, err := l.status(ctx, j.ID, 0); !errors.Is(err, ErrPruned) {
+		t.Fatal("missed tombstone", err)
+	}
+}
+
+func TestCancelFencesLateLaunch(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	j := Job{ID: "late", TaskID: "task", Dir: ".", Prompt: "do not start"}
+	must(t, Control(ctx, target, j.ID, omp.Control{Kind: "cancel"}))
+	s, err := Start(ctx, target, j)
+	must(t, err)
+	if s.State != Canceled || len(s.Events) != 0 {
+		t.Fatalf("late start was not fenced: %+v", s)
+	}
+}
+
+func fixture(t *testing.T, target Target) Job {
+	t.Helper()
+	root := target.Root
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.name", "CatDori tests"}, {"config", "user.email", "test@example.invalid"}, {"commit", "--allow-empty", "--no-gpg-sign", "-qm", "seed"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		cmd.Env = omp.Environment(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v %s", args[0], err, out)
+		}
+	}
+	trees := filepath.Join(target.StateDir, "trees", digest([]byte(root)))
+	w, err := gitops.Prepare(t.Context(), root, trees, "job", "HEAD")
+	must(t, err)
+	exe, err := os.Executable()
+	must(t, err)
+	stage := tmp(t)
+	return Job{ID: token(), TaskID: "job", Dir: ".", Mode: "verify", SHA: w.SHA, Test: []string{exe, "check-task", filepath.Join(stage, "starts"), filepath.Join(stage, "gate")}}
+}
+
+func await(ctx context.Context, t *testing.T, target Target, j Job, receipt bool) Snapshot {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	for {
+		s, err := Poll(ctx, target, j.ID, 0)
+		must(t, err)
+		if s.Terminal() {
+			if !receipt {
+				t.Fatalf("job ended before command started: %+v", s)
+			}
+			return s
+		}
+		if !receipt && s.Stage == "verify" {
+			if b, err := os.ReadFile(j.Test[2]); err == nil && strings.Contains(string(b), "\n") {
+				return s
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("worker did not respond, stage %q", s.Stage)
+		case <-time.After(70 * time.Millisecond):
+		}
+	}
+}
+
+func starts(t *testing.T, j Job) int {
+	t.Helper()
+	data, err := os.ReadFile(j.Test[2])
+	must(t, err)
+	if strings.Count(string(data), "\n") != 1 {
+		t.Fatalf("multiple starts (%s)", data)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	must(t, err)
+	return pid
+}
+
+func TestConcurrentDispatchAndExactCommit(t *testing.T) {
+	target := probe(t, local(t))
+	j := fixture(t, target)
+	ctx := t.Context()
+	startCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			s, err := Start(startCtx, target, j)
+			if err != nil || s.ID != j.ID || s.Identity != target.Identity {
+				t.Errorf("start: %v, %+v", err, s)
+			}
+		})
+	}
+	wg.Wait()
+	stop() // Detached verification must outlive every dispatching context.
+	await(ctx, t, target, j, false)
+	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
+	s := await(ctx, t, target, j, true)
+	if s.State != Succeeded || s.Test == nil || s.Test.SHA != j.SHA || !s.Test.Passed || s.SHA != j.SHA {
+		t.Fatalf("missing commit evidence: %+v", s)
+	}
+	must(t, Ack(ctx, target, j.ID, s.Cursor))
+	must(t, Control(ctx, target, j.ID, omp.Control{Kind: "cancel"}))
+	s, err := Start(ctx, target, j)
+	must(t, err)
+	if s.State != Succeeded {
+		t.Fatal("late cancel or duplicate start overwrote result")
+	}
+	j.ID = token()
+	j.SHA = strings.Repeat("a", 40)
+	_, err = Start(ctx, target, j)
+	must(t, err)
+	if s := await(ctx, t, target, j, true); s.State != Failed || s.Test != nil {
+		t.Fatalf("verified a stale commit: %+v", s)
+	}
+	starts(t, j)
+}
+
+func TestRecoverBetweenReserveAndSpawnAndCancel(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	j := fixture(t, target)
+	l := open(t, target)
+	must(t, l.reserve(ctx, target, j))
+	must(t, l.db.Close())
+	await(ctx, t, target, j, false)
+	must(t, Control(ctx, target, j.ID, omp.Control{Kind: "cancel"}))
+	s := await(ctx, t, target, j, true)
+	if s.State != Canceled || s.Test != nil && s.Test.Passed {
+		t.Fatalf("cancel failed: %+v", s)
+	}
+	starts(t, j)
+}
+
+func TestWorkerCrashNeverReplays(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX worker termination test")
+	}
+	ctx := t.Context()
+	target := local(t)
+	j := fixture(t, target)
+	_, err := Start(ctx, target, j)
+	must(t, err)
+	await(ctx, t, target, j, false)
+	// PID is supplied by this test's own child, in its private temporary directory.
+	pid := starts(t, j)
+	if pid <= 1 || pid == os.Getpid() {
+		t.Fatalf("invalid test executor PID %d", pid)
+	}
+	p, err := os.FindProcess(pid)
+	must(t, err)
+	must(t, p.Kill())
+	p.Release()
+	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
+	if s := await(ctx, t, target, j, true); s.State != Lost {
+		t.Fatalf("crash unrecognized: %+v", s)
+	}
+	replay, err := Start(ctx, target, j)
+	must(t, err)
+	if replay.State != Lost {
+		t.Fatalf("replayed lost attempt: %+v", replay)
+	}
+	starts(t, j)
+}

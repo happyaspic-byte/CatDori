@@ -1,0 +1,293 @@
+package omp
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	goruntime "runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+	"github.com/google/uuid"
+)
+
+//go:embed observer.ts
+var observer string
+
+var versionPattern = regexp.MustCompile(`^omp(?:/| v)([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+
+// ErrNoModel identifies a worker profile with no usable default model.
+var ErrNoModel = errors.New("OMP has no default model. Run omp as the worker user and use /login or select a local model with /model")
+
+// OMP can exit with no ready frame if its profile or selector is invalid.
+// Retain only matching prefixes of known diagnostics. Never expose raw
+// stderr, which can contain provider configuration or private prompts.
+type startupDiagnostics struct {
+	match []byte
+	err   error
+}
+
+func (d *startupDiagnostics) Write(data []byte) (int, error) {
+	if d.err != nil {
+		return len(data), nil
+	}
+	chunk := append(d.match, data...)
+	d.match = nil
+	for _, pattern := range []string{"No default model selected.", "No models available.", `Run "omp models" to see available models.`} {
+		if bytes.Contains(chunk, []byte(pattern)) {
+			d.err = ErrNoModel
+			if strings.HasPrefix(pattern, "Run ") {
+				d.err = errors.New("OMP model not found. Run omp models as the worker user and select an available provider/id")
+			}
+			break
+		}
+		for n := min(len(chunk), len(pattern)-1); n > len(d.match); n-- {
+			if bytes.HasSuffix(chunk, []byte(pattern[:n])) {
+				d.match = []byte(pattern[:n])
+				break
+			}
+		}
+	}
+	return len(data), nil
+}
+
+func program(executable string) string {
+	if executable == "" {
+		return "omp"
+	}
+	return executable
+}
+
+// Version rejects unrelated binaries, older schema families and unverified
+// major upgrades. Probe additionally verifies the wire and extension APIs.
+func Version(ctx context.Context, executable string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program(executable), "--version")
+	cmd.Env = Environment(cmd.Environ())
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("OMP version: %w", ctx.Err())
+		}
+		return "", fmt.Errorf("OMP version (check PATH, Bun and executable): %w", err)
+	}
+	m := versionPattern.FindStringSubmatch(strings.TrimSpace(string(out)))
+	if m == nil {
+		return "", errors.New("unexpected OMP --version output")
+	}
+	v := strings.Join(m[1:], ".")
+	minor, err := strconv.Atoi(m[2])
+	if m[1] != "19" || err != nil || minor < 7 {
+		return v, fmt.Errorf("unsupported OMP %s, use %s", v, TestedVersion)
+	}
+	return v, nil
+}
+
+// Environment strips hub credentials from both worker turns and local probes.
+// Preserve OMP profile variables and custom model keys used by models.yml.
+func Environment(src []string) []string {
+	dst := make([]string, 0, len(src))
+	for _, kv := range src {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name)
+		if strings.HasPrefix(name, "CATDORI_") || strings.HasPrefix(name, "TELEGRAM_") ||
+			strings.HasPrefix(name, "SLACK_") || strings.HasPrefix(name, "DISCORD_") ||
+			strings.HasPrefix(name, "GIT_") || name == "GITHUB_TOKEN" || name == "GH_TOKEN" ||
+			name == "GH_ENTERPRISE_TOKEN" || name == "GITHUB_ENTERPRISE_TOKEN" {
+			continue
+		}
+		dst = append(dst, kv)
+	}
+	return dst
+}
+
+func sessionID(id string) string {
+	if parsed, err := uuid.Parse(id); err == nil && parsed.String() == id {
+		return id
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("catdori-omp:"+id)).String()
+}
+
+type runtime struct {
+	*rpc.Client
+	pid     int
+	scratch string
+	prefix  string
+	done    chan struct{}
+	waitErr error
+	kill    func()
+}
+
+// Use the SDK's NewClient transport with our own child instead of Start. EOF
+// must give OMP time to commit the transcript. The normal SDK Start.Close
+// sends SIGTERM immediately and does not return OMP's persistence exit code.
+func launch(ctx context.Context, req Request, probe bool) (*runtime, error) {
+	scratch, err := os.MkdirTemp("", "catdori-omp-*")
+	if err != nil {
+		return nil, err
+	}
+	p := &runtime{scratch: scratch, done: make(chan struct{})}
+	if err = p.start(ctx, req, probe); err != nil {
+		_ = os.RemoveAll(scratch)
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *runtime) args(r Request, probe bool) ([]string, error) {
+	args := []string{"--mode", "rpc-ui", "--no-title", "--no-pty"}
+	if probe {
+		args = append(args, "--no-session")
+	} else {
+		if err := os.MkdirAll(r.SessionDir, 0700); err != nil {
+			return nil, err
+		}
+		args = append(args, "--session-id", sessionID(r.SessionID), "--session-dir", r.SessionDir)
+	}
+	if r.Model != "" {
+		args = append(args, "--model", r.Model)
+	}
+	mode := r.ApprovalMode
+	if mode == "" {
+		mode = "write"
+	}
+	if r.ReadOnly {
+		mode = "always-ask"
+		args = append(args, "--no-tools", "--tools", "read,grep,glob", "--no-rules", "--no-skills", "--no-context-files", "--no-lsp")
+	} else {
+		if r.SuperkitPath != "" {
+			if _, err := os.Stat(r.SuperkitPath); err != nil {
+				return nil, fmt.Errorf("Superkit path: %w", err)
+			}
+			args = append(args, "--extension", r.SuperkitPath)
+		}
+		nonce := uuid.NewString()
+		p.prefix = "catdori:" + nonce + ":"
+		file := filepath.Join(p.scratch, "observer.ts")
+		if err := os.WriteFile(file, []byte(strings.ReplaceAll(observer, "__RUN_NONCE__", nonce)), 0600); err != nil {
+			return nil, err
+		}
+		args = append(args, "--extension", file)
+	}
+	args = append(args, "--approval-mode", mode)
+	if r.MaxCost > 0 {
+		args = append(args, "--max-cost", strconv.FormatFloat(r.MaxCost, 'f', -1, 64))
+	}
+	if r.MaxAgents > 0 {
+		config := filepath.Join(p.scratch, "limits.yml")
+		limit := fmt.Sprintf("task:\n  maxConcurrency: %d\n", r.MaxAgents)
+		if err := os.WriteFile(config, []byte(limit), 0600); err != nil {
+			return nil, err
+		}
+		args = append(args, "--config", config)
+	}
+	return args, nil
+}
+
+func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
+	args, err := p.args(r, probe)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(program(r.Executable), args...)
+	cmd.Dir = r.Dir
+	cmd.Env = Environment(cmd.Environ())
+	var diagnostic startupDiagnostics
+	cmd.Stderr = &diagnostic
+	cmd.WaitDelay = 2 * time.Second
+	isolate(cmd)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	// Wait must never close stdout before the SDK has drained the last frames.
+	stdout, output, err := os.Pipe()
+	if err != nil {
+		_ = stdin.Close()
+		return err
+	}
+	cmd.Stdout = output
+	started := make(chan error, 1)
+	go func() {
+		// Linux Pdeathsig is tied to the creating thread. Keep it alive
+		// for the child's lifetime even if Go retires idle threads.
+		if goruntime.GOOS == "linux" {
+			goruntime.LockOSThread()
+			defer goruntime.UnlockOSThread()
+		}
+		startErr := cmd.Start()
+		started <- startErr
+		if startErr == nil {
+			p.waitErr = cmd.Wait()
+		}
+		close(p.done)
+	}()
+	err = <-started
+	_ = output.Close()
+	if err != nil {
+		_ = stdout.Close()
+		return err
+	}
+	p.pid = cmd.Process.Pid
+	p.kill = sync.OnceFunc(func() {
+		select {
+		case <-p.done:
+		default:
+			killTree(cmd.Process)
+		}
+		_ = stdout.Close()
+	})
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(ctx, p.kill)
+	// NewClient closes its writer and waits for EOF on startup failure. An
+	// unresponsive peer cannot hold the worker lease indefinitely.
+	client, err := rpc.NewClient(ctx, stdout, stdin)
+	stop()
+	if err != nil {
+		p.kill()
+		<-p.done
+		if diagnostic.err != nil {
+			return diagnostic.err
+		}
+		return fmt.Errorf("OMP RPC startup (check profile, model, lease and extensions): %w", err)
+	}
+	p.Client = client
+	return nil
+}
+
+func (p *runtime) close(abort bool) error {
+	defer os.RemoveAll(p.scratch)
+	// Bound writes as well as reads. A peer that stops reading can block an
+	// in-progress command even after its own context deadline.
+	watchdog := time.AfterFunc(5*time.Second, p.kill)
+	defer func() { watchdog.Stop(); p.kill() }()
+	if abort && p.Err() == nil {
+		deadline, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = p.AbortAndRestoreQueue(deadline)
+		cancel()
+	}
+	err := p.Close()
+	for frame := range p.Frames() {
+		if notice, ok := frame.Value.(rpc.NoticeEvent); ok && persistenceError(notice) {
+			err = errors.Join(err, errors.New("OMP could not persist the session"))
+		}
+	}
+	<-p.done
+	return errors.Join(err, p.waitErr)
+}
+
+func persistenceError(notice rpc.NoticeEvent) bool {
+	return notice.Source != nil && *notice.Source == "session-persistence" && notice.Level == "error"
+}
