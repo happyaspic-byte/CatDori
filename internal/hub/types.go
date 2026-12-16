@@ -260,34 +260,35 @@ type planStep struct {
 	Prompt     string
 }
 type attempt struct {
-	Finished      time.Time
-	Heartbeat     time.Time
-	Stage         string
-	ObservedModel string
-	SHA           string
-	Test          *gitops.TestResult
-	NextAck       int64
-	Number        int
-	Launching     bool
-	NextPoll      time.Time
-	Misses        int
-	ID            string
-	AgentID       string
-	WorkerID      string
-	TaskID        string
-	Target        worker.Target
-	Job           worker.Job
-	Started       time.Time
-	State         string
-	Cursor        int64
-	Error         string
-	Sent          bool
-	LastProgress  time.Time
-	NudgeStage    int
-	Measured      bool
-	Metered       omp.Usage
-	Fencing       bool
-	Budget        float64
+	Finished       time.Time
+	Heartbeat      time.Time
+	Stage          string
+	ObservedModel  string
+	SHA            string
+	Test           *gitops.TestResult
+	NextAck        int64
+	Number         int
+	Launching      bool
+	NextPoll       time.Time
+	Misses         int
+	ID             string
+	AgentID        string
+	WorkerID       string
+	TaskID         string
+	Target         worker.Target
+	Job            worker.Job
+	Started        time.Time
+	State          string
+	Cursor         int64
+	Error          string
+	Sent           bool
+	LastProgress   time.Time
+	NudgeStage     int
+	InferenceReady bool
+	Measured       bool
+	Metered        omp.Usage
+	Fencing        bool
+	Budget         float64
 }
 type evidence struct {
 	MergeReceiptSHA string             `json:"merge_receipt_sha,omitempty"`

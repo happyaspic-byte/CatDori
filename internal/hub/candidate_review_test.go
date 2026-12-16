@@ -295,3 +295,42 @@ func TestCandidateRecheckAfterExtendedRegression(t *testing.T) {
 		t.Fatalf("CI changed to failure during a 2-hour regression and a refresh was accepted, saw %d subsequent PR reads. Completed using cached %q", f.reads-reads, v.Pulls[0].CI)
 	}
 }
+
+func TestUnpricedInterruptionRequiresReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		ready bool
+	}{
+		{worker.Canceled, true}, {worker.Failed, true}, {worker.Canceled, false}, {worker.Failed, false},
+	} {
+		t.Run(fmt.Sprintf("%s ready %v", tc.state, tc.ready), func(t *testing.T) {
+			h := newTestHub(t)
+			h.online(t)
+			p := h.project(t)
+			task := h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Report on files", MaxRetries: 0}).(Task)
+			r := h.take(t)[0]
+			if tc.state == worker.Canceled {
+				check(t, h.change(t, "POST", "tasks", task.ID, "cancel", nil))
+			}
+			terminal := worker.Snapshot{ID: r.ID, Identity: r.Target.Identity, State: tc.state, Stage: "omp", Error: "interrupted"}
+			if tc.ready {
+				terminal.Cursor = 1
+				terminal.Events = []worker.Event{{Seq: 1, Event: omp.Event{Kind: "ready", State: &omp.State{Model: "test/local"}}}}
+			}
+			h.test(t, func(q *transaction) { check(t, q.receipt(r, terminal, true)) })
+			v := h.view(t)
+			if tc.ready {
+				if len(v.Usage) != 1 || v.Usage[0].CostKnown || !v.Usage[0].TokensMissing || v.Usage[0].Cost != 0 || v.Tasks[0].CostKnown || v.Sessions[0].CostKnown {
+					t.Fatal("an interruption after readiness requires one unknown usage record")
+				}
+			} else if len(v.Usage) != 0 || !v.Tasks[0].CostKnown || !v.Sessions[0].CostKnown {
+				t.Fatal("preflight interruption incorrectly marked as unpriced inference")
+			}
+			check(t, h.change(t, "POST", "tasks", task.ID, "retry", nil))
+			next := h.take(t)
+			if len(next) != 1 || next[0].Job.RequireHistory {
+				t.Fatal("an unknown price is not evidence of a stored transcript")
+			}
+		})
+	}
+}

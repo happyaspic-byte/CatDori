@@ -134,7 +134,10 @@ catdori usage
 - Usage combines per-message counts, subagent events and OMP's auxiliary
   model-usage journal. The adapter also compares the active statistics window
   before and after each turn. Missing usage and zero prices leave cost
-  uncertain. OMP may send separate thinking capability probes for a new
+  uncertain. An interrupted request after OMP readiness with no reported
+  usage adds an unknown cost record to the task and session. It does not
+  create a charge or prove that OMP saved a transcript. OMP may send
+  separate thinking capability probes for a new
   gateway model. These can incur charges beyond session statistics. The OMP
   cost limit stops subsequent calls once the session cap is reached. A single
   request can exceed the remaining budget. Reconcile charges with the provider.
@@ -238,7 +241,9 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   분석에 근거가 있다.
 - 메시지별 사용량, 하위 에이전트 이벤트와 OMP 보조 모델 호출 기록을 합산하고
   각 턴 전후의 활성 통계 범위를 비교한다. 사용량 누락이나 0으로 등록된 요금은
-  비용이 불확실하다는 뜻이다. OMP가 신규 게이트웨이 모델의 추론 기능을 시험할
+  비용이 불확실하다는 뜻이다. OMP가 준비된 뒤 사용량을 받기 전에 작업이
+  중단되면 작업과 세션에 비용 미확인 기록을 남긴다. 이때 금액을 임의로 더하거나
+  대화가 저장됐다고 가정하지 않는다. OMP가 신규 게이트웨이 모델의 추론 기능을 시험할
   때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
   상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
   초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.

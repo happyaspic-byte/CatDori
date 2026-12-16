@@ -50,7 +50,9 @@ and OMP session controls, never hard guarantees on an upstream account.
 
 The hub reconciles received deltas against the final receipt of each attempt.
 Only positive missing differences are added. If an executor disappears during
-inference, a separate unknown record flags incomplete accounting.
+inference, a separate unknown record flags incomplete accounting. An
+attempt canceled or interrupted after OMP readiness and before any metering
+also remains unpriced. This marker does not imply a saved OMP conversation.
 
 Daily and monthly windows reset at UTC boundaries. Zero disables a bound.
 Positive estimates reserve that amount per turn. With a limit enabled but no

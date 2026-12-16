@@ -401,7 +401,7 @@ func TestCompiledPauseResumeCancel(t *testing.T) {
 			want = hub.Canceled
 		}
 		var sessionID string
-		s.await(fmt.Sprintf("%s receipt", action), func(state hub.Snapshot) bool {
+		receipt := s.await(fmt.Sprintf("%s receipt", action), func(state hub.Snapshot) bool {
 			for _, session := range state.Sessions {
 				if session.TaskID == task.ID && session.Status == want {
 					sessionID = session.ID
@@ -410,6 +410,17 @@ func TestCompiledPauseResumeCancel(t *testing.T) {
 			}
 			return false
 		})
+		// The local model has accepted the request but has sent no usage.
+		// Its cost must stay unknown across the pause and cancellation.
+		missing := 0
+		for _, u := range receipt.Usage {
+			if u.TaskID == task.ID && u.SessionID == sessionID && !u.CostKnown && u.TokensMissing && u.Cost == 0 {
+				missing++
+			}
+		}
+		if missing != 1 || receipt.Tasks[0].CostKnown {
+			t.Fatalf("%s with no usage reply: missing records=%d cost known=%v", action, missing, receipt.Tasks[0].CostKnown)
+		}
 		if action == "pause" {
 			s.call("POST", "tasks/"+task.ID+"/resume", nil, nil, "")
 			end := s.await("resumed task", func(state hub.Snapshot) bool {

@@ -239,6 +239,9 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	// OMP persists native messages for metered turns, even for a provider
 	// refusal with missing token counts. Pin their history on subsequent runs.
 	a.HasHistory = a.HasHistory || r.Measured || a.Result != "" || a.Prompt != ""
+	if a.SessionID != "" && r.missingUsage(snap.State) {
+		q.recordUsage(&t, &r, a.SessionID, r.ObservedModel, omp.Usage{TokensMissing: true}, q.now)
+	}
 	for _, name := range snap.Result.Workflows {
 		if !slices.Contains(a.Evidence, name) {
 			a.Evidence = append(a.Evidence, name)
@@ -389,9 +392,15 @@ func (q *transaction) settleUsage(t *Task, r *attempt, sid string, snap worker.S
 			q.log("info", "usage.reconciled", t.ID, r.ID)
 		}
 	}
-	if snap.State == worker.Lost && (r.Measured || r.Cursor > 0 || r.Stage == "omp" || r.Stage == "tool" || r.Stage == "approval") {
-		q.recordUsage(t, r, sid, r.ObservedModel, omp.Usage{TokensMissing: true}, q.now)
+}
+
+// An unpriced interruption does not establish that OMP wrote any history.
+// Lost executors may also have spent more since the last reported delta.
+func (r attempt) missingUsage(state string) bool {
+	if state == worker.Lost {
+		return r.Measured || r.Cursor > 0 || r.Stage == "omp" || r.Stage == "tool" || r.Stage == "approval"
 	}
+	return (state == worker.Canceled || state == worker.Failed) && r.InferenceReady && !r.Measured
 }
 
 func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.Usage, when time.Time) {
@@ -443,6 +452,9 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 		q.recordUsage(t, r, a.SessionID, v.Model, *v.Usage, e.Time)
 	}
 	switch v.Kind {
+	case "ready":
+		// OMP emits this immediately before the request, after startup checks.
+		r.InferenceReady = true
 	case "approval", "question":
 		if t.Status == Paused || terminal(t.Status) {
 			return
