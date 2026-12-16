@@ -176,6 +176,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 		if !supportsSuperkit(commands) {
 			return errors.New("requested workflow requires a loaded Superkit extension")
 		}
+		if r.Workflow == "superstack" && !t.superstack {
+			return errors.New("Superstack skill missing, configure the Superkit release directory")
+		}
 	}
 	if _, err = t.SetEventFilter(ctx, rpc.SetEventFilterCommand{Events: []string{
 		"message_end", "tool_execution_start", "tool_execution_end", "tool_execution_update", "tool_stream_update",

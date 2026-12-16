@@ -18,6 +18,8 @@
 - `modes/rpc/rpc-prompt-results.ts`, `rpc-session-settle.ts`, `rpc-session-events.ts`, `rpc-mode.ts`의 `prompt` 분기를 따라가면, `response.success`는 입력 수락을 뜻한다. 실제 완료는 요청 ID가 같은 `prompt_result.status`로 판정한다. `sessionSettled=false`이면 후속 작업이 끝나 `session_settled`가 올 때까지 기다린다. `agent_end`만으로 판단하면 재시도와 비동기 결과를 잃는다. 로컬에서 끝난 일부 명령은 `agentInvoked=false` 응답만 보낸다.
 - `session/session-manager.ts`의 `SessionEntryIndex`, `flush`, `close`, `session-persistence.ts`, `session/lease-client.ts`, `session/lease-worker.ts`를 보면 대화의 분기, 아티팩트, 저장과 세션 소유권은 OMP가 관리한다. `--session-id`와 `--session-dir`로 특정 세션을 다시 열 수 있다. 임의로 최신 파일을 고르거나 JSONL을 직접 편집하면 분기나 저장소 상태를 깨뜨릴 수 있다. OMP의 로컬 리스와 별도로 허브는 분산 작업의 단일 소유권을 보장해야 한다.
 - `session/session-stats.ts`의 `getSessionStats`는 활성 메시지, `task` 도구의 자식 사용량과 현재 범위에 속하는 `model_usage`를 합친다. 압축이나 분기 이후 값이 줄 수 있으므로 전체 누적치를 매 턴 더하면 이중 집계된다. `session/session-spend.ts`도 트리 비용과 도구 결과 비용의 중복을 고려한다. `message_end`의 모델별 수치를 중심으로 활성 범위의 전후 통계를 비교하고, 확인할 수 없는 비용은 무료로 표시하지 않는다.
+- `session/session-maintenance.ts`의 수동 `compact`는 진행 중인 턴을 중단하고 성공 여부에 따라 재개한다. CatDori는 요청을 모아 `session_settled` 시점에 실행한다. `session/model-usage-journal.ts`가 압축 요약 등 별도 호출을 `model_usage`로 기록한다. 관찰 확장이 `session_start` 시점의 기록 위치를 기억하고 `agent_end` 및 `session_compact`에서 추가된 모델별 수치만 보낸다. 실험에서 이전 턴의 압축으로 활성 범위가 줄었다. 이번 턴의 호출 세 건이 각 15토큰일 때 단순 전후 차이는 30토큰이었고 별도 기록과 대조해 45토큰을 확인했다.
+- `packages/ai/src/thinking-probe.ts`와 루트 `docs/models.md`에 따르면 추론 지원이 확인되지 않은 게이트웨이 모델의 첫 요청은 고정된 질문으로 별도 호환성 검사를 실행할 수 있다. 테스트 모델에 명시적 추론 단계를 지정하기 전에 여섯 건을 관찰했다. 세션 회계에는 포함되지 않았으므로 실제 청구와 차이가 있을 수 있다.
 - `tools/approval.ts`의 `approvalChoiceLabels`에는 디렉터리나 세션 전체에 대한 영구적 선택지가 앞에 올 수 있다. 승인 시 첫 항목을 선택하는 구현은 과도한 권한을 부여한다. 호출 한 번에 해당하는 `Approve Once` 또는 `Approve`만 허용한다. `tools/ask.ts`와 `modes/rpc/rpc-mode.ts`를 보면 `rpc-ui`가 기본 RPC와 같은 프로토콜에 도구 UI를 더한다. 실제 `ask`는 HTML 형태의 `form` 요청을 보낸다. 신뢰할 수 없는 HTML 실행을 금지하고 지원 범위 밖의 입력과 비밀 입력을 취소해야 한다.
 
 ## 분배·통신·운영 한계
@@ -25,6 +27,7 @@
 - `task/discovery.ts`, `task/executor.ts`, `task/spawn-run.ts`, `task/workpool.ts`, `task/parallel.ts`에서 에이전트 정의 탐색, 자식 설정과 MCP 권한, 후속 턴, 작업 풀 큐, 동시 실행 세마포어가 분리되어 있다. `task/settings.ts`의 `task.maxConcurrency`에서 0은 무제한을 뜻한다. `task/provider-concurrency.ts`는 공급자 스트림 구간에만 슬롯을 잡아 부모와 자식의 상호 대기를 피한다. 서버 전체 CPU·메모리·비용 제한은 별도로 필요하다.
 - `task/isolation-runner.ts`는 격리 작업 공간과 변경점 적용, 실패 시 패치 보관 로직을 갖춘다. `modes/rpc/rpc-subagents.ts`의 구독으로 자식의 진행 상황을 전달받는다. OMP 내부 자식과 허브가 별도로 스케줄한 작업은 서로 다른 실행 단위이다.
 - `irc/bus.ts`, `irc/mesh-protocol.ts`, `daemon/modules/agents.ts`는 한 호스트에서 에이전트 메시지와 수신 확인을 전달한다. 메일함은 에이전트당 100개가 상한이고, PID 주소와 로컬 데몬을 사용한다. 이 경로는 외부 메신저 사용자 인증이나 SSH 연결 복구용 영속 큐를 제공하지 않는다.
+- `daemon/{client,server,protocol}.ts`와 루트 `docs/environment-variables.md`의 `OMP_DAEMON_IDLE_GRACE_MS`를 대조했다. 사용자별 공유 데몬은 사용자가 없고 유지 중인 작업 단위가 모두 끝나면 기본 3초 뒤 종료한다. `daemon/modules/blob.ts`처럼 별도 유휴 기한이 있으면 더 오래 지속된다. 시스템 서비스나 컨테이너의 PID 1이 종료된 자식을 수거해야 한다. Linux 통합 테스트는 격리 프로필의 분리된 자식을 테스트 프로세스가 수거하며 운영 어댑터는 공유 데몬을 종료하지 않는다.
 - `extensibility/extensions/types.ts`의 `isProjectTrusted` 설명에서 OMP가 프로젝트별 설정과 확장을 기본적으로 신뢰함을 확인할 수 있다. `main.ts`의 `--no-tools`와 명시적인 읽기 도구 목록은 심사 시 도구 노출을 줄인다. 파일 시스템 자체의 접근 제한이나 임의 저장소 실행에 필요한 OS 격리는 운영자가 별도로 적용한다.
 - 버전 변경 위험이 큰 지점은 `modes/rpc/wire/`의 닫힌 열거형, `prompt_result`와 정착 조건, 도구 UI 양식, 확장 훅의 순서이다. Go 어댑터 외부에는 CatDori 전용 구조체만 노출하고 업데이트마다 실제 CLI로 다시 확인한다.
 
@@ -41,10 +44,12 @@
 
 `ultrathink`가 자동 추론을 최고 지원 수준으로 올리는 분기는 `session/model-controls.ts`의 `applyAutoThinkingLevel`에 있다. 이미 고정된 추론 수준이나 추론 미지원 모델까지 최고 수준으로 바꾸는 보장은 없다. 해당 공지나 Superkit의 지시 블록이 관찰되어도 실제 도구 호출 여부와 최종 작업 증거는 따로 확인한다.
 
+`extensibility/extensions/runner.ts`의 `emitContext`, `emitBeforeProviderRequest`는 등록된 확장 순서대로 실행된다. CLI로 직접 등록한 Superkit은 관찰 확장보다 먼저 정책을 넣는다. 프로필의 `config.yml`에 `extensions`로 등록하면 순서가 달라질 수 있다. 후자의 경우 `ctx.getSystemPrompt()`에서 SUPER의 실제 정책을 확인한다. Superstack은 정책이 기존 메시지에 없고, 활성 분기의 최신 `omp-superstack:state`가 참이며, 이번 요청에 패키지 경로가 포함된 정책이 추가됐을 때만 인정한다. 관찰 확장 바깥으로 정책이나 공급자 요청 원문을 내보내지 않는다. 기존 프로필에서 명령 등록만 성공하고 패키지 스킬을 누락하는 구성을 구별하기 위해 `ctx.skills`도 검사한다.
+
 ## 검증 범위와 라이선스
 
 상류 테스트 근거는 `packages/coding-agent/test/rpc-{session-lease,session-settle,prompt-result,input-hooks,extension-ui,subagents,frame}.test.ts`, `test/session-manager-close-race.test.ts`, `sdk/go/omp-rpc/{robustness,smoke}_test.go`이다. 구동 방식, 경계 조건과 스크립트 공급자의 동작을 참고했다. 상류 전체 테스트를 실행했다는 의미는 아니다.
 
-이 분석에서 실제 설치본을 독립된 프로필과 로컬 모의 채팅 공급자에 연결했다. RPC 준비 프레임, 동일 UUID로 재실행한 세션의 기존 메시지와 누적 토큰, 네 종류의 공지, Superkit 0.7.6의 정책·지시 블록, 쓰기 거부와 단일 양식 응답을 확인했다. `--no-tools --tools read,grep,glob`로 실행한 세션에는 도구가 세 개였으며 `find`는 이 버전에서 거부됐다. 실제 유료 모델의 응답 품질·청구서 및 별도 9router-go 서버는 이 실험 대상 밖이다.
+이 분석에서 실제 설치본을 독립된 프로필과 로컬 모의 채팅 공급자에 연결했다. RPC 준비 프레임, 동일 UUID로 재실행한 세션의 기존 메시지와 누적 토큰, 네 종류의 공지, Superkit 0.7.6의 정책·지시 블록, 쓰기 거부와 단일 양식 응답을 확인했다. `--no-tools --tools read,grep,glob`로 실행한 세션에는 도구가 세 개였으며 `find`는 이 버전에서 거부됐다. `internal/omp/integration_test.go`에서 인증 헤더를 요구하는 로컬 `/v1/models` 자동 탐색, `@smol` 역할, 실행 중 모델과 추론 강도 변경, 이미지, 추가 지시, 하위 에이전트, 압축, `cost_cap`, 프로필 스킬 목록과 stdio MCP 호출을 실측한다. 실제 유료 모델의 응답 품질·청구서 및 별도 9router-go 서버는 이 실험 대상 밖이다.
 
 저장소 루트와 `packages/coding-agent/LICENSE`는 MIT이다. 저작권자는 Mario Zechner, Can Bölük, Stencil Labs, Inc.이다. Go SDK를 모듈 의존성으로 사용하므로 바이너리 배포에 저작권 고지와 MIT 허가문을 동봉해야 한다. OMP CLI와 Bun은 외부 설치 도구로 사용한다. OMP 원본에 패치를 적용하거나 프롬프트·확장 구현을 복사하지 않는다.

@@ -2,6 +2,7 @@ package omp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -23,7 +24,10 @@ func realOMP(t *testing.T) (context.Context, Request) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
-	return ctx, Request{Dir: t.TempDir(), SessionDir: t.TempDir(), SessionID: "catdori-integration-" + t.Name(), Model: omptest.Model, Prompt: "hello", MaxAgents: 2}
+	return ctx, Request{
+		Dir: t.TempDir(), SessionDir: t.TempDir(), SessionID: "catdori-integration-" + t.Name(),
+		Model: omptest.Model, Prompt: "hello", MaxAgents: 2,
+	}
 }
 
 func TestRealOMPProbe(t *testing.T) {
@@ -34,8 +38,10 @@ func TestRealOMPProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if caps.Protocol != 2 || !caps.Extension || caps.Version == "" || !slices.Contains(caps.Tools, "read") || mock.Count() != 0 || caps.Superkit != (superkit != "") {
-		t.Fatalf("invalid probe: version=%s protocol=%d extension=%v tools=%v superkit=%v calls=%d", caps.Version, caps.Protocol, caps.Extension, caps.Tools, caps.Superkit, mock.Count())
+	if caps.Protocol != 2 || !caps.Extension || caps.Version == "" || !slices.Contains(caps.Tools, "read") ||
+		mock.Count() != 0 || caps.Superkit != (superkit != "") {
+		t.Fatalf("invalid probe: version=%s protocol=%d extension=%v tools=%v superkit=%v calls=%d",
+			caps.Version, caps.Protocol, caps.Extension, caps.Tools, caps.Superkit, mock.Count())
 	}
 	for _, id := range []string{omptest.Model, omptest.ReasoningModel} {
 		i := slices.IndexFunc(caps.Models, func(m Model) bool { return m.Provider+"/"+m.ID == id })
@@ -44,7 +50,8 @@ func TestRealOMPProbe(t *testing.T) {
 		}
 		t.Logf("Detected %s, reasoning=%v levels=%v", id, caps.Models[i].Reasoning, caps.Models[i].Thinking)
 	}
-	t.Logf("OMP %s negotiated v%d, %d tools, %d commands, %d models, Superkit=%v", caps.Version, caps.Protocol, len(caps.Tools), len(caps.Commands), len(caps.Models), caps.Superkit)
+	t.Logf("OMP %s negotiated v%d, %d tools, %d commands, %d models, Superkit=%v",
+		caps.Version, caps.Protocol, len(caps.Tools), len(caps.Commands), len(caps.Models), caps.Superkit)
 }
 
 func TestRealOMPResume(t *testing.T) {
@@ -91,7 +98,8 @@ func TestRealOMPResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !history.Load() || first.State.SessionFile != second.State.SessionFile || second.Text != "second response" || second.State.Model != r.Model || len(second.Workflows) > 0 {
+	if !history.Load() || first.State.SessionFile != second.State.SessionFile ||
+		second.Text != "second response" || second.State.Model != r.Model || len(second.Workflows) > 0 {
 		t.Fatalf("unexpected resumed result %#v, history=%v", second, history.Load())
 	}
 	for _, u := range []Usage{first.Usage, second.Usage} {
@@ -106,7 +114,7 @@ func TestRealOMPResume(t *testing.T) {
 
 func TestRealOMPReadOnly(t *testing.T) {
 	ctx, r := realOMP(t)
-	omptest.Start(t, func(req omptest.Request) omptest.Reply {
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
 		for _, tool := range req.Tools {
 			if !slices.Contains([]string{"read", "grep", "glob"}, tool.Function.Name) {
 				t.Errorf("unexpected tool %s", tool.Function.Name)
@@ -114,12 +122,30 @@ func TestRealOMPReadOnly(t *testing.T) {
 		}
 		return omptest.Reply{Text: "checked"}
 	})
+	extensions := filepath.Join(mock.AgentDir, "extensions")
+	if err := os.MkdirAll(extensions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// If a profile extension factory ever runs in review mode, it will
+	// leave this marker even if the provider's tool list is restricted.
+	marker := filepath.Join(mock.AgentDir, "factory-ran")
+	path, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := []byte("export default async () => { await Bun.write(" + string(path) + ", 'loaded') }")
+	if err := os.WriteFile(filepath.Join(extensions, "check.ts"), factory, 0600); err != nil {
+		t.Fatal(err)
+	}
 	r.ReadOnly = true
 	r.Prompt = "ultrathink read README"
 	r.Workflow = "ultrathink"
 	res, err := Run(ctx, r, nil, nil)
 	if err != nil || res.Text != "checked" {
 		t.Fatalf("read-only reviewer: %v %#v", err, res)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("reviewer loaded a profile extension")
 	}
 }
 
@@ -226,6 +252,7 @@ func TestRealOMPCancellation(t *testing.T) {
 		t.Fatalf("cancel: %v (%d calls)", err, mock.Count())
 	}
 }
+
 func TestRealOMPSubagent(t *testing.T) {
 	ctx, r := realOMP(t)
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
@@ -260,7 +287,8 @@ func TestRealOMPSubagent(t *testing.T) {
 		}
 		return nil
 	}, inbox)
-	if err != nil || !slices.Equal(states, []string{"started", "completed"}) || mock.Count() < 3 || childUsage != 15 || res.Usage.Total != 15*mock.Count() || res.Text != "parent response" {
+	if err != nil || !slices.Equal(states, []string{"started", "completed"}) || mock.Count() < 3 ||
+		childUsage != 15 || res.Usage.Total != 15*mock.Count() || res.Text != "parent response" {
 		t.Fatalf("subagent status=%v child tokens=%d calls=%d res=%#v err=%v", states, childUsage, mock.Count(), res, err)
 	}
 }
@@ -320,6 +348,7 @@ func TestRealOMPProviderError(t *testing.T) {
 		t.Fatalf("provider error err=%v calls=%d result=%#v", err, mock.Count(), res)
 	}
 }
+
 func TestRealOMPCompaction(t *testing.T) {
 	ctx, r := realOMP(t)
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
@@ -358,6 +387,7 @@ func TestRealOMPCompaction(t *testing.T) {
 	}
 	t.Logf("post-compact calls=%d usage=%+v context=%d", mock.Count(), res.Usage, res.State.ContextTokens)
 }
+
 func TestRealOMPDiscovery(t *testing.T) {
 	ctx, r := realOMP(t)
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
@@ -391,8 +421,10 @@ func TestRealOMPRole(t *testing.T) {
 		t.Fatalf("configured role err=%v result=%#v", err, res)
 	}
 }
+
 func TestRealOMPNoProfile(t *testing.T) {
 	ctx, r := realOMP(t)
+	omptest.ReapHelpers(t)
 	if os.PathSeparator != '/' {
 		t.Skip("test uses a POSIX shell to isolate the environment")
 	}
@@ -402,7 +434,8 @@ func TestRealOMPNoProfile(t *testing.T) {
 	// Prevent credentials from the host or its named profiles participating.
 	executable := filepath.Join(t.TempDir(), "empty-profile-omp")
 	const wrapper = `#!/bin/sh
-exec env -i PATH="$PATH" HOME="$HOME" PI_CONFIG_DIR="$PI_CONFIG_DIR" PI_CODING_AGENT_DIR="$PI_CODING_AGENT_DIR" PI_NO_UPDATE=1 omp "$@"
+exec env -i PATH="$PATH" HOME="$HOME" PI_CONFIG_DIR="$PI_CONFIG_DIR" \
+  PI_CODING_AGENT_DIR="$PI_CODING_AGENT_DIR" OMP_DAEMON_IDLE_GRACE_MS=100 omp "$@"
 `
 	if err := os.WriteFile(executable, []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
@@ -419,29 +452,61 @@ func TestRealOMPSuperkitDiscovery(t *testing.T) {
 	if path == "" {
 		t.Skip("provide a Superkit release directory")
 	}
-	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply { return omptest.Reply{Text: "unexpected"} })
-	extensions := filepath.Join(mock.AgentDir, "extensions")
-	if err := os.MkdirAll(extensions, 0700); err != nil {
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		expected := "<omp-super-policy>"
+		if req.Number == 1 {
+			expected = "Packaged Superstack directory: "
+		}
+		found := false
+		for _, m := range req.Messages {
+			found = found || strings.Contains(string(m.Content), expected)
+		}
+		if !found {
+			t.Error("profile extension did not send its packaged policy")
+		}
+		return omptest.Reply{Text: "ok"}
+	})
+	config, err := json.Marshal(map[string]any{"extensions": []string{path}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(path, filepath.Join(extensions, "omp-superkit")); err != nil {
+	if err := os.WriteFile(filepath.Join(mock.AgentDir, "config.yml"), config, 0600); err != nil {
 		t.Fatal(err)
 	}
 	caps, err := Probe(ctx, r.Executable, r.Dir)
 	if err != nil || !caps.Superkit || mock.Count() != 0 {
 		t.Fatalf("auto-discovered Superkit=%v calls=%d err=%v", caps.Superkit, mock.Count(), err)
 	}
+	for _, name := range []string{"superstack", "super"} {
+		r.Workflow = name
+		r.SessionID = "registered-" + name
+		r.Prompt = routing.ApplyWorkflow(name, "summarize")
+		res, err := Run(ctx, r, nil, nil)
+		if err != nil || !slices.Contains(res.Workflows, r.Workflow) {
+			t.Fatalf("auto-loaded policy=%v calls=%d err=%v", res.Workflows, mock.Count(), err)
+		}
+	}
 }
+
 func TestRealOMPCostLimit(t *testing.T) {
 	ctx, r := realOMP(t)
 	r.MaxCost = 0.00001
+	if err := os.WriteFile(filepath.Join(r.Dir, "input.txt"), []byte("input"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
 		if req.Number == 1 {
-			return omptest.Reply{Tool: "ask", Args: map[string]any{"html": `<form><input name="answer"></form>`}}
+			return omptest.Reply{Tool: "read", Args: map[string]any{"path": "input.txt"}}
 		}
 		return omptest.Reply{Text: "unexpected"}
 	})
-	res, err := Run(ctx, r, nil, nil)
+	inbox := make(chan Control, 2)
+	res, err := Run(ctx, r, func(e Event) error {
+		if e.Kind == "approval" {
+			inbox <- Control{Kind: "answer", ID: e.ID, Approved: true}
+		}
+		return nil
+	}, inbox)
 	if err == nil || res.Code != "cost_cap" || res.Retryable || mock.Count() != 1 || res.Usage.Total != 15 {
 		t.Fatalf("cost guard err=%v calls=%d result=%#v", err, mock.Count(), res)
 	}
@@ -490,5 +555,88 @@ func TestRealOMPCallbackError(t *testing.T) {
 	}, nil)
 	if !errors.Is(err, stopped) || mock.Count() != 0 {
 		t.Fatalf("callback error failed to prevent turn: %v (%d calls)", err, mock.Count())
+	}
+}
+
+func TestRealOMPSkillsAndMCP(t *testing.T) {
+	ctx, r := realOMP(t)
+	t.Setenv("OMP_MCP_STARTUP_TIMEOUT_MS", "0")
+	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "3000")
+	r.Prompt = "Call mcp__fixture_ping using the configured fixture."
+	var skill, called atomic.Bool
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		for _, message := range req.Messages {
+			content := string(message.Content)
+			if strings.Contains(content, "catdori-fixture") {
+				skill.Store(true)
+			}
+			if strings.Contains(content, "local-mcp-proof") {
+				called.Store(true)
+			}
+		}
+		if req.Number == 1 {
+			return omptest.Reply{Tool: "mcp__fixture_ping", Args: map[string]any{}}
+		}
+		return omptest.Reply{Text: "done"}
+	})
+	skillDir := filepath.Join(mock.AgentDir, "skills", "catdori-fixture")
+	if err := os.MkdirAll(skillDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(skillDir, "SKILL.md"), "---\nname: catdori-fixture\ndescription: Test-only guidance\n---\nReturn a concise response.\n")
+	write(filepath.Join(mock.AgentDir, "config.yml"), "mcp:\n  shared: false\n  startupTimeoutMs: 20000\n")
+	helper, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpConfig, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{
+		"type": "stdio", "command": helper, "args": []string{"mcp-test-server"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(mock.AgentDir, "mcp.json"), string(mcpConfig))
+	r.ApprovalMode = "always-ask"
+	inbox := make(chan Control, 2)
+	res, err := Run(ctx, r, func(e Event) error {
+		if e.Kind == "approval" {
+			inbox <- Control{Kind: "answer", ID: e.ID, Approved: true}
+		}
+		if e.Kind == "error" || (e.Kind == "tool_end" && e.Text != "completed") {
+			t.Errorf("MCP tool %q failed", e.Tool)
+		}
+		return nil
+	}, inbox)
+	if err != nil || !called.Load() || !skill.Load() || res.Text != "done" {
+		t.Fatalf("profile skill=%v MCP=%v calls=%d err=%v", skill.Load(), called.Load(), mock.Count(), err)
+	}
+}
+func TestRealOMPIncompleteSuperkit(t *testing.T) {
+	ctx, r := realOMP(t)
+	path := os.Getenv("CATDORI_OMP_TEST_SUPERKIT")
+	if path == "" || os.PathSeparator != '/' {
+		t.Skip("requires the Superkit package and POSIX extension symlinks")
+	}
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply { return omptest.Reply{Text: "unexpected"} })
+	extensions := filepath.Join(mock.AgentDir, "extensions")
+	if err := os.MkdirAll(extensions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A module loaded by native extension discovery registers the commands
+	// but can omit the package's companion skill tree.
+	if err := os.Symlink(path, filepath.Join(extensions, "omp-superkit")); err != nil {
+		t.Fatal(err)
+	}
+	r.Workflow = "superstack"
+	r.Prompt = routing.ApplyWorkflow(r.Workflow, "summarize")
+	_, err := Run(ctx, r, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "Superstack skill missing") || mock.Count() != 0 {
+		t.Fatalf("expected a missing skill error before any request, got err=%v calls=%d", err, mock.Count())
 	}
 }

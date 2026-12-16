@@ -38,6 +38,8 @@ func TestPromptBoundary(t *testing.T) {
 		"session id":       func(r *Request) { r.SessionID = "" },
 		"extension":        func(r *Request) { r.SuperkitPath = "relative" },
 		"approval":         func(r *Request) { r.ApprovalMode = "trust" },
+		"bypass approval":  func(r *Request) { r.ApprovalMode = "yolo" },
+		"cached approval":  func(r *Request) { r.ApprovalMode = "always-ask-cached" },
 		"limit":            func(r *Request) { r.MaxCost = math.NaN() },
 		"agents":           func(r *Request) { r.MaxAgents = -1 },
 		"model flag":       func(r *Request) { r.Model = "--agent-dir" },
@@ -65,7 +67,9 @@ func TestPromptBoundary(t *testing.T) {
 
 func TestEnvironment(t *testing.T) {
 	allowed := []string{"PATH=/bin", "PI_CODING_AGENT_DIR=/profile", "GATEWAY_API_KEY=test", "OMP_PROFILE=my-profile"}
-	src := append(slices.Clone(allowed), "CATDORI_SECRET=x", "telegram_token=x", "DISCORD_TOKEN=x", "SLACK_TOKEN=x", "GIT_SSH=x", "GH_TOKEN=x", "GITHUB_TOKEN=x", "GITHUB_ENTERPRISE_TOKEN=x", "GH_ENTERPRISE_TOKEN=x")
+	src := append(slices.Clone(allowed), "CATDORI_SECRET=x", "telegram_token=x", "DISCORD_TOKEN=x",
+		"SLACK_TOKEN=x", "GIT_SSH=x", "GH_TOKEN=x", "GITHUB_TOKEN=x",
+		"GITHUB_ENTERPRISE_TOKEN=x", "GH_ENTERPRISE_TOKEN=x")
 	if dst := Environment(src); !slices.Equal(dst, allowed) {
 		t.Fatal("runtime inherited control-plane configuration or lost provider settings")
 	}
@@ -95,7 +99,8 @@ func TestArguments(t *testing.T) {
 	}
 	reviewer := &runtime{scratch: t.TempDir()}
 	args, err = reviewer.args(Request{ReadOnly: true, SuperkitPath: dir, ApprovalMode: "yolo"}, true)
-	if err != nil || reviewer.prefix != "" || slices.Contains(args, "--extension") || !slices.Contains(args, "read,grep,glob") || !slices.Contains(args, "always-ask") || !slices.Contains(args, "--no-session") {
+	if err != nil || reviewer.prefix != "" || slices.Contains(args, "--extension") ||
+		!slices.Contains(args, "read,grep,glob") || !slices.Contains(args, "always-ask") || !slices.Contains(args, "--no-session") {
 		t.Fatalf("unexpected review arguments: %v %v", args, err)
 	}
 }
@@ -119,18 +124,56 @@ func TestDiagnosticBoundaries(t *testing.T) {
 }
 
 func TestCapabilitiesExcludeSensitiveFields(t *testing.T) {
-	m := rpc.ModelInfo{Provider: "proxy", ID: "test", BaseURL: "https://private.invalid", Headers: map[string]string{"Authorization": "private"}, ContextWindow: rpc.Ptr(int64(1000))}
-	rows := []rpc.ModelPickerRow{{ID: "test", Provider: "proxy", Thinking: []rpc.ConfiguredThinkingLevel{"auto", "low"}, Roles: []rpc.ModelPickerRole{{Role: "smol"}}}}
+	m := rpc.ModelInfo{
+		Provider: "proxy", ID: "test", BaseURL: "https://private.invalid",
+		Headers:       map[string]string{"Authorization": "private"},
+		ContextWindow: rpc.Ptr(int64(1000)),
+	}
+	rows := []rpc.ModelPickerRow{{
+		ID: "test", Provider: "proxy",
+		Thinking: []rpc.ConfiguredThinkingLevel{"auto", "low"},
+		Roles:    []rpc.ModelPickerRole{{Role: "smol"}},
+	}}
 	out := projectModels([]rpc.ModelInfo{m}, rows)
-	if len(out) != 1 || out[0].ContextWindow != 1000 || !slices.Equal(out[0].Thinking, []string{"auto", "low"}) || !slices.Equal(out[0].Roles, []string{"smol"}) {
+	if len(out) != 1 || out[0].ContextWindow != 1000 ||
+		!slices.Equal(out[0].Thinking, []string{"auto", "low"}) || !slices.Equal(out[0].Roles, []string{"smol"}) {
 		t.Fatalf("bad model projection: %#v", out)
 	}
-	s := projectState(rpc.SessionState{Model: &m, ConfiguredThinkingLevel: rpc.Ptr(rpc.ConfiguredThinkingLevelAuto), ThinkingLevel: rpc.Ptr(rpc.ThinkingLevel("low")), ContextUsage: &rpc.ContextUsage{Tokens: 25, ContextWindow: 500, Percent: 5}, UsageLimit: &rpc.UsageLimitState{Value: rpc.UsageLimitLowPriority{ResetsAtSec: 1600000000}}})
-	if s.Model != "proxy/test" || s.Thinking != "low" || s.ConfiguredThinking != "auto" || s.ContextTokens != 25 || s.ContextWindow != 500 || s.ContextPercent != 5 || s.UsageLimit != "low_priority" || s.ResetsAt != 1600000000 {
+	s := projectState(rpc.SessionState{
+		Model:                   &m,
+		ConfiguredThinkingLevel: rpc.Ptr(rpc.ConfiguredThinkingLevelAuto),
+		ThinkingLevel:           rpc.Ptr(rpc.ThinkingLevel("low")),
+		ContextUsage:            &rpc.ContextUsage{Tokens: 25, ContextWindow: 500, Percent: 5},
+		UsageLimit:              &rpc.UsageLimitState{Value: rpc.UsageLimitLowPriority{ResetsAtSec: 1600000000}},
+	})
+	if s.Model != "proxy/test" || s.Thinking != "low" || s.ConfiguredThinking != "auto" ||
+		s.ContextTokens != 25 || s.ContextWindow != 500 || s.ContextPercent != 5 ||
+		s.UsageLimit != "low_priority" || s.ResetsAt != 1600000000 {
 		t.Fatalf("bad state projection: %#v", s)
 	}
 	payload, err := json.Marshal([]any{out, s})
 	if err != nil || strings.Contains(string(payload), "private") {
 		t.Fatal("raw model secrets surfaced")
+	}
+}
+func TestControlValidation(t *testing.T) {
+	for _, c := range []Control{
+		{Kind: "cancel"}, {Kind: "state"}, {Kind: "compact"}, {Kind: "answer", ID: "pending"},
+		{Kind: "steer", Text: "check status"}, {Kind: "model", Model: "provider/vendor/id"},
+		{Kind: "model", Thinking: "medium"}, {Kind: "model", Model: "p/m", Thinking: "auto"},
+	} {
+		if err := c.Validate(); err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	for _, c := range []Control{
+		{}, {Kind: "answer"}, {Kind: "answer", ID: "d", Text: strings.Repeat("a", 1<<17)},
+		{Kind: "model"}, {Kind: "model", Model: "p/"}, {Kind: "model", Model: "/id"},
+		{Kind: "model", Model: "@role"}, {Kind: "model", Model: "p/model", Thinking: "impossible"},
+		{Kind: "steer", Text: "\n /session"}, {Kind: "steer", Text: "!!abc"},
+	} {
+		if c.Validate() == nil {
+			t.Fatalf("invalid %s accepted", c.Kind)
+		}
 	}
 }

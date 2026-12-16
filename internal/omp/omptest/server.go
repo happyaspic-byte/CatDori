@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +81,21 @@ type Reply struct {
 // environment variables to subprocesses. Do not combine with t.Parallel.
 func Start(t testing.TB, respond func(Request) Reply) *Server {
 	t.Helper()
+	ReapHelpers(t)
+	// A fresh HOME alone does not isolate environment-based providers.
+	// Avoid real credentials during dynamic discovery and role selection.
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(name)
+		if strings.HasPrefix(upper, "CATDORI_") {
+			continue
+		}
+		if strings.HasPrefix(upper, "OMP_AUTH_BROKER_") || strings.HasPrefix(upper, "AWS_") ||
+			strings.HasSuffix(upper, "_TOKEN") || strings.HasSuffix(upper, "_KEY") ||
+			strings.HasSuffix(upper, "_CREDENTIALS") || strings.HasSuffix(upper, "_BASE_URL") {
+			t.Setenv(name, "")
+		}
+	}
 	s := &Server{AgentDir: t.TempDir()}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.gateway.Load() && r.Header.Get("Authorization") != "Bearer local-fixture" {
@@ -157,7 +173,6 @@ func Start(t testing.TB, respond func(Request) Reply) *Server {
 	t.Setenv("PI_CODING_AGENT_DIR", s.AgentDir)
 	t.Setenv("OMP_PROFILE", "")
 	t.Setenv("PI_PROFILE", "")
-	t.Setenv("PI_NO_UPDATE", "1")
 	config := fmt.Sprintf(`providers:
   catdori-test:
     baseUrl: %s/v1

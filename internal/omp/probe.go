@@ -54,9 +54,9 @@ func ProbeWithSuperkit(ctx context.Context, executable, dir, path string) (caps 
 	for _, c := range commands {
 		caps.Commands = append(caps.Commands, c.Name)
 	}
-	caps.Superkit = supportsSuperkit(commands)
+	caps.Superkit = supportsSuperkit(commands) && p.superstack
 	if path != "" && !caps.Superkit {
-		return caps, errors.New("Superkit extension commands missing")
+		return caps, errors.New("Superkit commands or packaged Superstack skill missing, configure the release directory")
 	}
 	items, err := p.GetAvailableModels(ctx)
 	if err != nil {
@@ -197,11 +197,15 @@ func (p *runtime) startup(ctx context.Context) (rpc.SessionState, []string, erro
 				}
 				observation := p.observe(v.Message)
 				if observation.Key == "tools" {
-					var names []string
-					if err := json.Unmarshal(observation.Value, &names); err != nil {
+					var active struct {
+						Names      []string
+						Superstack bool
+					}
+					if err := json.Unmarshal(observation.Value, &active); err != nil {
 						return s, nil, err
 					}
-					return s, names, nil
+					p.superstack = active.Superstack
+					return s, active.Names, nil
 				}
 			case rpc.ExtensionError:
 				return s, nil, errors.New("OMP extension startup failed")

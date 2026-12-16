@@ -9,8 +9,9 @@ account. A remote worker needs its own installation and provider access. Use a
 dedicated unprivileged account or VM for each trust domain. Keep its private
 OMP profile and CatDori worker state outside all project roots.
 
-An existing OMP installation can be used directly. The tested combination is
-`@oh-my-pi/pi-coding-agent@19.7.0` and Bun 1.4.5 on Linux amd64. The npm CLI
+An existing OMP installation can be used directly. Linux amd64 tests cover
+the standalone OMP 19.7.0 binary and `@oh-my-pi/pi-coding-agent@19.7.0`
+with Bun 1.4.5. The standalone release bundles its runtime. The npm CLI
 runs `/usr/bin/env bun`, so Bun must be on the worker's non-interactive PATH
 even when the path to OMP is absolute. To install a private copy with npm, run
 these commands under the worker account.
@@ -24,11 +25,17 @@ omp --version
 omp models
 ```
 
-Ensure this PATH is set for systemd or the [SSH worker](workers.md) as well.
+Ensure the corresponding PATH is set for systemd or the [SSH worker](workers.md).
+In a container, run with an init process that reaps child processes, e.g.
+`docker run --init`. OMP manages a shared per-user daemon. When no clients
+or units remain it exits after a default three-second idle grace period. Units
+such as language servers can hold it longer. Avoid killing the daemon during
+a normal turn or health probe.
+
 Check the active OMP profile in a trusted directory. Run `omp` and select a
 provider with `/login` or an available local model with `/model`. Complete any
-first-use MCP authorization there. On the hub, `catdori setup --omp
-"$(command -v omp)"` saves the executable. Use `catdori start`,
+first-use MCP authorization there. On the hub,
+`catdori setup --omp "$(command -v omp)"` saves the executable. Use `catdori start`,
 `catdori doctor` and `catdori model list` to check the service, RPC negotiation
 and worker catalogs. The version check accepts 19.x starting at 19.7.0. Other
 versions in this range still require compatibility tests. Each connection must
@@ -109,9 +116,11 @@ catdori usage
 - The RPC input must fit under 1 MiB after JSON and base64 encoding. The
   adapter accepts PNG, JPEG, GIF and WebP for compatible vision models.
   Task and steering text cannot start with a slash or an exclamation mark.
-- Superkit is optional. An installed extension can be discovered in the
-  active profile. Alternatively set `catdori setup --superkit /absolute/path/to/omp-superkit`
-  with a verified release directory. Avoid loading a second copy. CatDori
+- Superkit is optional. In the active profile's `config.yml`, include the
+  complete package in `extensions: ["/absolute/path/to/omp-superkit"]`.
+  Alternatively set `catdori setup --superkit /absolute/path/to/omp-superkit`
+  with a verified release directory. Avoid loading a second copy. A link
+  to the entry script alone can omit the packaged Superstack skill. CatDori
   checks required tools, extension commands and per-turn notices or policy
   blocks. Activation alone cannot prove that a tool ran or a change succeeded.
   See [OMP](../analysis/omp.md) and [Superkit](../analysis/superkit.md) for evidence.
@@ -132,12 +141,19 @@ catdori usage
 비특권 계정이나 VM을 나누고 OMP 프로필과 CatDori 워커 상태는 모든 프로젝트
 루트 밖에 보관한다.
 
-기존 설치본을 사용할 수 있다. Linux amd64에서 검증한 조합은
-`@oh-my-pi/pi-coding-agent@19.7.0`과 Bun 1.4.5이다. npm CLI가
+기존 설치본을 사용할 수 있다. Linux amd64에서 독립 실행형 OMP 19.7.0 및
+`@oh-my-pi/pi-coding-agent@19.7.0`과 Bun 1.4.5 조합을 검증했다.
+독립 실행형에는 런타임이 포함된다. npm CLI가
 `/usr/bin/env bun`으로 실행되므로 OMP 경로를 절대 경로로 지정해도 워커의
 비대화식 PATH에 Bun이 있어야 한다. 설치본이 필요하면 위 첫 번째 셸 예시를
 워커 계정에서 실행한다. systemd와 [SSH 워커](workers.md)에도 같은 PATH를
 지정한다.
+
+컨테이너에서는 `docker run --init` 등으로 종료한 자식 프로세스를 수거할
+수 있는 init 프로세스를 실행한다. OMP는 사용자별 공유 데몬을 관리한다.
+접속한 클라이언트와 작업 단위가 모두 없어지면 기본 3초 후 종료한다.
+언어 서버가 남아 있으면 더 오래 유지될 수 있다. 일반 턴 실행이나
+상태 점검 때 공유 데몬을 강제로 종료하지 않는다.
 
 신뢰하는 디렉터리에서 `omp`를 실행하고 `/login`으로 공급자에 로그인하거나
 `/model`로 로컬 모델을 선택한다. MCP의 최초 인증도 여기서 완료한다.
@@ -194,9 +210,11 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
 - RPC 입력은 JSON과 base64 변환을 마친 상태에서 1 MiB 미만이어야 한다.
   호환되는 시각 모델에 PNG, JPEG, GIF, WebP를 보낼 수 있다. 작업 지시와
   실행 중 추가 지시의 첫 글자로 슬래시나 느낌표를 사용할 수 없다.
-- Superkit은 선택 사항이다. 활성 프로필에 설치된 확장을 자동으로 찾거나,
+- Superkit은 선택 사항이다. 활성 프로필의 `config.yml`에
+  `extensions: ["/absolute/path/to/omp-superkit"]`으로 패키지를 등록하거나
   검증한 릴리스 디렉터리를 `catdori setup --superkit /absolute/path/to/omp-superkit`으로
-  연결한다. 중복 설치를 피한다. CatDori가 필요한 도구와 확장 명령을 확인하고
+  연결한다. 두 방식을 중복 사용하지 않는다. 진입 스크립트만 연결하면 패키지의
+  Superstack 스킬이 누락될 수 있다. CatDori가 필요한 도구와 확장 명령을 확인하고
   해당 턴의 공지나 정책 블록을 검사한다. 활성화와 실제 도구 실행·변경 성공은
   별도로 검증한다. [OMP](../analysis/omp.md)와 [Superkit](../analysis/superkit.md)
   분석에 근거가 있다.
@@ -217,10 +235,11 @@ CATDORI_OMP_TEST=1 CATDORI_OMP_TEST_SUPERKIT=/absolute/path/to/omp-superkit \
 ```
 
 The first command runs unit tests. The opt-in commands launch real OMP with
-temporary profiles and a loopback OpenAI-compatible test provider. The last
+temporary profiles, a local stdio MCP tool and a loopback OpenAI-compatible
+test provider. The last
 also tests Superkit. They do not validate a production 9router-go deployment,
 a paid provider, real billing or third-party MCP credentials.
 
-첫 명령은 단위 테스트이다. 나머지는 임시 프로필, 로컬 OpenAI 호환 모의 공급자와
+첫 명령은 단위 테스트이다. 나머지는 임시 프로필, 로컬 stdio MCP 도구, OpenAI 호환 모의 공급자와
 실제 OMP로 실행한다. 마지막 명령에는 Superkit 검증도 포함된다. 운영 중인
 9router-go 서버, 유료 모델, 실제 청구 및 외부 MCP 인증은 이 검증에 포함되지 않는다.

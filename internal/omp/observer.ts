@@ -4,6 +4,7 @@ export default function observe(pi) {
   const prefix = "catdori:__RUN_NONCE__:";
   const observed = new Set();
   let cursor = 0;
+  let superstack = false;
   function report(ctx, key, value) {
     if (ctx.agent.kind !== "main" || observed.has(key)) return;
     observed.add(key);
@@ -13,7 +14,8 @@ export default function observe(pi) {
   pi.on("session_start", (_, ctx) => {
     if (ctx.agent.kind !== "main") return;
     cursor = ctx.sessionManager.getEntries().length;
-    report(ctx, "tools", pi.getActiveTools());
+    superstack = ctx.skills.some(skill => skill.name === "superstack");
+    report(ctx, "tools", { names: pi.getActiveTools(), superstack });
   });
   // Non-chat model calls such as compaction are journaled separately.
   // Active-window RPC statistics may lose a prior turn on compaction.
@@ -38,24 +40,54 @@ export default function observe(pi) {
   }
   pi.on("session_compact", journalUsage);
   pi.on("agent_end", journalUsage);
+  const superPolicy = block =>
+    block.startsWith("<omp-super-policy>\n<super-mode>") &&
+    block.endsWith("</super-mode>\n</omp-super-policy>");
+  const stackTag = "<omp-superstack-policy>";
+  const stackStart = stackTag + "\nPackaged Superstack directory: ";
+  const stackEnd = "\n</omp-superstack-policy>";
+  function someText(content, matches) {
+    if (typeof content === "string") return matches(content);
+    return Array.isArray(content) && content.some(block =>
+      typeof block?.text === "string" && matches(block.text));
+  }
+
   pi.on("before_agent_start", (event, ctx) => {
-    if (event.reason !== "prompt") return;
-    if (event.systemPrompt.some(block =>
-      block.startsWith("<omp-super-policy>\n<super-mode>") &&
-      block.endsWith("</super-mode>\n</omp-super-policy>"))) {
+    if (event.reason === "prompt" && event.systemPrompt.some(superPolicy)) {
       report(ctx, "super", true);
     }
   });
+  let checkProjection = false;
   pi.on("context", (event, ctx) => {
-    // Superkit inserts a fresh developer block for this request. A pasted
-    // policy, historical assistant text, or a tool result is not evidence.
+    if (ctx.agent.kind !== "main") return;
+    if (!observed.has("super") && ctx.getSystemPrompt().some(superPolicy)) report(ctx, "super", true);
+    if (!superstack || observed.has("superstack")) return;
+    // The usual case, Superkit inserted a fresh attributed developer block.
     if (event.messages.some(message =>
       message.role === "developer" && message.attribution === "agent" &&
-      Array.isArray(message.content) && message.content.some(block =>
-        block.type === "text" &&
-        block.text.startsWith("<omp-superstack-policy>\nPackaged Superstack directory: ") &&
-        block.text.endsWith("\n</omp-superstack-policy>")))) {
+      someText(message.content, text => text.startsWith(stackStart) && text.endsWith(stackEnd)))) {
       report(ctx, "superstack", true);
+      return;
     }
+    // OMP can load profile-configured packages after CLI extensions. In
+    // that order we must see the policy *added after* this context hook.
+    // Reject any pre-existing marker, including quoted and historical text.
+    checkProjection = !event.messages.some(message =>
+      someText(message.content, text => text.includes(stackTag)));
+  });
+  pi.on("before_provider_request", ({payload}, ctx) => {
+    if (ctx.agent.kind !== "main" || !checkProjection || observed.has("superstack")) return;
+    checkProjection = false;
+    // A state entry alone can be stale. Require both the current branch's
+    // enabled state and the newly projected packaged policy in this request.
+    const enabled = ctx.sessionManager.getBranch().findLast(entry =>
+      entry.type === "custom" && entry.customType === "omp-superstack:state");
+    if (enabled?.data !== true) return;
+    const messages = payload?.messages ?? payload?.input ?? payload?.contents;
+    if (!Array.isArray(messages)) return;
+    if (messages.some(message => someText(message?.content ?? message?.parts, text => {
+      const start = text.indexOf(stackStart);
+      return start !== -1 && text.indexOf(stackEnd, start + stackStart.length) !== -1;
+    }))) report(ctx, "superstack", true);
   });
 }
