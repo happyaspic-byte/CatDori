@@ -291,7 +291,11 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 		return err
 	}
 	if t.maxCost > 0 {
-		if err = t.emit(Event{Kind: "notice", Text: "OMP cost limit active. Using fixed effort and mechanical stop detection. Automatic prewalk, task splitting, judged rules and automatic memory recall are disabled."}); err != nil {
+		notice := "OMP cost limit active. Using fixed effort and mechanical stop detection. Automatic prewalk, task splitting, judged rules and automatic memory recall are disabled."
+		if !r.ReadOnly {
+			notice += " OMP model fallback is off for this turn. Hub retry policy still applies."
+		}
+		if err = t.emit(Event{Kind: "notice", Text: notice}); err != nil {
 			return err
 		}
 	}

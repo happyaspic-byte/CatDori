@@ -264,34 +264,124 @@ func TestRealWorkerBudgetedCompact(t *testing.T) {
 				Prompt: "Write note.txt. " + strings.Repeat("region ", 3000), Worktree: true, Commit: true,
 				Test: []string{"git", "diff", "--exit-code"}, Model: omptest.ReasoningModel, Thinking: "auto",
 				ApprovalMode: "always-ask", MaxAgents: 2, TurnBudget: .000039, TimeoutSec: 90}
+			want := int64(2)
 			if mode == "complete" {
-				job.TurnBudget = .000099
+				job.TurnBudget, want = .000099, 4
 			}
-			s, approvals := turn(t, ctx, target, job, omp.Control{Kind: "compact", ID: "compact-after-edit"})
-			note, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
-			must(t, err)
-			cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
-			cmd.Dir = s.Worktree.Path
-			cmd.Env = omp.Environment(os.Environ())
-			head, err := cmd.Output()
-			must(t, err)
-			current := strings.TrimSpace(string(head))
-			changed := current != s.Worktree.Base
-			u := s.Result.Usage
-			t.Logf("compact cap=%.6f calls=%d state=%s code=%s tokens=%d committed=%t tested=%t", job.TurnBudget, mock.Count(), s.State, s.Result.Code, u.Total, changed, s.Test != nil)
-			if approvals != 1 || string(note) != "approved edit\n" || u.Total != 15*mock.Count() ||
-				math.Abs(u.CostUSD-.00002*float64(mock.Count())) > 1e-12 {
-				t.Fatalf("unexpected approval, edit or usage=%+v error=%s", u, s.Error)
-			}
-			if mode == "refused" {
-				if mock.Count() != 2 || s.State != Failed || s.Result.Code != "cost_cap" || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
-					t.Fatal("a refused compact must leave the edit uncommitted")
+			checkCompactEdit(t, ctx, target, job, mock, 1, want, mode == "refused")
+		})
+	}
+}
+
+// A split compaction starts two summaries together. Its optional short
+// title sees both responses and must include the earlier task label in
+// the balance before OMP admits it. An omitted title is still a successful
+// compact. A refusal before the summaries is a failed operator command.
+func TestRealWorkerLabelCompactionBudget(t *testing.T) {
+	if os.Getenv("CATDORI_OMP_TEST") != "1" {
+		t.Skip("set CATDORI_OMP_TEST=1 with OMP on PATH")
+	}
+	for _, tc := range []struct {
+		name      string
+		cap       float64
+		summaries int64
+	}{
+		{"refused", .000119, 0},
+		{"below", .000159, 2},
+		{"exact", .000160, 2},
+		{"above", .000161, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			var side, children atomic.Int64
+			var inherited atomic.Bool
+			mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
+				switch q.Number {
+				case 1:
+					return omptest.Reply{Tool: "write", Args: map[string]any{"path": "note.txt", "content": "approved edit\n"}}
+				case 2:
+					return omptest.Reply{Tool: "task", Args: map[string]any{
+						"name": "leaf", "agent": "task", "task": "Check the measurements in the report.", "solutionSpace": "none",
+					}}
 				}
-			} else if mock.Count() != 4 || !u.CostKnown || s.State != Succeeded || !changed || s.SHA != current || s.Test == nil || !s.Test.Passed {
-				t.Fatalf("expected a summary, commit and successful test, got %s", s.Error)
+				if len(q.Tools) <= 1 {
+					switch side.Add(1) {
+					case 1:
+						return omptest.Reply{Text: "<title>Local report</title>"}
+					case 2:
+						return omptest.Reply{Text: "part_alpha", Delay: 300 * time.Millisecond}
+					case 3:
+						return omptest.Reply{Text: "part_beta", Delay: 450 * time.Millisecond}
+					default:
+						body, _ := json.Marshal(q.Messages)
+						inherited.Store(bytes.Contains(body, []byte("part_alpha")) && bytes.Contains(body, []byte("part_beta")))
+						return omptest.Reply{Text: "short reference"}
+					}
+				}
+				if q.Model == "local-thinking" {
+					children.Add(1)
+					return omptest.Reply{Text: "child replied", Delay: 700 * time.Millisecond}
+				}
+				return omptest.Reply{Text: "writer done"}
+			})
+			config := map[string]any{
+				"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+				"task":       map[string]any{"agentModelOverrides": map[string]any{"task": omptest.ReasoningModel}},
+				"modelRoles": map[string]any{"tiny": omptest.Model},
+			}
+			if tc.name == "exact" {
+				// Both summaries pass the gate together, even when the
+				// provider queues their HTTP requests one at a time.
+				config["providers"] = map[string]any{"maxInFlightRequests": map[string]int{"catdori-test": 1}}
+			}
+			omptest.WriteConfig(t, mock.AgentDir, config)
+			target := probe(t, local(t))
+			initTestRepo(t, target.Root)
+			job := Job{ID: token(), TaskID: "compact", Session: "writer", Dir: ".", Mode: "run",
+				Prompt: "Write a note and delegate a review. " + strings.Repeat("region ", 3000), Worktree: true, Commit: true,
+				Test: []string{"git", "diff", "--exit-code"}, Model: omptest.Model, Thinking: "off",
+				ApprovalMode: "always-ask", MaxAgents: 3, TurnBudget: tc.cap, TimeoutSec: 90}
+			s := checkCompactEdit(t, ctx, target, job, mock, 2, 6+tc.summaries, tc.summaries == 0)
+			b, err := os.ReadFile(s.Result.State.SessionFile)
+			must(t, err)
+			labels := bytes.Count(b, []byte(`"purpose":"task-label"`))
+			summaries := int64(bytes.Count(b, []byte(`"purpose":"compaction:soft"`)))
+			t.Logf("split cap=%.6f labels=%d summaries=%d inherited=%t", tc.cap, labels, summaries, inherited.Load())
+			if children.Load() != 1 || side.Load() != 1+tc.summaries || inherited.Load() != (tc.summaries == 3) ||
+				labels != 1 || summaries != tc.summaries {
+				t.Fatalf("unexpected compact requests, child=%d side=%d", children.Load(), side.Load())
 			}
 		})
 	}
+}
+
+func checkCompactEdit(t *testing.T, ctx context.Context, target Target, job Job, mock *omptest.Server, wantApprovals int, wantCalls int64, refused bool) Snapshot {
+	t.Helper()
+	s, approvals := turn(t, ctx, target, job, omp.Control{Kind: "compact", ID: "compact-after-edit"})
+	note, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
+	must(t, err)
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
+	cmd.Dir = s.Worktree.Path
+	cmd.Env = omp.Environment(os.Environ())
+	head, err := cmd.Output()
+	must(t, err)
+	current := strings.TrimSpace(string(head))
+	changed := current != s.Worktree.Base
+	u := s.Result.Usage
+	t.Logf("compact cap=%.6f calls=%d state=%s code=%s tokens=%d committed=%t tested=%t", job.TurnBudget, mock.Count(), s.State, s.Result.Code, u.Total, changed, s.Test != nil)
+	if approvals != wantApprovals || mock.Count() != wantCalls || string(note) != "approved edit\n" || u.Total != 15*mock.Count() ||
+		math.Abs(u.CostUSD-.00002*float64(mock.Count())) > 1e-12 {
+		t.Fatalf("unexpected approval, edit or usage=%+v error=%s", u, s.Error)
+	}
+	if refused {
+		if s.State != Failed || s.Result.Code != "cost_cap" || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
+			t.Fatal("a refused compact must leave the edit uncommitted")
+		}
+	} else if !u.CostKnown || s.State != Succeeded || !changed || s.SHA != current || s.Test == nil || !s.Test.Passed {
+		t.Fatalf("expected a summary, commit and successful test, got %s", s.Error)
+	}
+	return s
 }
 
 // OMP can end an exhausted series of empty stops with a completed prompt

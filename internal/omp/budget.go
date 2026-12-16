@@ -54,6 +54,11 @@ ttsr:
 mnemopi:
   autoRecall: false
 `
+		// Title generation can try each role in sequence outside the
+		// session gate. Keep the selected model, including offline mode.
+		if !r.ReadOnly {
+			settings += "retry:\n  modelFallback: false\n"
+		}
 	}
 	return settings
 }

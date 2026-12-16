@@ -163,6 +163,9 @@ func TestBudgetedConfig(t *testing.T) {
 				t.Fatalf("unexpected arguments %v err=%v", args, err)
 			}
 			settings := r.limitSettings()
+			if strings.Contains(settings, "retry:\n  modelFallback: false") != (tc.budget && !r.ReadOnly) {
+				t.Fatalf("unexpected title fallback policy in %q", settings)
+			}
 			if strings.Count(settings, "task:") > 1 || strings.Contains(settings, "  maxConcurrency: 2\n") != tc.concurrency {
 				t.Fatalf("incorrect task limit %q", settings)
 			}

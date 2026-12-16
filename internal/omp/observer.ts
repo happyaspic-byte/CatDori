@@ -10,6 +10,34 @@ let closedCost = 0;
 let spawning = false;
 let hasLabels = false;
 let refuse;
+let deductLabel;
+let canLabel;
+
+// OMP uses one cost gate for the agent tree and for each request in
+// a split summary. Its internal balance excludes task labels. Lower the
+// in-memory cap by their actual cost so queued calls see the same limit.
+// Leave a stricter cap in place and never write the operator's profile.
+async function bindLimit(ctx) {
+  const {findScopedSettings} = await import("@oh-my-pi/pi-coding-agent/config/settings");
+  const {cfgSessionMaxCost} = await import("@oh-my-pi/pi-coding-agent/session/settings");
+  const {cfgOffline} = await import("@oh-my-pi/pi-coding-agent/config/auxiliary-model-policy");
+  const settings = findScopedSettings(ctx.cwd);
+  if (!settings || cfgSessionMaxCost.get(settings) !== limit) {
+    throw new Error("OMP session cost limit unavailable");
+  }
+  canLabel = () => {
+    // Offline titles can use the active model even with no title roles.
+    const scope = findScopedSettings() ?? settings;
+    return cfgOffline.get(scope) || ["tiny", "commit", "smol"].some(role => scope.getModelRole(role));
+  };
+  let remaining = limit;
+  deductLabel = cost => {
+    if (!(cost > 0)) return;
+    const current = cfgSessionMaxCost.get(settings) ?? limit;
+    remaining = Math.max(Number.MIN_VALUE, Math.min(remaining, current) - cost);
+    cfgSessionMaxCost.override(settings, remaining);
+  };
+}
 
 function watchCosts(ctx, report) {
   const manager = ctx.sessionManager;
@@ -19,15 +47,20 @@ function watchCosts(ctx, report) {
   // belongs to an earlier turn and cannot consume this allowance again.
   const base = main ? 0 : manager.getUsageStatistics().cost;
   let cursor = manager.getEntries().length;
-  let previous = -1, charged = 0, folded = 0;
+  let previous = -1, charged = 0, folded = 0, pending = 0;
   function cost() {
     const current = manager.getUsageStatistics().cost;
-    if (current === previous) return charged;
+    // Even a free title can close an outstanding job's retry window.
+    if (current === previous && !pending) return charged;
     previous = current;
     const entries = manager.getEntries();
     for (; cursor < entries.length; cursor++) {
       const row = entries[cursor];
-      if (row.type === "model_usage" && row.purpose === "task-label") hasLabels = true;
+      if (row.type === "model_usage" && row.purpose === "task-label") {
+        hasLabels = true;
+        if (row.stopReason !== "error" && pending > 0) pending--;
+        deductLabel(row.usage?.cost?.total);
+      }
       // A completed task can also copy its child's bill into the parent.
       const msg = row.message;
       if (msg?.role === "toolResult" && msg.toolName === "task") {
@@ -37,16 +70,34 @@ function watchCosts(ctx, report) {
     charged = Math.max(charged, current - base - folded);
     return charged;
   }
-  sessions.add(cost);
-  return () => {
-    if (sessions.delete(cost)) closedCost += cost();
+  // The title shares its task's abort signal. When a session may still
+  // owe a title, stop its running task jobs at exhaustion to interrupt
+  // transient retries. Other job types have independent owners.
+  function cancelPending() {
+    if (!pending) return;
+    const jobs = ctx.getAsyncJobSnapshot()?.running ?? [];
+    for (const job of jobs) {
+      if (job.type === "task" && ctx.cancelAsyncJob(job.id)) refuse?.();
+    }
+  }
+  const session = {
+    cost, cancelPending,
+    spawn() { if (canLabel()) pending++; },
+    close() { if (sessions.delete(session)) closedCost += cost(); },
   };
+  sessions.add(session);
+  return session;
+}
+
+function totalSpend() {
+  let spent = closedCost;
+  for (const session of sessions) spent += session.cost();
+  return spent;
 }
 
 function overLimit(spawn) {
   if (!spawning) return false;
-  let spent = closedCost;
-  for (const cost of sessions) spent += cost();
+  const spent = totalSpend();
   // Block before a new task can launch a title request. For ordinary
   // turns let the native gate handle the refusal unless a label was billed.
   if (spent < limit || (!spawn && !hasLabels)) return false;
@@ -65,19 +116,31 @@ export default function observe(pi) {
     ctx.ui.notify(prefix + JSON.stringify({ key, value }), "info");
   }
 
-  let close;
+  let session;
   if (limit > 0) {
-    pi.on("session_shutdown", () => close?.());
+    pi.on("session_shutdown", () => session?.close());
     pi.on("before_subagent_spawn", () => {
       spawning = true;
       if (overLimit(true)) return {block: true, reason: "OMP cost limit reached before delegation"};
+      session?.spawn();
     });
-    pi.on("context", (_, ctx) => {
+    const guard = (_, ctx) => {
       if (overLimit(false)) ctx.abort();
-    });
+    };
+    pi.on("context", guard);
+    function settle(amount) {
+      if (!spawning || totalSpend() + amount < limit) return;
+      for (const owner of sessions) owner.cancelPending();
+    }
+    // The finalized assistant charge is available before persistence,
+    // tool dispatch and turn_end. Stop pending retries immediately.
+    pi.on("assistant_message", ({message}) => settle(message.usage?.cost?.total ?? 0));
+    pi.on("turn_end", () => settle(0));
+    pi.on("session.compacting", guard);
   }
-  pi.on("session_start", (_, ctx) => {
-    if (limit > 0) close = watchCosts(ctx, report);
+  pi.on("session_start", async (_, ctx) => {
+    if (limit > 0 && ctx.agent.kind === "main") await bindLimit(ctx);
+    if (limit > 0) session = watchCosts(ctx, report);
     if (ctx.agent.kind !== "main") {
       // Each subagent binds a fresh extension. The default task agent
       // can enable auto even when the parent selected a fixed effort.
