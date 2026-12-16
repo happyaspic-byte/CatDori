@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/happyaspic-byte/CatDori/internal/hub"
 	"github.com/happyaspic-byte/CatDori/internal/instance"
 	"github.com/happyaspic-byte/CatDori/internal/maintenance"
 )
@@ -341,6 +342,42 @@ func TestSystemdUninstall(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUninstallMissingHomeRefusesOrphanedUnits(t *testing.T) {
+	for _, unit := range unitNames(true) {
+		t.Run(unit, func(t *testing.T) {
+			f := serviceTestDir(t)
+			f.c.home = filepath.Join(f.root, "missing")
+			requireService(t, os.MkdirAll(f.s.dir, 0700))
+			path := filepath.Join(f.s.dir, unit)
+			requireService(t, os.WriteFile(path, []byte("existing unit"), 0600))
+			if err := f.c.uninstallAt(t.Context(), f.s.exe); err == nil {
+				t.Fatal("uninstalled despite an unaccounted systemd unit")
+			}
+			f.read(f.s.exe)
+			f.read(path)
+		})
+	}
+}
+
+func TestSystemdUninstallLeavesBusyServiceRunning(t *testing.T) {
+	f := serviceTestDir(t)
+	requireService(t, f.s.register(t.Context(), false))
+	requireService(t, os.WriteFile(filepath.Join(f.root, hubUnit+".active"), nil, 0600))
+	db, err := hub.OpenDB(t.Context(), f.s.home)
+	requireService(t, err)
+	defer db.Close()
+	_, err = db.Exec("INSERT INTO records(kind,id,parent,data) VALUES ('active','attempt','task','{}')")
+	requireService(t, err)
+	if err = f.c.uninstallAt(t.Context(), f.s.exe); err == nil || !strings.Contains(err.Error(), "active worker") {
+		t.Fatalf("expected busy installation, got %v", err)
+	}
+	if strings.Contains(string(f.read(filepath.Join(f.root, "actions"))), "stop "+hubUnit) {
+		t.Fatal("interrupted a running hub before checking worker activity")
+	}
+	f.state(hubUnit+".active", true)
+	f.read(f.s.exe)
 }
 
 func TestSystemdControlOwnership(t *testing.T) {

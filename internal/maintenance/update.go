@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/flock"
+	"github.com/happyaspic-byte/CatDori/internal/hub"
 )
 
 const (
@@ -26,6 +27,34 @@ type updateSource struct {
 	io.ReadCloser
 	size   int64
 	digest string
+}
+
+// CheckIdle is safe to run before stopping a live hub. Repeat it under the
+// instance lock before replacing the executable to catch newly admitted work.
+func CheckIdle(ctx context.Context, home string) error {
+	db, err := dbFile(filepath.Join(home, hub.Database), "ro")
+	if os.IsNotExist(err) {
+		return checkSidecars(home, false)
+	}
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var schema int
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&schema); err != nil {
+		return err
+	}
+	if schema != hub.Schema {
+		return fmt.Errorf("unsupported database schema %d (want %d)", schema, hub.Schema)
+	}
+	var active bool
+	if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM records WHERE kind='active')").Scan(&active); err != nil {
+		return err
+	}
+	if active {
+		return errors.New("active worker attempts; reconcile them before maintenance")
+	}
+	return nil
 }
 
 // Update installs a verified release or a local build pinned by SHA-256. The
@@ -47,11 +76,17 @@ func PrepareUpdate(ctx context.Context, executable, version, sourceFile, sha256 
 	return prepareUpdate(ctx, executable, version, sourceFile, sha256, releaseClient(nil))
 }
 
+// PrepareRollback verifies the saved binary before the caller stops the hub.
+// As with PrepareUpdate, the caller must close the returned installation lock.
+func PrepareRollback(ctx context.Context, executable string) (*PreparedUpdate, error) {
+	return prepareCLI(ctx, executable, nil)
+}
+
 // Rollback restores the last verified binary paired with this exact executable.
 // It never downloads code or restores application data.
 func Rollback(executable string) error {
 	ctx := context.Background()
-	p, err := prepareCLI(ctx, executable, nil)
+	p, err := PrepareRollback(ctx, executable)
 	if err != nil {
 		return err
 	}

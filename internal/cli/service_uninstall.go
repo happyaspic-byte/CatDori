@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package cli
 
 import (
@@ -7,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"github.com/happyaspic-byte/CatDori/internal/instance"
 	"github.com/happyaspic-byte/CatDori/internal/maintenance"
@@ -23,26 +26,49 @@ func (c *client) uninstall(ctx context.Context) error {
 	return c.emit(map[string]string{"removed": exe, "retained": c.home})
 }
 
+func installerOwned(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid() && info.Mode().IsRegular()
+}
+
+// install.sh does not create a data directory until init or setup. A
+// nonempty directory still needs the full configuration and idle checks.
+func emptyHome(home string) (bool, error) {
+	if err := instance.CheckDir(home); err != nil {
+		if os.IsNotExist(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	entries, err := os.ReadDir(home)
+	return len(entries) == 0, err
+}
+
 // uninstallAt preflights every owned file before stopping the hub. The
 // executable is the final removal, after which there is nothing left to undo.
 func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 	executable, err := os.Lstat(exe)
-	if err != nil || !executable.Mode().IsRegular() {
-		return errors.New("expected a regular installed executable")
+	if err != nil || !installerOwned(executable) {
+		return errors.New("expected a regular installed executable owned by this user")
 	}
 	installed := exe + ".installed"
+	receipt, err := os.Lstat(installed)
+	if err != nil || !installerOwned(receipt) {
+		return errors.New("expected an install.sh marker owned by this user")
+	}
 	data, err := instance.ReadPrivate(installed)
 	if err != nil || string(data) != "catdori-install-v1\n" {
 		return errors.New("not managed by install.sh; remove the binary via the original installation method")
-	}
-	if err := instance.CheckDir(c.home); err != nil {
-		return err
 	}
 	installLock, err := maintenance.LockInstallation(exe)
 	if err != nil {
 		return err
 	}
 	defer installLock.Unlock()
+	fresh, err := emptyHome(c.home)
+	if err != nil {
+		return err
+	}
 	var s userService
 	var names []string
 	var marker []byte
@@ -96,11 +122,16 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 
 	var tx serviceChanges
 	defer tx.finish(&err)
-	if len(names) == 0 {
+	if !fresh {
+		if err := maintenance.CheckIdle(ctx, c.home); err != nil {
+			return err
+		}
+	}
+	if len(names) == 0 && !fresh {
 		if err := c.stop(ctx); err != nil {
 			return err
 		}
-	} else {
+	} else if len(names) > 0 {
 		for _, name := range []string{timerUnit, hubUnit} {
 			if prior[name].active {
 				if err := tx.change(ctx, name, "stop", "start"); err != nil {
@@ -109,13 +140,17 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 			}
 		}
 	}
-	l, err := instance.Lock(c.home)
-	if err != nil {
-		return err
-	}
-	defer l.Unlock()
-	if err := c.idle(ctx); err != nil {
-		return err
+	if !fresh {
+		l, err := instance.Lock(c.home)
+		if err != nil {
+			return err
+		}
+		defer l.Unlock()
+		if err := maintenance.CheckIdle(ctx, c.home); err != nil {
+			return err
+		}
+	} else if stillEmpty, e := emptyHome(c.home); e != nil || !stillEmpty {
+		return errors.New("data directory changed during uninstall")
 	}
 	if len(names) > 0 {
 		for _, name := range []string{timerUnit, hubUnit} {
@@ -137,6 +172,9 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 		if err := tx.write(filepath.Join(c.home, receiptFile), marker, nil); err != nil {
 			return err
 		}
+	}
+	if now, e := os.Lstat(installed); e != nil || !os.SameFile(now, receipt) {
+		return errors.New("installation marker changed during uninstall")
 	}
 	if err := tx.write(installed, data, nil); err != nil {
 		return err

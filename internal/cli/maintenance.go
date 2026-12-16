@@ -2,15 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/happyaspic-byte/CatDori/internal/hub"
 	"github.com/happyaspic-byte/CatDori/internal/instance"
 	"github.com/happyaspic-byte/CatDori/internal/maintenance"
 )
@@ -69,24 +68,6 @@ func (c *client) maintenance(root *cobra.Command) {
 	root.AddCommand(uninstall)
 }
 
-func (c *client) idle(ctx context.Context) error {
-	if _, e := os.Stat(filepath.Join(c.home, hub.Database)); os.IsNotExist(e) {
-		return nil
-	}
-	db, err := hub.OpenDB(ctx, c.home)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	var active bool
-	if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM records WHERE kind='active')").Scan(&active); err != nil {
-		return err
-	}
-	if active {
-		return errors.New("active worker attempts; start the hub to reconcile them before maintenance")
-	}
-	return nil
-}
 func (c *client) changeBinary(ctx context.Context, action, release, file, hash string, restart bool) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -97,60 +78,73 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 		return err
 	}
 	var staged *maintenance.PreparedUpdate
-	if action == "update" {
+	if action == "rollback" {
+		staged, err = maintenance.PrepareRollback(ctx, exe)
+	} else {
 		staged, err = maintenance.PrepareUpdate(ctx, exe, release, file, hash)
-		if err != nil {
-			return err
-		}
-		defer staged.Close()
-		if !staged.Changed() {
-			return c.emit(map[string]any{"action": action, "changed": false, "executable": exe, "version": instance.Version})
-		}
+	}
+	if err != nil {
+		return err
+	}
+	defer staged.Close()
+	result := map[string]any{"action": action, "changed": staged.Changed(), "executable": exe}
+	if !staged.Changed() {
+		result["version"] = instance.Version
+		return c.emit(result)
 	}
 	if restart {
+		// Skip an avoidable outage when the hub still owns work. The
+		// locked check below catches admissions racing this first read.
+		if err = maintenance.CheckIdle(ctx, c.home); err != nil {
+			return err
+		}
 		if err = c.stop(ctx); err != nil {
 			return err
 		}
 	}
-	apply := func(ctx context.Context) error {
+	apply := func(ctx context.Context, candidate *maintenance.PreparedUpdate) error {
 		lock, e := instance.Lock(c.home)
 		if e != nil {
 			return e
 		}
 		defer lock.Unlock()
-		if e = c.idle(ctx); e != nil {
+		if e = maintenance.CheckIdle(ctx, c.home); e != nil {
 			return e
 		}
-		if action == "rollback" {
-			return maintenance.Rollback(exe)
-		}
-		return staged.Apply(ctx)
+		return candidate.Apply(ctx)
 	}
-	err = apply(ctx)
-	if staged != nil {
-		err = errors.Join(err, staged.Close())
-	}
+	err = apply(ctx, staged)
 	if restart {
 		after, statErr := os.Stat(exe)
 		startCtx, startCancel := context.WithTimeout(context.Background(), c.timeout)
 		defer startCancel()
-		startErr := c.start(startCtx)
+		health, startErr := c.startHealth(startCtx)
 		if startErr != nil && err == nil && action == "update" && statErr == nil && !os.SameFile(before, after) {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			if stopErr := c.stop(stopCtx); stopErr != nil {
 				return errors.Join(startErr, stopErr)
 			}
-			action = "rollback"
-			if rbErr := apply(stopCtx); rbErr != nil {
+			if closeErr := staged.Close(); closeErr != nil {
+				return errors.Join(startErr, closeErr)
+			}
+			rollback, rbErr := maintenance.PrepareRollback(stopCtx, exe)
+			if rbErr != nil {
 				return errors.Join(startErr, rbErr)
 			}
-			return errors.Join(fmt.Errorf("update rolled back after startup failure: %w", startErr), c.start(stopCtx))
+			defer rollback.Close()
+			if rbErr := apply(stopCtx, rollback); rbErr != nil {
+				return errors.Join(startErr, rbErr)
+			}
+			_, recoverErr := c.startHealth(stopCtx)
+			return errors.Join(fmt.Errorf("update rolled back after startup failure: %w", startErr), recoverErr)
 		}
-		return errors.Join(err, startErr)
+		if err = errors.Join(err, startErr); err == nil {
+			err = json.Unmarshal(health, &result)
+		}
 	}
-	if err != nil {
+	if err = errors.Join(err, staged.Close()); err != nil {
 		return err
 	}
-	return c.emit(map[string]string{"action": action, "executable": exe})
+	return c.emit(result)
 }

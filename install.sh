@@ -43,7 +43,7 @@ while (($#)); do
     --bin-dir) target_dir=${2:?missing bin directory}; shift ;;
     --sha256) pin=${2:?missing digest}; shift ;;
     --no-omp) install_omp=0 ;;
-    --systemd) service=--systemd ;;
+    --systemd) [[ $service == --auto-update ]] || service=--systemd ;;
     --auto-update) service=--auto-update ;;
     --help|-h) usage; exit 0 ;;
     *) fail "unknown option: $1" ;;

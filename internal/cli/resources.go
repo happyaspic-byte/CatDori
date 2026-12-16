@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -16,7 +17,13 @@ func (c *client) resources(root *cobra.Command) {
 	add := cmd("add NAME PATH", "Register a trusted project", cobra.ExactArgs(2), func(cmd *cobra.Command, args []string) error {
 		p.Name = args[0]
 		p.Path = args[1]
-		if !remote {
+		if remote {
+			// The hub treats absolute paths as local. Require a clean SSH
+			// path here, before the CLI-only --remote-only flag is lost.
+			if !fs.ValidPath(p.Path) || p.Path == "." || !filepath.IsLocal(p.Path) || strings.ContainsAny(p.Path, "\x00\\:") {
+				return errors.New("--remote-only requires a relative path below the SSH worker root, such as team/app")
+			}
+		} else {
 			path, err := filepath.Abs(p.Path)
 			if err != nil {
 				return err

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -133,27 +134,37 @@ func (c *client) serve(ctx context.Context) error {
 	return err
 }
 func (c *client) start(ctx context.Context) error {
+	health, err := c.startHealth(ctx)
+	if err != nil {
+		return err
+	}
+	return c.emit(health)
+}
+
+// Maintenance may need to restart the old binary after a failed update.
+// Let the outer command report the overall outcome exactly once.
+func (c *client) startHealth(ctx context.Context) (json.RawMessage, error) {
 	if _, err := instance.Load(c.home); err != nil {
-		return fmt.Errorf("run catdori setup first: %w", err)
+		return nil, fmt.Errorf("run catdori setup first: %w", err)
 	}
 	if res, e := c.request(ctx, "GET", "health", nil); e == nil {
-		return c.emit(res)
+		return res, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	var exited chan error
 	if c.managed() {
 		if err := c.system(ctx, "start"); err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		exe, e := os.Executable()
 		if e != nil {
-			return e
+			return nil, e
 		}
 		f, e := os.OpenFile(filepath.Join(c.home, "service.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		defer f.Close()
 		child := exec.Command(exe, "--home", c.home, "serve")
@@ -161,20 +172,20 @@ func (c *client) start(ctx context.Context) error {
 		child.Stderr = f
 		detach(child)
 		if err := child.Start(); err != nil {
-			return err
+			return nil, err
 		}
 		exited = make(chan error, 1)
 		go func() { exited <- child.Wait() }()
 	}
 	for {
 		if res, e := c.request(ctx, "GET", "health", nil); e == nil {
-			return c.emit(res)
+			return res, nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("hub did not become ready: %w", ctx.Err())
+			return nil, fmt.Errorf("hub did not become ready: %w", ctx.Err())
 		case <-exited:
-			return fmt.Errorf("hub exited; inspect %s", filepath.Join(c.home, "service.log"))
+			return nil, fmt.Errorf("hub exited; inspect %s", filepath.Join(c.home, "service.log"))
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
