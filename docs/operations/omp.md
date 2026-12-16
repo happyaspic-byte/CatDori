@@ -192,10 +192,14 @@ catdori usage
   For a resumed session it can use an ID from the last 64 KiB of the
   worker's private file. OMP confirms the starting point before input.
   For edits, the observer reports the starting ID and individual charges.
-  CatDori counts each native entry ID once, even when both the observer
-  and RPC report it. If a summary or the lookup itself is interrupted,
-  the worker can recover completed charges after the last confirmed ID
-  from the final 8 MiB of that session file after OMP exits.
+  OMP can also prepare summaries in the background without applying them
+  or announcing compaction. Those calls can incur costs even if the
+  visible context stays the same. After OMP exits, the worker checks for
+  charges since the confirmed position on both completion and cancellation.
+  It checks the last 64 KiB first and can read up to the last 8 MiB.
+  Each entry ID counts once across observer, RPC and file records.
+  When a question is interrupted, completed summaries alone cannot
+  establish the cost of its unanswered request.
   A lost cursor, a response beyond the 64 MiB RPC limit or an incomplete
   summary can leave the total uncertain. Check provider usage before
   allocating the remaining budget. The worker never edits that file.
@@ -366,9 +370,12 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   파일의 마지막 64 KiB에서 가져온 ID를 활용할 수 있다. 입력 전에 OMP와
   기준 위치를 대조한다. 편집 작업에서는 관찰 확장이 시작 ID와 각 호출의
   사용량을 전달한다. 확장과 RPC가 같은 기록을 전달해도 항목 ID로 대조해
-  한 번만 집계한다. 요약 실행 또는 비용 조회 중에 취소하면 OMP 종료 후
-  같은 세션 파일의 마지막 8 MiB에서 확인된 기준 항목 뒤에
-  저장된 비용을 복구할 수 있다. 기준 항목이
+  한 번만 집계한다. OMP는 압축 알림 없이 백그라운드에서 요약을 준비할 수
+  있다. 대화에 적용하지 않은 요약도 비용이 발생할 수 있다. 작업 완료와
+  취소 모두 OMP가 종료된 뒤 같은 세션 파일에서 기준 위치 이후의 비용을
+  확인한다. 마지막 64 KiB부터 확인하고 필요하면 최대 8 MiB까지 읽는다.
+  이미 집계한 ID는 제외한다. 질문을 취소했다면 완료된 요약 비용만으로
+  응답을 받지 못한 요청의 비용을 확정할 수 없다. 기준 항목이
   사라지거나 RPC 응답이 64 MiB를 넘거나 요약이 끝나지 않으면 총액이
   미확인으로 남을 수 있다. 남은 예산을 배정하기 전에 공급자 사용량과
   대조한다. 워커는 OMP 기록 파일을 편집하지 않는다.

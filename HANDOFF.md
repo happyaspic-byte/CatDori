@@ -151,3 +151,11 @@ The `bc96406` review held two additional interruption cases. From
 Verify a forced exit produces a history warning, one attempt and an
 incomplete total even after restarting the hub. Preserve the difference
 between two equally priced charges and two deliveries of one entry.
+
+Both reviewers held `d8813aa` after observing two background calls on
+an inactive OMP branch. Use [the background test](docs/testing/e2e.md#check-background-summaries)
+from `61ca224`. Expect 45 tokens for a finished question, 30 measured
+tokens on interruption before the reply, and a hold after hub restart.
+Keep asynchronous compaction at its default. Recheck the single-core
+SSH stress case with the original timeouts. The [earlier results](docs/testing/results.ko.md#이전-단일-코어-부하-시험)
+cover timeouts while waiting for all three requests and a cleanup failure.

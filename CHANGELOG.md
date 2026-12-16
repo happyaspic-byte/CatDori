@@ -36,7 +36,8 @@
 - Track summary costs by native entry ID during questions, reviews and
   edits. If cancellation interrupts a summary or its usage lookup, retain
   confirmed charges and mark the total incomplete. Read-only sessions
-  keep their original tool restrictions.
+  keep their original tool restrictions. Include background summaries in
+  the next budget decision even when OMP leaves them out of the conversation.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

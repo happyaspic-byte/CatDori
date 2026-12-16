@@ -130,6 +130,24 @@ deadline. With OMP 19.7.0 the resulting forced exit means `failed` with a
 history warning. After restart expect one attempt, two measured calls
 (30 tokens and $0.00004), and one record for the unconfirmed remainder.
 
+### Check background summaries
+
+```sh
+go test -race -count=100 -run '^TestBackgroundSummarySettlement$' ./internal/omp
+CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
+  go test -race -count=1 -p 1 -v \
+  -run '^Test(RealOMPBackgroundSummary|CompiledBackgroundBudget)$' \
+  ./internal/omp ./tests/e2e
+```
+
+Leave asynchronous compaction at its default. Resume a long read-only
+conversation and wait until two separate summary calls are on disk.
+With no compaction notices, a completed reply should bring the total
+to 45 tokens. A cancellation before the reply leaves 30 measured tokens
+and an unknown final cost. The next ordinary turn after success should
+bill only 15 tokens. Check the compiled hub after a restart as well.
+A $0.00095 estimate must be held when $0.00094 remains.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -237,6 +255,12 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 끝나기 전에 취소합니다. OMP 19.7.0의 종료 제한 시간을 넘겨 강제 종료되면
 작업은 이력 경고와 함께 `failed`로 끝납니다. 허브를 다시 시작한 뒤에도
 시도 1회, 사용량이 확인된 호출 2건과 나머지 비용 미확인 기록 1건이 남습니다.
+
+[백그라운드 요약 검사](#check-background-summaries)에서는 압축 알림 없이
+요약 2건이 저장될 때까지 기다립니다. 정상 완료 시 답변까지 45토큰,
+답변 전 취소 시 확인된 30토큰과 총액 미확인 표시가 남아야 합니다.
+허브 재시작 후 잔액 0.00094달러에서 예상 비용 0.00095달러인 후속 작업이
+추가 호출 없이 보류되는지 확인합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

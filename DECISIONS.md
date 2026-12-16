@@ -82,3 +82,10 @@
     summary when the process stops before `session_compact`. Remember its
     initial append position and preserve the last confirmed position if a
     lookup is interrupted. Stop operator callbacks on cancellation.
+
+20. Settle background summary charges after OMP exits, before comparing
+    the statistics window. OMP can save usage on a different branch and
+    never apply the summary. Check the worker's own session after any
+    submitted prompt. Only a confirmed empty journal can start at the
+    header. Otherwise require the confirmed ID within the bounded tail.
+    Retain individual charges even when the full cost remains unknown.

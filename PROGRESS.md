@@ -185,3 +185,17 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   each under the race detector.
 - REVIEW · Rebind approvals, CI, integration and release checks to the
   exact final revisions. The release report records these results.
+
+### Background summary costs
+
+- BLOCKED · Both reviewers held `d8813aa` because OMP saved speculative
+  summaries without compaction notifications. A restarted hub admitted
+  a job whose estimate exceeded the remaining daily budget.
+- VERIFIED · At `61ca224`, OMP 19.7.0 standalone and npm both yielded
+  45 tokens on completion, 30 measured tokens and an incomplete total
+  on early cancellation. The compiled hub held the next job without a
+  model call. The race detector covered nine boundary cases 100 times.
+  The hub's scripted peer now supplies session history and a nullable
+  leaf ID. All 208 default Go tests passed with the race detector.
+- REVIEW · Require new head-specific evidence for the 44 opt-in tests,
+  CI, two independent reviews and the deployment checks. Repeat on main.
