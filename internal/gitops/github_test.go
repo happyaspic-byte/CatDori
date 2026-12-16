@@ -196,7 +196,7 @@ func (s *repoFixture) client(t *testing.T) GitHub {
 		case "GET ":
 			return fields{"default_branch": "main"}
 		case "GET /pulls":
-			if r.URL.Query().Get("head") != "owner:"+taskBranch || r.URL.Query().Get("base") != "main" {
+			if r.URL.Query().Get("head") != "owner:"+taskBranch || r.URL.Query().Has("base") {
 				t.Fatal("wrong filter")
 			}
 			if s.created {
@@ -308,6 +308,40 @@ func TestPRLifecycle(t *testing.T) {
 		if _, e := g.Merge(ctx, sampleRepo, 7, gate()); e == nil || s.puts != 1 {
 			t.Fatal("repeated merge")
 		}
+	}
+}
+
+func TestEnsurePRRetargetAfterLostResponse(t *testing.T) {
+	s := &repoFixture{}
+	g := dummy(t, func(r *http.Request, path string) any {
+		switch r.Method + " " + path {
+		case "GET /pulls":
+			// The task PR was moved before its creation response arrived.
+			if base := r.URL.Query().Get("base"); s.created && (base == "" || base == "release") {
+				row := s.row()
+				row["base"].(fields)["ref"] = "release"
+				return []any{row}
+			}
+			return []any{}
+		case "GET /git/ref/heads/" + taskBranch:
+			return fields{"ref": "refs/heads/" + taskBranch, "object": fields{"sha": tested, "type": "commit"}}
+		case "POST /pulls":
+			s.posts++
+			s.created = true
+			return http.StatusBadGateway
+		default:
+			t.Fatalf("unexpected %s %s", r.Method, path)
+			return nil
+		}
+	})
+	for range 2 {
+		_, err := g.EnsurePR(t.Context(), sampleRepo, "main", taskBranch, tested, "Feature", "body")
+		if !errors.Is(err, ErrRevisionChanged) {
+			t.Errorf("expected a retargeted revision, got %v", err)
+		}
+	}
+	if s.posts != 1 {
+		t.Fatalf("issued %d POSTs for a retargeted task branch", s.posts)
 	}
 }
 

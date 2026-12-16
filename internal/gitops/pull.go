@@ -138,9 +138,11 @@ func managedBranch(s string) bool {
 	return ok && taskName.MatchString(task)
 }
 
-func (g GitHub) find(ctx context.Context, repo, base, branch string) (pullRow, error) {
+// A task branch owns one PR. Filtering by base would hide a retargeted
+// PR after a lost creation response and could cause a second submission.
+func (g GitHub) find(ctx context.Context, repo, branch string) (pullRow, error) {
 	owner, _, _ := strings.Cut(repo, "/")
-	q := url.Values{"head": {owner + ":" + branch}, "base": {base}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}}
+	q := url.Values{"head": {owner + ":" + branch}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}}
 	var rows []pullRow
 	if err := g.get(ctx, repo, "/pulls?"+q.Encode(), &rows); err != nil {
 		return pullRow{}, err
@@ -149,7 +151,7 @@ func (g GitHub) find(ctx context.Context, repo, base, branch string) (pullRow, e
 		return pullRow{}, errors.New("missing pull request listing")
 	}
 	for _, r := range rows {
-		if r.Number <= 0 || r.Head.Ref != branch || r.Base.Ref != base || !strings.EqualFold(r.Head.Repo.FullName, repo) ||
+		if r.Number <= 0 || r.Head.Ref != branch || r.Base.Ref == "" || !strings.EqualFold(r.Head.Repo.FullName, repo) ||
 			!strings.EqualFold(r.Base.Repo.FullName, repo) {
 			return pullRow{}, errors.New("mismatched pull request listing")
 		}
@@ -174,7 +176,7 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 	if base == branch {
 		return Pull{}, errors.New("target and source branch must differ")
 	}
-	pr, err := g.find(ctx, repo, base, branch)
+	pr, err := g.find(ctx, repo, branch)
 	if err != nil {
 		return Pull{}, err
 	}
@@ -195,7 +197,7 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 		payload := map[string]string{"base": base, "head": branch, "title": title, "body": body}
 		if err := g.request(ctx, http.MethodPost, repo, "/pulls", payload, &pr); err != nil {
 			// Concurrent peer or lost response. Reconcile by identity once.
-			found, findErr := g.find(ctx, repo, base, branch)
+			found, findErr := g.find(ctx, repo, branch)
 			if findErr != nil || found.Number == 0 {
 				return Pull{}, err
 			}
