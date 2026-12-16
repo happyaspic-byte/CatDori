@@ -18,7 +18,11 @@ import (
 // after the ordinary cmd.Wait and cleanup callbacks have finished.
 func ReapHelpers(t testing.TB) {
 	t.Helper()
-	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "100")
+	// Use the adapter's normal daemon lifecycle with isolated profiles.
+	// Never attach to a developer's explicit daemon endpoint.
+	t.Setenv("OMP_DAEMON_IDLE_GRACE_MS", "")
+	t.Setenv("OMP_DAEMON_DIR", "")
+	t.Setenv("OMP_DAEMON_TCP", "")
 	var info unix.Siginfo
 	if unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil) != unix.ECHILD {
 		// Another fixture already owns children. Never wait on its behalf.

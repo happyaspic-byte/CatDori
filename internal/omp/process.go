@@ -70,7 +70,10 @@ func program(executable string) string {
 // Version rejects unrelated binaries, older schema families and unverified
 // major upgrades. Probe additionally verifies the wire and extension APIs.
 func Version(ctx context.Context, executable string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// npm OMP loads Bun and its dependency graph even for --version.
+	// Several cold starts can share one CPU. Leave time for the subsequent
+	// 45s RPC handshake within the worker's 90s inspection budget.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program(executable), "--version")
 	cmd.Env = Environment(cmd.Environ())
@@ -110,6 +113,24 @@ func Environment(src []string) []string {
 		dst = append(dst, kv)
 	}
 	return dst
+}
+
+// A probe usually runs just before the first turn. Reuse OMP's own
+// daemon across that gap so concurrent npm cold starts don't contend
+// with session lease acquisition. Keep an explicit operator override.
+func rpcEnvironment(src []string) []string {
+	env := Environment(src)
+	const key = "OMP_DAEMON_IDLE_GRACE_MS"
+	for i, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, key) {
+			if value == "" {
+				env[i] = key + "=30000"
+			}
+			return env
+		}
+	}
+	return append(env, key+"=30000")
 }
 
 func sessionID(id string) string {
@@ -207,7 +228,7 @@ func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
 	}
 	cmd := exec.Command(program(r.Executable), args...)
 	cmd.Dir = r.Dir
-	cmd.Env = Environment(cmd.Environ())
+	cmd.Env = rpcEnvironment(cmd.Environ())
 	var diagnostic startupDiagnostics
 	cmd.Stderr = &diagnostic
 	cmd.WaitDelay = 2 * time.Second

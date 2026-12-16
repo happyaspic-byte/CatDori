@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"runtime"
 	"sync"
 	"time"
 
@@ -28,20 +29,21 @@ type transport struct {
 }
 
 type Hub struct {
-	frozen    bool
-	db        *sql.DB
-	home      string
-	config    instance.Config
-	started   time.Time
-	clock     func() time.Time
-	bridge    *messaging.Bridge
-	transport transport
-	github    gitops.GitHub
-	eventsMu  sync.Mutex
-	events    chan struct{}
-	busy      sync.Map
-	wg        sync.WaitGroup
-	kick      chan struct{}
+	frozen      bool
+	db          *sql.DB
+	home        string
+	config      instance.Config
+	started     time.Time
+	clock       func() time.Time
+	bridge      *messaging.Bridge
+	transport   transport
+	github      gitops.GitHub
+	eventsMu    sync.Mutex
+	events      chan struct{}
+	busy        sync.Map
+	wg          sync.WaitGroup
+	kick        chan struct{}
+	inspections chan struct{}
 }
 
 func New(ctx context.Context, home string, cfg instance.Config) (*Hub, error) {
@@ -53,8 +55,9 @@ func New(ctx context.Context, home string, cfg instance.Config) (*Hub, error) {
 		return nil, err
 	}
 	h := &Hub{db: db, home: home, config: cfg, started: time.Now(), clock: time.Now, events: make(chan struct{}), kick: make(chan struct{}, 1),
-		github:    gitops.GitHub{Token: cfg.GitHubToken},
-		transport: transport{worker.Probe, worker.Inspect, worker.Start, worker.Poll, worker.Control, worker.Ack},
+		inspections: make(chan struct{}, min(4, runtime.GOMAXPROCS(0))),
+		github:      gitops.GitHub{Token: cfg.GitHubToken},
+		transport:   transport{worker.Probe, worker.Inspect, worker.Start, worker.Poll, worker.Control, worker.Ack},
 	}
 	if cfg.Messaging.Discord != nil || cfg.Messaging.Telegram != nil || cfg.Messaging.Slack != nil {
 		h.bridge, err = messaging.New(db, cfg.Messaging, h.handleMessenger, func(msg string) { h.report("messenger", errors.New(msg)) })

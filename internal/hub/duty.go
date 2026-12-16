@@ -184,11 +184,22 @@ func (h *Hub) target(n node) worker.Target {
 }
 func (h *Hub) probe(ctx context.Context, w node) error {
 	target := h.target(w)
+	age := h.clock().Sub(w.Inspected)
+	inspect := (w.OMPVersion == "" || w.Error != "") && age > time.Minute || age > 30*time.Minute
+	if inspect {
+		// Bound expensive OMP cold starts. A busy hub can defer a new
+		// catalog until the next duty tick without delaying a warm probe.
+		select {
+		case h.inspections <- struct{}{}:
+			defer func() { <-h.inspections }()
+		default:
+			return nil
+		}
+	}
 	info, problem := h.transport.probe(ctx, target)
 	var caps omp.Capabilities
 	var discover error
-	inspect := problem == nil && ((w.OMPVersion == "" || w.Error != "") && h.clock().Sub(w.Inspected) > time.Minute || h.clock().Sub(w.Inspected) > 30*time.Minute)
-	if inspect {
+	if problem == nil && inspect {
 		target.Identity = info.Identity
 		caps, discover = h.transport.inspect(ctx, target, ".")
 	}
