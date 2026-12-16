@@ -1,6 +1,6 @@
 # CatDori
 
-[한국어](README.ko.md) · [Ubuntu operations guide in Korean](docs/operations/README.ko.md) · [Releases](https://github.com/happyaspic-byte/CatDori/releases) · [Verification](docs/testing/README.md)
+[한국어](README.ko.md) · [Ubuntu operations guide in Korean](docs/operations/README.ko.md) · [Releases](https://github.com/happyaspic-byte/CatDori/releases) · [Verification](docs/testing/README.md) · [Korean TOON report](CatDori-v1.0.0-summary.ko.toon)
 
 CatDori runs coding tasks across local and SSH workers. A single Go binary
 serves a React dashboard, a CLI, a REST and WebSocket API and a SQLite WAL

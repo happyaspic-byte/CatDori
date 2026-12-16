@@ -1,0 +1,73 @@
+product: CatDori
+version: 1.0.0
+language: ko
+repository: "https://github.com/happyaspic-byte/CatDori"
+stage: 소스 통합 후보 기록. 병합과 배포 검증 결과는 GitHub Release의 같은 이름 파일에 기록한다.
+release: "https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0"
+architecture:
+  entry: "Go 단일 실행 파일 안에 CLI, 허브, 로컬 워커와 한국어·영어 React 대시보드 포함"
+  flow: CLI·REST·메신저 → 인증과 권한 확인 → SQLite WAL 작업·세션 → 스케줄러 → 로컬 또는 SSH 워커 → OMP RPC v2
+  feedback: 워커 이벤트와 최종 결과를 실행 ID로 대조한다. 허브가 사용량·검증·알림을 저장하고 WebSocket으로 화면 갱신을 알린다.
+  storage: "허브 DB, 워커별 실행 원장, OMP 원본 세션과 Git 저장소를 분리한다. 복원 후 자동 실행은 운영자 검토를 거친다."
+  runtime: OMP 19.7.0과 선택형 Superkit 0.7.6. 모델 호출과 사용자 프로필은 OMP가 관리한다.
+features[9]: "프로젝트별 작업·대화, 단계별 병렬 조사, 단일 작성자와 독립 검수, 우선순위·의존성·예약 실행","역할 10개와 작업 유형 10개, 모델 목록 및 사고 수준, 실행 중 모델 변경, 장애 대체와 세션 복원","작업 감시, 재촉·에스컬레이션, 제한적 재시도와 중단·재개·취소, 체크포인트 및 인계","로컬·SSH 워커의 CPU·메모리·디스크·도구 감시, 동적 동시성, 단절 시 원래 실행 결과 대조","Discord·Telegram·Slack의 대화와 스레드, 질문과 승인, 진행 알림 및 결과 파일","Git 워크트리와 커밋, 이슈와 PR, 동일 SHA 테스트와 독립 검수, 선택형 자동 병합, 병합 후 회귀와 되돌리기","작업·세션·모델·프로젝트·워커별 사용량, 일·월 예산과 미확인 비용 표시, 실행별 재시도 비용","실시간 대시보드 15개 메뉴, 모바일 대응과 테마, 검색과 필터, 역할별 제어, CLI JSON 출력","설치·초기 설정과 진단, systemd 사용자 서비스와 선택형 주간 타이머, 백업·복원 검토, 업데이트·롤백·제거"
+workflow_proofs[10]: ultrathink,orchestrate,workflowz,jevify,super,superstack,super-plan,super-run,super-research,super-graph
+comparisons[4]{project,sha,change}:
+  Cataly,4ba005846c932248fd179c115f89df3ebe196628,실행 소유자와 알림 경로를 영속화하고 재연결·설정 변경 후 중복과 오발송을 방지한다.
+  Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
+  oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
+  omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
+development_checks[6]{scope,result,evidence}:
+  45b3e64,통과,"빌드, 타입 검사, 웹 단위 16건, go vet, Go 경쟁 상태 검사, 설치와 복구"
+  45b3e64,통과,"Chromium 시뮬레이션 19건과 컴파일된 허브 1건, 6종 교차 빌드"
+  45b3e64,통과,"실제 OMP와 Superkit, MCP, OpenSSH 단절·복구, 병렬 상담, 승인 중 허브 강제 종료, 세션 재개와 취소"
+  45b3e64,검수 보류,"이전 요청의 지연 도착, 후속 메시지 유실, 사용량 기록 중단과 다른 홈의 허브 실행 중 설치 변경 문제 재현"
+  a0d0ce2,수정 후 통과,"모의 RPC와 실제 워커 회귀 시험. 지연된 요청은 0회, 명시적 재시도만 1회 실행. 미전달 경고 및 4토큰과 0.50달러 모의 집계 확인"
+  536b65e,수정 후 통과,"설치 파일 공유 시 변경 거부 8건, 동일 파일 무중단 2건, 실패 복구와 안전한 제거"
+development_measurements:
+  platform: "Debian 13 linux/amd64, AMD EPYC 9V74, CPU 할당량 4코어, 메모리 한도 32 GiB"
+  sample: 개발 중 측정. 허브 RSS에는 별도 워커와 OMP 프로세스가 포함되지 않는다.
+  soak_binary_sha256: 272f78e82d46a548846909414e88d41d79848ae866a8c086362d7692b1acdb3e
+  seconds: 3600
+  completed: 30
+  local_model_requests: 30
+  snapshots: 3046
+  p50_ms: 9.047652
+  p95_ms: 129.851306
+  max_ms: 927.603526
+  peak_hub_rss_kib: 28808
+  peak_hub_fds: 19
+  benchmark: "9552b2c 시점 허브·워커 코드, 항목별 2초 기준 3회 중앙값, 500개 작업과 1000개 사용량 행, 네트워크 제외"
+  median_ms:
+    health: 0.021251
+    workers: 0.106981
+    tasks: 17.162116
+    snapshot: 57.409361
+    admission: 2.516123
+    event: 0.60489
+    local_poll: 0.38077
+milestones[13]{sha,change}:
+  62df5be96914bb7339676e523c4896bc80ca7aff,"원작 소스와 실행 흐름, 라이선스 및 재사용 범위 조사"
+  2053b80d29a00f57b1417564d65b81a69b1742b1,"OMP RPC와 작업 배정, 워커 및 Git 검증"
+  37cf80152ee717356071e2024e33c35819c26b04,"SQLite 허브 상태, 메신저, 예산과 복구"
+  8f02e4d69f4bb1ccb4dd1da4722de014fc31335d,"CLI와 내장 대시보드, 실제 프로세스 시험"
+  c8e131fd17b94ebffcd4a749a411de761803a6ed,6종 패키징 및 변경 경로별 GitHub Actions
+  baff0a5ff958b7f29b276bdfcad913a6e95cace1,이어가기 전 워커의 실제 OMP 이력 확인
+  9552b2c8c87eb7213e34435d6526f393dc5f2027,GitHub 조회 중 커밋 변경과 수동 병합 검증
+  45b3e64ecc800bc005fedd612fda3ab3739a0cfa,"첫 공개 통합 후보, 독립 검수에서 보완점 발견"
+  ef9098c63613a54db3a1619b0570c0ffff8aa873,응답 유실 뒤 대상 브랜치가 바뀐 기존 PR 확인
+  fe783de69b581ad6ac8f637c1653be28378801fc,"실행 소유권과 비용 정산, 알림 경로, 독립 검수 및 회귀 후 CI 재확인"
+  ae5bdd8b9ca799c84ce7a06086676806c5d32ca3,거절된 실행 ID 보존 및 미전달 지시 경고
+  a0d0ce27a31fd9f3ce479ab73aec048e5b47443c,"지연된 실행, 입력 유실, 비용 누락에 대한 프로세스 회귀 시험"
+  536b65eb242d6a33bab67f8147fff3cfce5acc00,여러 데이터 경로에서 사용 중인 설치 파일 보호
+integration:
+  base: c255107a960e207a5f788b74e8c39869d6c08d01
+  pull: "https://github.com/happyaspic-byte/CatDori/pull/1"
+  first_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49754716074"
+  status: 정확한 최종 SHA의 독립 검수와 병합 전 결과는 PR에서 확인한다.
+open_items[1]: "소스 기록 작성 시점에 마지막 후보 검수와 CI, 기본 브랜치 회귀, 플랫폼별 실행 확인 및 릴리스 게시가 남아 있다."
+limitations[5]: "실제 유료 모델 계정, 공급자 청구서와 할당량, 사용자의 9router-go 인스턴스는 검증하지 않았다. 모델 응답은 로컬 서버에서 생성했다.",Discord·Telegram·Slack 실계정과 제품 내부의 GitHub 자동 병합은 모의 서비스로 시험했다. CatDori 개발 PR 자체의 실제 GitHub 작업은 별도다.,원격 통신은 루프백 OpenSSH로 검증했다. 실서버 간 장거리 네트워크와 물리 장애는 재현하지 않았다.,systemd는 단위 파일 검사와 서비스 관리자 시뮬레이션을 사용했다. 실제 사용자 로그인과 재부팅은 확인하지 않았다.,코드 서명과 macOS 공증은 제공하지 않는다. 워커는 신뢰하는 프로젝트 및 운영 계정으로 분리해야 한다.
+install[6]: Ubuntu 일반 사용자로 릴리스의 install.sh와 SHA256SUMS 및 CPU에 맞는 바이너리를 같은 디렉터리에 받는다.,"awk '$2 == \"install.sh\" {print $1 \"  install.sh\"}' SHA256SUMS | sha256sum --check --strict -","bash ./install.sh --from-dir \"$PWD\"","export PATH=\"$HOME/.local/bin:$PATH\"",omp --version,기존 프로필이 없으면 omp에서 공급자 로그인 또는 로컬 모델을 설정한다.
+run[5]: catdori setup,catdori start,catdori health,catdori doctor,catdori dashboard
+next[4]: 장기 이력 보관과 쿼리 비용 개선,새 OMP와 Superkit 조합별 호환 시험 확대,실제 운영 계정 연동과 가용성 측정,격리된 워커 및 서명된 배포 출처 검증 강화
+docs[7]: README.ko.md,ARCHITECTURE.md,docs/analysis/README.md,docs/operations/README.ko.md,docs/testing/results.ko.md,docs/releases/README.md,THIRD_PARTY_NOTICES.md

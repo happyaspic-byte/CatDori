@@ -47,3 +47,16 @@ after CI. Check every native job, artifact SHA and the latest remote base.
 On a fresh machine the package runner must install Chromium and OpenSSH
 independently of the first verification job. The release workflow does not
 create a tag or publish packages.
+
+## Integration record
+
+The first candidate `45b3e64` passed CI but did not pass independent review.
+See [the review fixes and measurements](docs/testing/results.ko.md) and the
+[TOON source record](CatDori-v1.0.0-summary.ko.toon). The process regression
+tests are part of `make check` on Linux. Use separate temporary homes for
+installation checks and preserve ongoing operator services.
+
+On resumption inspect [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1),
+`git rev-parse origin/main`, the tag's peeled SHA and `gh release view v1.0.0`.
+The release assets contain the final report and build provenance. Never repeat
+a completed merge, publication or branch removal from a stale local record.

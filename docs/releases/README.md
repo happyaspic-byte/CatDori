@@ -5,6 +5,12 @@ verified tag on the integrated default branch and a published GitHub Release
 constitute a distribution. The [release notes](v1.0.0.md) describe scope.
 [Verification](../testing/README.md) lists what each test actually exercises.
 
+The [source report](../../CatDori-v1.0.0-summary.ko.toon) records development
+measurements and the first independent review. The corresponding release
+asset has the same name and adds the final review, merge, CI, platform and
+checksum evidence. Its digest is recorded separately so that the source
+and its own release metadata never need to reference their own hash.
+
 ## Review the proposed commit
 
 1. Reconcile the branch, status, diff and open PRs with [PROGRESS.md](../../PROGRESS.md).

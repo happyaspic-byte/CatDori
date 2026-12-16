@@ -1,6 +1,6 @@
 # CatDori
 
-[English](README.md) · [Ubuntu 설치와 운영](docs/operations/README.ko.md) · [릴리스](https://github.com/happyaspic-byte/CatDori/releases) · [검증 기록](docs/testing/README.md)
+[English](README.md) · [Ubuntu 설치와 운영](docs/operations/README.ko.md) · [릴리스](https://github.com/happyaspic-byte/CatDori/releases) · [검증 기록](docs/testing/results.ko.md) · [한국어 TOON](CatDori-v1.0.0-summary.ko.toon)
 
 CatDori는 한 대의 허브에서 로컬·SSH 워커의 코딩 작업을 관리합니다.
 Go 실행 파일 하나에 CLI, React 대시보드, REST API, WebSocket과 SQLite WAL

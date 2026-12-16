@@ -79,6 +79,12 @@ means.
 
 ## Release evidence
 
+See [the Korean development record](results.ko.md) for measured values and
+the distinction between the initial review, the fixed scenarios and the final
+distribution. The [Linux process regressions](../../internal/hub/receipt_process_linux_test.go)
+use a local RPC peer and the actual detached worker to reproduce delayed
+starts, interrupted usage writes and an undelivered follow-up.
+
 Record the commit, platform, tool versions, commands, pass and skip counts,
 native target runs, digest verification and limitations together. Publish
 the exact release record next to the [packages](../releases/README.md). A

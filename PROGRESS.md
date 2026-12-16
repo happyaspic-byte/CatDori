@@ -9,18 +9,18 @@ VERIFIED names the checks that passed, and DONE means integrated.
 |---|---|---|
 | 0 · references | VERIFIED | [Four pinned source reviews](docs/analysis/README.md), file evidence, licenses and implementation boundaries |
 | 1 · architecture | VERIFIED | [Architecture](ARCHITECTURE.md) and [durable state transitions](docs/architecture/state.md) |
-| 2 · core | REVIEW | Hub WAL, CLI, loopback Web/API and pinned local control channel, auth and DB tests |
-| 3 · sessions | REVIEW | Native OMP sessions, independent agents and review lanes, metering, questions, context and model controls |
-| 4 · scheduler | REVIEW | Staged plans, budgets, dependency and priority order, timers, duty and hourly loops, injected clock tests |
-| 5 · workers | REVIEW | Host guards, local/SSH receipts, identity checks and reconnect, actual loopback OpenSSH tested |
-| 6 · messengers | REVIEW | Discord, Telegram and Slack adapters with local provider simulators, role and replay tests |
-| 7 · workflows | REVIEW | All ten activation paths exercised via OMP 19.7.0 and Superkit 0.7.6 with local model responses |
-| 8 · GitHub | REVIEW | Real Git worktrees and exact-commit review, simulated GitHub PR/CI, regression and revert cases |
-| 9 · dashboard | REVIEW | 15 menus, responsive mobile/desktop, translated themes, simulated and compiled-hub browser tests |
-| 10 · usage | REVIEW | Per-attempt token and cost deltas, unknown prices, reservations and calendar rollover |
-| 11 · recovery | REVIEW | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
-| 12 · integration | IN_PROGRESS | [Verification matrix](docs/testing/README.md). Linux race and browser passes during development, soak and integrated revision checks in progress |
-| 13 · operations | REVIEW | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Recheck new rollback and uninstall cases |
+| 2 · core | VERIFIED | Hub WAL, CLI, loopback Web/API and pinned local control channel, auth and DB tests |
+| 3 · sessions | VERIFIED | Native OMP sessions, independent agents and review lanes, metering, questions, context and model controls |
+| 4 · scheduler | VERIFIED | Staged plans, budgets, dependency and priority order, timers, duty and hourly loops, injected clock tests |
+| 5 · workers | VERIFIED | Host guards, local/SSH receipts, identity checks and reconnect, actual loopback OpenSSH tested |
+| 6 · messengers | VERIFIED | Discord, Telegram and Slack adapters with local provider simulators, role and replay tests |
+| 7 · workflows | VERIFIED | All ten activation paths exercised via OMP 19.7.0 and Superkit 0.7.6 with local model responses |
+| 8 · GitHub | VERIFIED | Real Git worktrees and exact-commit review, simulated GitHub PR/CI, regression and revert cases |
+| 9 · dashboard | VERIFIED | 15 menus, responsive mobile/desktop, translated themes, simulated and compiled-hub browser tests |
+| 10 · usage | VERIFIED | Per-attempt token and cost deltas, unknown prices, reservations and calendar rollover |
+| 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
+| 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
+| 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
 | 14 · release | IN_PROGRESS | Initial independent acceptance reviews led to corrective commits. Final SHA review, CI, default-branch regression, target runs and release record pending |
 
 The development runs above apply to individual working snapshots. They do not
@@ -43,3 +43,20 @@ accounts and external deployment infrastructure are outside the local fixtures.
 - `9552b2c` rejects mismatched GitHub revision evidence during a read, before
   merging and while reconciling replies. Fixtures cover missing and pending
   CI after an external merge and recovery from ambiguous API writes.
+
+## Integration review
+
+- [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) started at
+  `45b3e64`. The first [CI verification](https://github.com/happyaspic-byte/CatDori/actions/runs/49754716074)
+  passed. Independent review withheld approval of that revision.
+- `ef9098c` to `ae5bdd8` fix changed PR targets, merged-check freshness,
+  stopped service updates, conversation and delivery scope, isolated reviewer
+  verdicts, schedule defaults, lost usage and worker admission races.
+  `a0d0ce2` adds the three corresponding process regressions.
+- `536b65e` protects a managed executable shared by several hubs. Separate
+  homes, a failed swap and rollback, and a read-only portable installation
+  were exercised on Linux. `0290623` clarifies one worker warning.
+- Phase 14 tracks the immutable artifacts outside the source commit. Use
+  the PR for its exact approval and merge record and the [release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
+  for native verification and the final Korean TOON report. A source
+  checkout alone cannot confirm publication.

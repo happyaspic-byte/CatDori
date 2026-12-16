@@ -18,8 +18,8 @@ shell. The temporary server uses its own owner-only directory and key file
 under the system temporary directory. It does not reconfigure any existing SSH
 server, user keys or trust store.
 
-For the tests against a locally installed OMP, ensure `omp --version` is
-`omp/19.7.0` and Bun 1.4.5 is on PATH. Then run from the repository root.
+For tests against a locally installed OMP, ensure `omp --version` is
+`omp/19.7.0`. The npm distribution also needs Bun 1.4.5 on PATH. Then run from the repository root.
 
 ```sh
 make build
