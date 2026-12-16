@@ -241,9 +241,26 @@ CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
 없다. 역할과 모델은 `config/model-roles.ts`와 `config/model-resolver.ts`로 확인한다.
 
 이름이 두 개 이상이면 하나의 결제가 다른 이름의 대기 중 재시도에 영향을
-줄 수 있다. 확장은 이름이 미결일 때만 OMP 타이머로 25밀리초마다
-`getUsageStatistics()`의 누적 비용을 확인한다. 저장소의 응답 처리와
-하위 작업 시작이 겹치면 `context`와 `before_provider_request`에서
+줄 수 있다. `packages/utils/src/fetch-retry.ts`는 대기 뒤 중단 신호를
+확인하고 HTTP 요청을 다시 전송한다. OMP가 대기 종료 직전에 다른 이름의
+비용을 기록하면 25밀리초 간격의 조회로는 이 재전송을 놓칠 수 있다.
+
+`extensibility/extensions/types.ts`의 읽기 인터페이스에는 기록 알림이
+없다. 19.7.0의 `extensibility/extensions/runner.ts`는 실제 매니저를
+전달한다. 독립 실행판과 npm판에서 내보낸 `SessionManager`의 인스턴스와
+공개 필드 `onEntryAppended`를 확인했다. `session/session-manager.ts`는
+사용량 색인을 갱신한 뒤 이 콜백을 호출한다. 원자적 일괄 기록은 알림을
+늦출 수 있다. `collab/host.ts`도 이 필드를 사용한다.
+
+CatDori는 세션을 시작하는 확장들이 초기화를 마친 뒤 위임 시점에 기존
+콜백을 연결한다. 기존 콜백이 예외를 던져도 이름 비용이 미결이면
+`model_usage` 알림에서 `getUsageStatistics()`를 확인하고, 잔액이
+소진되면 같은 이벤트 처리 중에 대기 작업을 취소한다. 세션이 끝날 때
+자신이 마지막 등록자인 경우에만 이전 콜백을 복원한다. OMP의 메서드와
+세션 기록은 변경하지 않는다. 이 연동은 OMP를 올릴 때 재검증해야 한다.
+
+공급자의 응답 처리와 하위 작업 시작이 겹치면 `context`와
+`before_provider_request`에서
 입출력 처리 기회를 준 뒤 다시 확인한다. 바쁜 이벤트 루프는 확인을 늦출
 수 있다. 하위 작업의 답변이 끝날 때 취소 경로를 유지하고, `session_stop`과
 `session.compacting`에서 정산을 기다린다. 10초 안에 확인하지 못하면
@@ -259,13 +276,23 @@ CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
 `acquireProviderSlot`보다 먼저 실행되므로 동시 전송을 제한해도 허용된
 요약이 대기열에 남을 수 있다. 뒤따르는 표시용 요약은 별도로 검사한다.
 
-한 코어에서 npm판의 모델 목록 조회는 공유 데몬이 연결을 받을 수 있기
-전에 끝날 수 있다. 저장 세션을 시작할 때 `node:os`의 `availableParallelism`과
-`@oh-my-pi/pi-utils`의 `isCompiledBinary`를 확인한다. 단일 코어 npm판에만
-`daemon/client.ts`의 `daemonClient()` 연결을 기다리는 절차가 있다. 독립
-실행판에는 그 모듈을 가져오지 않는다. 확장을 끄는 읽기 전용 모드도
-변경하지 않는다. 데몬 연결에 성공해도 개별 세션의 쓰기 권한은 별도로
-확인해야 한다.
+npm판의 모델 목록 조회는 공유 데몬이 연결을 받기 전에 끝날 수 있다.
+저장 세션의 확장은 `@oh-my-pi/pi-utils`의 `isCompiledBinary`를 확인한다.
+npm판에서는 코어 수와 무관하게 `daemon/client.ts`의 `daemonClient()`로
+연결을 기다린다. `DaemonTimeoutError` 또는 데몬 시작 시간 초과의 경우
+기존 시작 제한 시간 안에서 한 번 더 연결한다. 독립 실행판에는 이 모듈을
+가져오지 않는다.
+
+두 배포판 모두 확장을 쓰는 새 세션은 OMP의 `SessionManager.ensureOnDisk()`로
+첫 응답 전에 세션 파일을 만든다. ACP의 `modes/acp/acp-agent.ts`에서도
+사용하는 API다. Go 워커는 세션 디렉터리 안의 일반 파일을 열어 식별자와
+추가 쓰기 권한을 확인한다. 여러 작업 경로를 담은 `additionalDirectories`는
+헤더가 길어질 수 있다. `session/session-header-id.ts`의 읽기 범위에 맞춰
+선택적인 제목 레코드를 포함한 파일 앞부분을 최대 1 MiB까지 확인한다.
+대화 내용을 쓰거나 수정하지 않는다. 확장을
+끄는 새 읽기 전용 세션은 응답 후에야 파일이 생길 수 있어 별도의 빈 파일로
+생성과 삭제를 확인한다. 이후 쓰기 권한 상실이나 저장 공간 부족은 실행과
+종료 단계의 저장 오류 처리 대상이다.
 
 `session/session-maintenance.ts`의 `#emitManualCompactionEnd`와 RPC의
 `compact` 실패 응답에는 `session/cost-gate.ts`의 거절 문구만 들어가고

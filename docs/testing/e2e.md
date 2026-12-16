@@ -26,7 +26,7 @@ make build
 go vet -mod=readonly ./internal/worker/... ./tests/e2e/...
 go test -mod=readonly -race -count=1 ./internal/worker/...
 CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 CATDORI_SSH_TEST=1 \
-  go test -mod=readonly -count=1 -p 1 -v -timeout=15m ./internal/worker/... ./tests/e2e/...
+  go test -mod=readonly -count=1 -p 1 -v -timeout=25m ./internal/omp/... ./internal/worker/... ./tests/e2e/...
 ```
 
 The release integration script installs the pinned OMP toolchain into a
@@ -44,6 +44,10 @@ the binary under test. The tests do not replace it with an in-process hub or
 a mock CLI. Run real OMP packages sequentially on small machines. The scheduler
 deliberately defers admission under CPU, memory or disk pressure, so running
 multiple compilers and OMPs at once can lengthen an end-to-end test.
+The 25-minute timeout covers all tests in each Go package, including
+repeated launches with fresh OMP profiles. Each operation keeps its own
+deadline. The mock provider sends a one-second `Retry-After` on HTTP 503
+so the retry window is reproducible across clients.
 
 ### Check provider isolation and persistence
 
@@ -219,6 +223,29 @@ retries. Repeat with funds and expect a successful retry. With `eval`,
 compare a named child to an automatically labelled child. Count actual
 title requests, child replies and journal entries.
 
+`TestRealOMPParallelLabelBudget` loads a second extension that observes
+the native limit immediately after the journal callback, before a retry
+timer can fire. The limits in millionths of a dollar should be 19 after
+one charge and 379 then 359 in the funded run. The extension also checks
+that it gets its listener back at shutdown. For timing experiments,
+return HTTP 503 with `Retry-After: 1` on one name and finish the other
+around 980–990 ms. Record when the paid entry first becomes visible.
+A server response alone cannot establish when OMP knew the balance.
+
+In `TestRealOMPResume`, check the saved OMP header before the first model
+call. Run `TestRealOMPUnwritableHistory` as an unprivileged POSIX user.
+Deny creation in separate session directories for a normal turn and a
+read-only review. Then deny append access to an existing conversation
+and try to resume. Expect `session_persistence`, no ready event, no new
+provider requests and no retry. The mode-bit test skips on Windows and
+when the test account bypasses file permissions.
+
+Check `TestSessionStorage` for the 1 MiB header boundary. For a larger
+integration case, add multiple temporary workspace paths to the test
+session's `additionalDirectories`. Resume by ID with a cost limit. Verify
+the model receives the previous answer, the session file stays the same
+and only the new reply is charged to this turn.
+
 Pin the Linux hub, worker and OMP to one CPU. In a new profile, run
 `catdori doctor --json` and exercise the first authorized edit immediately
 and after 135 idle seconds. With a loopback provider, verify zero model
@@ -291,6 +318,9 @@ CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 CATDORI_SOAK=1h \
 절대 경로입니다. `CATDORI_OMP_TEST=1`은 실제 OMP를,
 `CATDORI_SSH_TEST=1`은 비루트 Linux의 임시 OpenSSH 서버를 사용합니다.
 기본 테스트만 실행하면 해당 검사는 건너뛰므로 개별 통과 목록을 확인하세요.
+25분 제한은 새 프로필로 OMP를 여러 번 시작하는 시간을 포함해 각 Go 패키지
+전체에 적용됩니다. 개별 작업의 제한 시간은 그대로 유지합니다. 모의 공급자는
+HTTP 503에 `Retry-After: 1`을 보내 재시도 대기 시간을 고정합니다.
 
 허브 강제 종료와 재기동, 대기 중이던 승인 처리, 같은 요청의 중복 방지, Git
 워크트리와 커밋별 검증, 독립 세션 리뷰, 일시 정지와 재개·취소, SSH 장애 중
@@ -373,6 +403,25 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 동시에 지연시켜 하나의 이름이 잔액을 소진하면 다른 이름의 재시도가
 멈추는지 확인합니다. 잔액이 있으면 재시도가 성공해야 합니다. `eval`에서
 이름을 지정한 경우와 자동 생성한 경우의 요청 수와 기록을 대조합니다.
+
+`TestRealOMPParallelLabelBudget`은 별도 확장으로 비용 기록 직후, 재시도
+타이머가 실행되기 전에 OMP 한도를 읽습니다. 첫 조건은 19, 잔액이 충분한
+조건은 379와 359마이크로달러여야 합니다. 종료 시 확장이 원래 콜백을
+돌려받는지도 확인합니다. 시간 경계를 검사하려면 이름 하나에 HTTP 503과
+`Retry-After: 1`을 보내고 다른 이름은 980~990밀리초 후 응답합니다. 응답
+시간 외에 실제 유료 기록을 처음 확인한 시각도 대조합니다.
+
+`TestRealOMPResume`에서 첫 모델 호출 전에 세션 헤더를 확인합니다.
+일반 사용자로 `TestRealOMPUnwritableHistory`를 실행합니다. 일반 작업과
+읽기 전용 검토에서 새 기록을 만들 수 없게 하고, 기존 대화는 추가 쓰기
+권한을 없앤 뒤 재개합니다. 세 경우 모두 `session_persistence`로 중단하고
+준비 완료, 새 모델 호출, 재시도가 없어야 합니다. Windows와 POSIX 파일
+권한을 무시할 수 있는 계정에서는 권한 시험을 건너뜁니다.
+
+`TestSessionStorage`로 헤더의 1 MiB 경계를 검사합니다. 추가 통합 시험에서는
+시험용 세션의 `additionalDirectories`에 여러 임시 작업 폴더를 넣습니다.
+비용 한도를 정하고 같은 ID로 재개한 뒤 이전 답변이 모델에 전달됐는지,
+기록 파일이 같고 새 답변만 이번 사용량에 포함됐는지 확인합니다.
 
 Linux 허브와 워커, OMP에 CPU 하나를 지정합니다. 새 프로필에서
 `catdori doctor --json`을 실행하고 곧바로 첫 편집을 승인하는 경우와

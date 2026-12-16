@@ -120,10 +120,10 @@
     Preserve concurrent work admitted within the allowance, including
     two summary parts queued for a single provider slot. Verify the
     optional display summary independently from those two requests.
-25. When Bun reports one CPU, wait for the npm runtime's daemon client
-    during setup of a persistent session that loads the observer. The
-    daemon may have exited since the last catalog probe. Keep read-only
-    mode free of extensions. Connection readiness cannot prove persistence.
+25. Wait for the npm runtime's daemon client during setup of a persistent
+    session that loads the observer. The daemon may have exited since
+    discovery, even with multiple CPUs. Retry a connection timeout once
+    within the startup deadline. Keep read-only mode free of extensions.
 26. Keep a child cancellable until its outstanding title has settled.
     Check the balance while labels overlap and let OMP process queued
     I/O before a provider handoff. Use the initial lifecycle event to
@@ -131,3 +131,14 @@
     seconds at a settlement boundary, retain measured charges, mark the
     total incomplete and require an explicit retry. A concurrent provider
     error cannot authorize failover in that state.
+27. Handle task-label charges in the same event-loop turn as OMP's
+    usage notification. A polling interval let a second request retry
+    after the first one's cost was already on disk. Check the exported
+    session manager, chain the listener after profile setup and restore
+    it on close if CatDori still owns the slot. Recheck this capability
+    when changing OMP versions.
+28. Ask OMP to save a new session before the first prompt when extensions
+    are active. Check the selected file, native session ID and append
+    permissions without modifying the transcript. For new read-only
+    reviews, check file creation in the private session directory.
+    Check later storage failures independently throughout shutdown.

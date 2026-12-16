@@ -17,8 +17,12 @@
 
 ### Reliability checks
 
-- Waited for OMP's daemon connection on single-core npm workers before
-  starting a saved session with extensions. Retained read-only restrictions.
+- Accounted for task names when OMP appends their usage records. A paid
+  name can exhaust the balance just before a second name's HTTP retry.
+  Preserved the session listener installed by a profile extension.
+- Waited for OMP's daemon on npm workers with extensions. Asked OMP to
+  save new sessions before reporting readiness. Checked existing history
+  and tested storage for new read-only reviews with extensions disabled.
 - Kept child jobs cancellable while task names settled. Checked retries
   during parallel delegation, delayed compaction until the balance was
   clear and blocked replay and commits on an unconfirmed charge.

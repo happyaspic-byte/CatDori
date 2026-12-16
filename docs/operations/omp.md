@@ -51,11 +51,15 @@ If you use the npm build, leave enough CPU for its daemon to start.
 On the local worker, run `catdori doctor --json` from a trusted directory
 after setup, before submitting work. Check that `models` is positive and
 that there is no `omp_error`. This exercises RPC and model discovery.
-If Bun sees only one CPU, the npm build can accept the first prompt before
-its daemon is listening. For a saved session with extensions, CatDori waits
-for OMP's own daemon client to connect before reporting readiness. Read-only
-reviews keep extensions disabled. Neither a successful probe nor a daemon
-connection guarantees the next session's write lease.
+The npm build can accept a prompt before its daemon starts listening.
+For a saved session with extensions, CatDori waits for the npm daemon
+and retries a connection timeout once. Both builds save new sessions
+through OMP before reporting readiness. The worker checks the selected
+file, its session ID and append access. Read-only reviews keep extensions
+disabled. For a new review without a file, the worker tests creation and
+removal of an empty file in the private session directory. Keep this
+directory writable even for reviews. The title slot and session header
+must fit in the first 1 MiB. A later write can still fail.
 See the [single-core trials](../testing/results.ko.md#단일-코어에서-유휴-후-재시작).
 
 If OMP reports a session storage error or exits abnormally during shutdown,
@@ -231,6 +235,12 @@ catdori usage
   out with a title pending, CatDori cancels that session's running
   `task` jobs and interrupts its prompt. This can stop blocking tasks
   as well. Inspect any pending edits.
+- With a cost limit, the observer requires OMP's exported session manager
+  and its usage notifications. On 19.7.0 it chains `onEntryAppended`
+  after profile startup. An extension replacing the listener during
+  a task must forward the previous callback. After changing OMP or
+  extensions, [check label charges](../testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)
+  before relying on budget controls.
 - A child can finish its answer while its label is still in flight.
   CatDori waits up to ten seconds for outstanding label charges at
   completion or compaction. A missing charge can mean the provider is
@@ -336,11 +346,14 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 npm판은 데몬을 시작할 CPU 여유를 확보한다. 초기 설정을 마친 로컬 워커에서
 첫 작업을 제출하기 전에 신뢰하는 경로에서 `catdori doctor --json`을 실행한다.
 `models`가 양수이고 `omp_error`가 없는지 확인한다. 이 명령은 RPC 연결과
-모델 조회를 확인한다. Bun이 사용할 수 있는 CPU가 하나라면 npm판은 데몬의
-연결 준비가 끝나기 전에 첫 입력을 받을 수 있다. 확장을 사용하는 저장 세션은
-OMP의 데몬 클라이언트가 연결된 뒤 준비 완료를 알린다. 읽기 전용 검토에서는
-계속 확장을 끈다. 점검과 데몬 연결에 성공해도 다음 세션의 쓰기 권한 확보가
-보장되지는 않는다. [단일 코어 시험 결과](../testing/results.ko.md#단일-코어에서-유휴-후-재시작)를 참고한다.
+모델 조회를 확인한다. npm판은 데몬이 준비되기 전에 첫 입력을 받을 수 있다.
+확장을 사용하는 저장 세션에서는 데몬을 기다리고, 연결 시간이 초과되면 한 번
+더 시도한다. 두 배포판 모두 OMP가 새 세션을 저장한 뒤 준비 완료를 알린다.
+워커는 선택한 파일과 세션 ID, 추가 쓰기 권한을 확인한다. 읽기 전용 검토는
+확장을 끈다. 새 검토의 기록 파일이 없으면 전용 세션 폴더에 빈 파일을 만들고
+삭제해 확인한다. 검토 전용 워커도 이 폴더의 쓰기 권한이 필요하다. 제목과
+세션 헤더는 파일의 첫 1 MiB 안에 있어야 한다. 이후 저장
+단계에서 오류가 발생할 수 있다. [단일 코어 시험 결과](../testing/results.ko.md#단일-코어에서-유휴-후-재시작)를 참고한다.
 
 OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
 실패와 측정된 사용량을 기록하고 총액을 미확인으로 표시한다.
@@ -475,6 +488,11 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   재시도할 수 있다. 이름 생성이 진행 중일 때 예산이 소진되면 해당 세션에서
   실행 중인 `task` 작업을 취소하고 해당 세션의 입력 처리를 중단한다. 동기
   하위 작업도 멈출 수 있으므로 남은 편집 내용을 확인한다.
+- 한도를 적용한 도구 작업에서는 OMP가 내보낸 세션 매니저와 사용량 알림이
+  필요하다. 19.7.0에서는 프로필 초기화 후 기존 `onEntryAppended`를
+  연결한다. 작업 도중 이 콜백을 교체하는 확장은 이전 콜백도 호출해야 한다.
+  OMP나 확장을 변경한 뒤에는 [이름 비용 시험](../testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)을
+  실행해 한도 적용 여부를 확인한다.
 - 하위 작업이 답변을 마친 뒤에도 이름 생성이 진행 중일 수 있다. 작업 종료나
   압축 시점에 정산을 최대 10초 기다린다. 공급자 응답이 늦거나 OMP가 워커의
   예상과 달리 이름 생성을 생략하면 기록이 없을 수 있다. 대기 시간이 지나면

@@ -203,3 +203,20 @@ eval label and an unknown total. Check the journal, worktree and charges
 after restart. Repeat the one-CPU idle test on both distributions.
 The source summary records development evidence. The published reports
 must include the final CI runs, review digests and exact integrated SHA.
+
+Both reviewers held `c1300cc` over [a paid title followed by a new
+retry](docs/testing/results.ko.md#사용량-기록과-재시도의-순서). Check the append
+callback from `b8e72ff`, the first prompt and saved history from
+`a856674` and the integration harness at `74898f0`. Verify the profile
+listener at shutdown. Compare the time at which a paid entry was
+observed with the earliest permitted retry time. A response timestamp
+alone cannot prove when OMP saw the charge. Keep unresolved timing
+separate in the verification report.
+
+Run as an unprivileged Linux account. Test both OMP builds with denied
+directory creation and denied append access, as well as a working
+session and a read-only review. Keep the 25-minute per-package timer
+separate from individual RPC and task deadlines. These source notes
+describe the candidate at review time. To check completion, match the
+GitHub Release to the annotated tag, its merge tree, approval digests
+and downloadable verification files.

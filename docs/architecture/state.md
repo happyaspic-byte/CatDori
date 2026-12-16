@@ -77,6 +77,15 @@ turn rechecks the selected file without enabling extensions. OMP charges
 requests when they finish. Concurrent calls can exceed the allowance
 before the next check. Use provider-side quotas too.
 
+Before reporting readiness, the worker checks the selected file's
+location, native session header and append access. The embedded observer
+asks OMP to materialize new history. The npm build first connects to
+its session daemon, including on multi-core workers. A read-only review
+keeps extensions off. If OMP defers file creation for a new review,
+the worker creates and removes a separate empty file in its private
+session directory. The repository stays untouched. These checks cannot
+predict later storage errors or loss of the write lease.
+
 On limited turns OMP 19.7.0 can journal a classification without adding
 its price to the running gate. The adapter resolves `auto` to OMP's
 current effort before sending the prompt, also on live model changes.
@@ -103,12 +112,19 @@ an unresolved charge has a ten-second deadline. Expiry reports
 with an incomplete total. The adapter drains late reports, preserves
 storage errors and rechecks the balance before manual compaction.
 
-While a title is outstanding, a session timer samples OMP's indexed spend
-every 25 ms. It can catch one title exhausting the budget while another
-is backing off and all foreground requests are still in flight. Each
-request also checks again after pending I/O gets a turn. Network response
-time, journal visibility and cancellation are distinct events. Already
-admitted requests and a busy OMP event loop can delay enforcement.
+While a title is outstanding, the observer checks indexed spend when OMP
+announces a new usage entry. It can cancel another title before its HTTP
+retry timer runs, even with all foreground requests in flight. OMP 19.7
+exposes a single append listener on its exported `SessionManager` class.
+The adapter checks the runtime class and slot, chains the current
+listener after profile setup and releases its own listener at shutdown.
+It handles charges even if the existing callback throws.
+
+Each request also checks again after pending I/O gets a turn. Network
+response time, journal visibility and cancellation are distinct events.
+An atomic journal batch can defer notification. An extension taking
+exclusive control of the listener during a task can interrupt observation.
+Already admitted requests and a busy OMP event loop can delay enforcement.
 Provider limits remain essential for a hard ceiling.
 
 An asynchronous prompt can report completion while its children are

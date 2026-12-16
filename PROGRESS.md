@@ -275,3 +275,23 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
 - REVIEW · Require both reviews on the final SHA, all 56 opt-in tests,
   the constrained worker and VM checks and remote CI. Repeat on the
   merged tree. Publish only after native platform and archive checks.
+
+### Journal notification and storage before the first prompt
+
+- BLOCKED · Both reviewers held `c1300cc` after [CI passed](https://github.com/happyaspic-byte/CatDori/actions/runs/49898208206).
+  Two labels overlapped and one retried after the first had exhausted
+  the allowance. The old npm package run also hit its 15-minute deadline.
+- DONE · `b8e72ff` checks each announced charge before the retry timer.
+  `a856674` verifies the selected journal and append access or the
+  creation of new read-only history. `74898f0` sets a one-second HTTP 503
+  hint in the provider fixture and allows 25 minutes per Go package.
+- VERIFIED · Vet, 220 default race tests and 55 cases repeated 100 times.
+  Both distributions passed 18 targeted tests each. In each of three
+  denied-write cases the worker stopped before making a new request.
+  [Timing measurements](docs/testing/results.ko.md#사용량-기록과-재시도의-순서)
+  separate retries of uncertain order from charges seen before expiry.
+- REVIEW · Bind both independent reviews, CI, 57 opt-in tests, endurance,
+  VM and timing checks to the same head. Repeat on the merged revision.
+  Use the [published release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
+  for the final integration record, signed-off review texts, report hashes
+  and verified downloads.
