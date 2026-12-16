@@ -678,6 +678,7 @@ func TestInvalidWorkerAssignment(t *testing.T) {
 		{Prompt: "try", Commit: true},
 		{Prompt: "try", TimeoutSec: -1},
 		{Prompt: "try", MaxCost: -1},
+		{Prompt: "try", TurnBudget: -1},
 		{},
 	} {
 		j.ID, j.TaskID, j.Dir = token(), token(), "."

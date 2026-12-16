@@ -16,7 +16,10 @@ export default function observe(pi) {
     const entries = ctx.sessionManager.getEntries();
     cursor = entries.length;
     superstack = ctx.skills.some(skill => skill.name === "superstack");
-    report(ctx, "tools", { names: pi.getActiveTools(), superstack, journalStart: entries.at(-1)?.id });
+    report(ctx, "tools", {
+      names: pi.getActiveTools(), superstack, journalStart: entries.at(-1)?.id,
+      sessionCost: ctx.sessionManager.getUsageStatistics().cost,
+    });
   });
   // Non-chat model calls such as compaction are journaled separately.
   // Active-window RPC statistics may lose a prior turn on compaction.

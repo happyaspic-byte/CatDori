@@ -13,6 +13,12 @@ import (
 )
 
 func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
+	switch failureSource(frame) {
+	case "session-persistence":
+		return errSessionPersistence
+	case "cost-gate":
+		t.costRefused = true
+	}
 	switch f := frame.(type) {
 	case rpc.PromptResultEvent:
 		if value(f.ID) != t.requestID {
@@ -57,9 +63,6 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 	case rpc.ExtensionUiRequest:
 		return t.dialog(f.Value)
 	case rpc.NoticeEvent:
-		if persistenceError(f) {
-			return errSessionPersistence
-		}
 		if f.Level == "error" {
 			return t.emit(Event{Kind: "error", Text: redact.Text(f.Message)})
 		}
@@ -161,12 +164,28 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 	return nil
 }
 
-// The shutdown path only accounts for measurements and terminal retry
-// status. It never projects text, responds to a dialog, or accepts a late
-// workflow or tool event.
+// OMP may already have sent a successful, unsettled prompt_result
+// before a background task needs another request. A typed refusal
+// can then be the only failure notice for the entire turn.
+func failureSource(frame rpc.RpcServerFrameVariant) string {
+	n, ok := frame.(rpc.NoticeEvent)
+	if sub, child := frame.(rpc.SubagentEvent); child {
+		n, ok = sub.Payload.Event.Value.(rpc.NoticeEvent)
+	}
+	if ok && n.Level == "error" {
+		return value(n.Source)
+	}
+	return ""
+}
+
+// During shutdown only collect measurements and final failure signals.
+// Never project text or respond to a late dialog, workflow or tool event.
 func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 	if t.requestID == "" {
 		return nil // Startup failed before CatDori submitted this turn.
+	}
+	if failureSource(frame) == "cost-gate" {
+		t.costRefused = true
 	}
 	switch f := frame.(type) {
 	case rpc.ManualCompactionStartEvent, rpc.AutoCompactionStartEvent, rpc.ManualCompactionEndEvent, rpc.AutoCompactionEndEvent:

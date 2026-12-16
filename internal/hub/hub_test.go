@@ -114,7 +114,7 @@ func TestAdmissionAndAccounting(t *testing.T) {
 	in.Dependencies = []string{low.ID}
 	dep := h.submit(t, "tasks", in).(Task)
 	runs := h.take(t)
-	if len(runs) != 1 || runs[0].TaskID != high.ID || runs[0].Job.MaxCost != 1 {
+	if len(runs) != 1 || runs[0].TaskID != high.ID || runs[0].Job.TurnBudget != 1 || runs[0].Job.MaxCost != 0 {
 		t.Fatalf("incorrect admission: %+v", runs)
 	}
 	r := runs[0]

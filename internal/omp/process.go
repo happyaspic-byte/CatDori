@@ -161,6 +161,8 @@ type runtime struct {
 	prefix       string
 	superstack   bool
 	journalStart string
+	seed         costSeed
+	sessionCost  *float64
 	done         chan struct{}
 	waitErr      error
 	kill         func()
@@ -237,6 +239,16 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 }
 
 func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
+	if r.MaxCost > 0 {
+		r.MaxCost = costAllowance(r.MaxCost)
+	}
+	if !probe && r.TurnBudget > 0 {
+		var err error
+		p.seed, err = prepareCostLimit(ctx, &r)
+		if err != nil {
+			return err
+		}
+	}
 	args, err := p.args(r, probe)
 	if err != nil {
 		return err
@@ -353,7 +365,7 @@ func (p *runtime) shutdown(abort bool, collect func(rpc.RpcServerFrameVariant) e
 	err := p.Close()
 	var storageErr, usageErr error
 	for frame := range p.Frames() {
-		if notice, ok := frame.Value.(rpc.NoticeEvent); ok && persistenceError(notice) {
+		if failureSource(frame.Value) == "session-persistence" {
 			storageErr = errSessionPersistence
 		}
 		if collect != nil {
@@ -365,8 +377,4 @@ func (p *runtime) shutdown(abort bool, collect func(rpc.RpcServerFrameVariant) e
 	}
 	<-p.done
 	return errors.Join(err, storageErr, usageErr, p.waitErr)
-}
-
-func persistenceError(notice rpc.NoticeEvent) bool {
-	return notice.Source != nil && *notice.Source == "session-persistence" && notice.Level == "error"
 }

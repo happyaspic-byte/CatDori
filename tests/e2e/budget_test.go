@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestCompiledBackgroundBudget(t *testing.T) {
 
 func TestCompiledChildBudget(t *testing.T) {
 	bin, dir := binary(t), temp(t)
-	provider := omptest.ChildSummaries(t, dir, 1, nil)
+	provider := omptest.ChildSummaries(t, dir, omptest.ChildScenario{Depth: 1})
 	s := launch(t, bin)
 	var p hub.Project
 	s.call("POST", "projects", map[string]any{"name": "child", "path": dir}, &p, "")
@@ -165,6 +166,66 @@ func TestCompiledChildBudget(t *testing.T) {
 		t.Fatalf("unexpected native task result, approvals=%d calls=%d", len(approved), provider.Count())
 	}
 	s.checkSummaryBudget("child", provider, p.ID, task.ID, done.Sessions[0].ID, done)
+}
+
+// A completed subagent can cost more than the amount carried in the
+// parent tool result. Retrying the same session must not add that
+// difference to the remaining monthly allowance.
+func TestCompiledChildRetryBudget(t *testing.T) {
+	bin, dir := binary(t), temp(t)
+	var retry atomic.Bool
+	var follow atomic.Int64
+	provider := omptest.ChildSummaries(t, dir, omptest.ChildScenario{
+		Depth: 1,
+		ParentReply: func(q omptest.Request) omptest.Reply {
+			if retry.Load() {
+				if follow.Add(1) <= 2 {
+					return omptest.Reply{Tool: "read", Args: map[string]any{"path": "child.txt"}}
+				}
+				return omptest.Reply{Text: "unexpected"}
+			}
+			if q.Number >= 7 {
+				return omptest.Reply{Text: " "} // native empty-response retries
+			}
+			return omptest.Reply{Text: "interim reply"}
+		},
+	})
+	s := launch(t, bin)
+	var p hub.Project
+	s.call("POST", "projects", map[string]any{"name": "retry", "path": dir}, &p, "")
+	var task hub.Task
+	s.call("POST", "tasks", request(p.ID, "edit", "Delegate one research task."), &task, "")
+	wait := func(attempts int) hub.Snapshot {
+		return s.await("worker settlement", func(v hub.Snapshot) bool {
+			for _, a := range v.Approvals {
+				if a.TaskID == task.ID && a.Kind == "approval" && a.Status == "pending" {
+					s.call("POST", "approvals/"+a.ID+"/approve", nil, nil, "")
+				}
+			}
+			return len(v.Tasks) == 1 && v.Tasks[0].Attempts == attempts && (v.Tasks[0].Status == hub.Failed || v.Tasks[0].Status == hub.Completed)
+		})
+	}
+	first := wait(1)
+	used := first.Tasks[0].Cost
+	if first.Tasks[0].Status != hub.Failed || !first.Tasks[0].CostKnown || provider.Count() != 10 ||
+		math.Abs(used-.0002) > 1e-12 || len(first.Sessions) != 1 || first.Sessions[0].Tokens != 150 {
+		t.Fatalf("expected ten charged calls before retry, calls=%d used=%.6f", provider.Count(), used)
+	}
+	s.shutdown()
+	s.start()
+	monthly := used + .000019
+	s.call("PATCH", "settings", map[string]any{"daily_budget": .01, "monthly_budget": monthly}, nil, "")
+	retry.Store(true)
+	s.cli("task", "retry", task.ID)
+	end := wait(2)
+	s.shutdown()
+	last := end.Tasks[0]
+	t.Logf("child retry monthly=%.6f prior=%.6f calls=%d total=%.6f status=%s", monthly, used, follow.Load(), last.Cost, last.Status)
+	if follow.Load() != 1 || provider.Count() != 11 || last.Status != hub.Failed || !strings.Contains(strings.ToLower(last.Reason), "cost") ||
+		math.Abs(last.Cost-.00022) > 1e-12 || len(end.Sessions) != 1 || end.Sessions[0].ID != first.Sessions[0].ID ||
+		end.Sessions[0].Tokens != 165 || len(end.Usage) != 11 {
+		t.Fatal("the first retry call should exhaust the remaining allowance")
+	}
 }
 
 func (s *service) checkSummaryBudget(label string, provider *omptest.Server, projectID, taskID, sid string, done hub.Snapshot) {

@@ -543,9 +543,9 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	if a.SessionID != "" {
 		j.RequireHistory = a.HasHistory
 		session := must[Session](q, "session", a.SessionID)
-		if budget > 0 {
-			j.MaxCost = budget + session.Cost
-		}
+		// Only the worker can inspect the root journal OMP uses to seed
+		// its gate. Hub totals can also include child-only charges.
+		j.TurnBudget = budget
 		prompt := t.Prompt
 		if a.Prompt != "" {
 			prompt = a.Prompt

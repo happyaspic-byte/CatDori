@@ -178,6 +178,58 @@ func TestRealWorkerRequiresSessionHistory(t *testing.T) {
 	}
 }
 
+// OMP can yield an interim answer before its task finishes. The refusal
+// of the final model call must prevent a commit of the approved edit.
+func TestRealWorkerLateCostRefusal(t *testing.T) {
+	if os.Getenv("CATDORI_OMP_TEST") != "1" {
+		t.Skip("set CATDORI_OMP_TEST=1 with OMP on PATH")
+	}
+	for _, mode := range []string{"refused", "complete"} {
+		t.Run(mode, func(t *testing.T) {
+			target := local(t)
+			write := omptest.Reply{Tool: "write", Args: map[string]any{"path": "note.txt", "content": "approved edit\n"}}
+			mock := omptest.ChildSummaries(t, target.Root, omptest.ChildScenario{Depth: 1, BeforeTask: &write})
+			target = probe(t, target)
+			initTestRepo(t, target.Root)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			git := func(dir string, args ...string) string {
+				t.Helper()
+				cmd := exec.CommandContext(ctx, "git", args...)
+				cmd.Dir = dir
+				cmd.Env = omp.Environment(os.Environ())
+				out, err := cmd.Output()
+				must(t, err)
+				return strings.TrimSpace(string(out))
+			}
+			git(target.Root, "add", "child.txt")
+			git(target.Root, "commit", "--no-gpg-sign", "-qm", "input")
+			job := Job{ID: token(), TaskID: "limited", Dir: ".", Session: "cost", Prompt: "Write a note and delegate a review.", Mode: "run",
+				Worktree: true, Commit: true, Test: []string{"git", "diff", "--exit-code"}, Model: omptest.Model, ApprovalMode: "always-ask",
+				MaxAgents: 3, TurnBudget: .000139, TimeoutSec: 90}
+			if mode == "complete" {
+				job.TurnBudget = .000159
+			}
+			s, approvals := turn(t, ctx, target, job)
+			data, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
+			must(t, err)
+			head := git(s.Worktree.Path, "rev-parse", "HEAD")
+			changed := head != s.Worktree.Base
+			t.Logf("late cap=%.6f calls=%d state=%s code=%s tokens=%d committed=%t tested=%t", job.TurnBudget, mock.Count(), s.State, s.Result.Code, s.Result.Usage.Total, changed, s.Test != nil)
+			if approvals == 0 || string(data) != "approved edit\n" || !s.Result.Usage.CostKnown || s.Result.Usage.Total != 15*mock.Count() {
+				t.Fatalf("missing approval, edit or usage, error=%q", s.Error)
+			}
+			if mode == "refused" {
+				if mock.Count() != 7 || s.State != Failed || s.Result.Code != "cost_cap" || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
+					t.Fatal("a refused final call must leave the edit uncommitted")
+				}
+			} else if mock.Count() != 8 || s.State != Succeeded || !changed || s.SHA != head || s.Test == nil || !s.Test.Passed {
+				t.Fatalf("successful turn did not commit and verify: %s", s.Error)
+			}
+		})
+	}
+}
+
 // OMP can end an exhausted series of empty stops with a completed prompt
 // result. A prior tool edit must stay on disk for inspection, uncommitted.
 func TestRealWorkerExhaustedRetry(t *testing.T) {

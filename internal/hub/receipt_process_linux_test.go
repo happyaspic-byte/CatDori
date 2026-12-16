@@ -79,6 +79,9 @@ func serveReceiptRPC(dir string) error {
 		var req frame
 		if err := recv(&req); err != nil {
 			if errors.Is(err, io.EOF) {
+				if scenario == "lease" && done > 0 {
+					return send(frame{"type": "notice", "source": "session-persistence", "level": "error", "message": "private storage diagnostic"})
+				}
 				if late != nil {
 					return send(late)
 				}
@@ -351,6 +354,27 @@ func TestInterruptedMeterProcess(t *testing.T) {
 	t.Logf("worker=4 tokens/$0.50, hub=%d tokens/$%.2f, admitted=%d", v.Sessions[0].Tokens, v.Tasks[0].Cost, len(runs))
 	if len(runs) != 0 || v.Tasks[0].Status != Failed || v.Tasks[0].Cost != 0.50 || v.Sessions[0].Tokens != 4 {
 		t.Fatal("expected the terminal spend to count exactly once and exhaust the budget")
+	}
+}
+
+func TestLostLeaseProcess(t *testing.T) {
+	h, ctx, _ := receiptProcess(t, "lease")
+	p := h.project(t)
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Review the report", Model: "local/fixture", MaxRetries: 2})
+	r := h.take(t)[0]
+	waitForReceipt(t, ctx, h, r)
+	snap, err := worker.Poll(ctx, r.Target, r.ID, 0)
+	check(t, err)
+	u := snap.Result.Usage
+	if !snap.Result.HistoryUncertain() || snap.Result.Retryable || u.Total != 2 || u.CostUSD != .25 || u.CostKnown || !u.TokensMissing {
+		t.Fatalf("unconfirmed receipt code=%s usage=%+v", snap.Result.Code, u)
+	}
+	check(t, h.run(ctx, func(q *transaction) error { return q.receipt(r, snap, true) }))
+	v := h.view(t)
+	job, session := v.Tasks[0], v.Sessions[0]
+	if job.Status != Failed || job.Attempts != 1 || job.Cost != .25 || job.CostKnown || session.Tokens != 2 ||
+		session.Cost != .25 || session.CostKnown || len(v.Usage) != 2 || strings.Contains(job.Reason, "private") {
+		t.Fatalf("invalid lease settlement: %s task=%g session=%g entries=%d", job.Status, job.Cost, session.Cost, len(v.Usage))
 	}
 }
 

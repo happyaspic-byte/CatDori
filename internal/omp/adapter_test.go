@@ -41,6 +41,7 @@ func TestPromptBoundary(t *testing.T) {
 		"bypass approval":  func(r *Request) { r.ApprovalMode = "yolo" },
 		"cached approval":  func(r *Request) { r.ApprovalMode = "always-ask-cached" },
 		"limit":            func(r *Request) { r.MaxCost = math.NaN() },
+		"turn-limit":       func(r *Request) { r.TurnBudget = math.Inf(1) },
 		"agents":           func(r *Request) { r.MaxAgents = -1 },
 		"model flag":       func(r *Request) { r.Model = "--agent-dir" },
 		"model whitespace": func(r *Request) { r.Model = "gateway/other id" },

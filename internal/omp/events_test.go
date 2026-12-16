@@ -246,6 +246,121 @@ func TestPendingUsageBound(t *testing.T) {
 	}
 }
 
+func TestUncertainHistoryUsage(t *testing.T) {
+	for _, mode := range []string{"root", "child", "late", "exit", "partial", "no-measurements", "warning", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			tr, events := collectingTurn()
+			seen := Usage{Total: 15, CostUSD: 0.00002, CostKnown: true}
+			if mode != "no-measurements" {
+				if err := tr.addUsage("p/m", "", seen); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := rpc.NoticeEvent{Level: "error", Source: rpc.Ptr("session-persistence"), Message: "private diagnostic"}
+			var initial, shutdown error
+			switch mode {
+			case "root", "no-measurements":
+				initial = tr.receive(n)
+			case "child":
+				initial = tr.receive(rpc.SubagentEvent{Payload: rpc.SubagentEventPayload{ID: "child", Event: rpc.RpcAgentEvent{Value: n}}})
+			case "late", "partial":
+				shutdown = errSessionPersistence
+			case "exit":
+				shutdown = errors.New("exit status 1")
+			case "warning":
+				n.Level = "warning"
+				initial = tr.receive(n)
+			}
+			tr.emit = nil
+			if mode == "partial" {
+				if err := tr.addUsage("p/child", "child", Usage{TokensMissing: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := tr.outcome(initial, shutdown)
+			if mode == "warning" || mode == "success" {
+				if err != nil || result.Usage != seen {
+					t.Fatalf("clean receipt changed: %v", err)
+				}
+				return
+			}
+			if err == nil || !result.HistoryUncertain() || result.Retryable || strings.Contains(err.Error(), "private") {
+				t.Fatalf("missing storage failure or leaked diagnostic: %v", err)
+			}
+			if mode == "no-measurements" {
+				if result.Usage != (Usage{}) || len(result.Unstreamed) != 0 {
+					t.Fatal("fabricated a measurement without evidence of a call")
+				}
+				return
+			}
+			if len(*events) != 1 || len(result.Unstreamed) != 1 || *(*events)[0].Usage != seen {
+				t.Fatal("lost measured charge or duplicated the unknown marker")
+			}
+			if e := seen.Add(result.Unstreamed[0].Usage); e != nil || seen != result.Usage || seen.Total != 15 || seen.CostUSD != 0.00002 || !seen.TokensMissing || seen.CostKnown {
+				t.Fatalf("partial receipt: %#v", result.Usage)
+			}
+		})
+	}
+}
+
+func TestCostRefusalSettlement(t *testing.T) {
+	for _, mode := range []string{"main", "child", "late-main", "late-child", "warning", "other-source", "provider", "shutdown"} {
+		t.Run(mode, func(t *testing.T) {
+			tr, events := collectingTurn()
+			end := rpc.PromptResultEvent{ID: &tr.requestID, Status: rpc.PromptStatusCompleted, AgentInvoked: true}
+			if err := tr.receive(end); err != nil {
+				t.Fatal(err)
+			}
+			n := rpc.NoticeEvent{Level: "error", Source: rpc.Ptr("cost-gate"), Message: "Cost cap reached"}
+			if mode == "warning" {
+				n.Level = "warning"
+			}
+			if mode == "other-source" {
+				n.Source = rpc.Ptr("other")
+			}
+			var frame rpc.RpcServerFrameVariant = n
+			if strings.HasSuffix(mode, "child") {
+				frame = rpc.SubagentEvent{Payload: rpc.SubagentEventPayload{ID: "child", Event: rpc.RpcAgentEvent{Value: n}}}
+			}
+			if strings.HasPrefix(mode, "late-") {
+				tr.emit = nil
+				if err := tr.collectPending(frame); err != nil || len(*events) > 0 {
+					t.Fatalf("late notice callback or error: %v", err)
+				}
+			} else if err := tr.receive(frame); err != nil {
+				t.Fatal(err)
+			}
+			var initial, shutdown error
+			if mode == "provider" {
+				initial = errors.New("provider failure")
+				tr.result.Code = "http_503"
+			}
+			if mode == "shutdown" {
+				shutdown = errSessionPersistence
+			}
+			result, err := tr.outcome(initial, shutdown)
+			switch mode {
+			case "warning", "other-source":
+				if err != nil || result.Code != "" {
+					t.Fatal("false cost limit")
+				}
+			case "provider":
+				if !errors.Is(err, initial) || result.Code != "http_503" {
+					t.Fatal("provider error replaced")
+				}
+			case "shutdown":
+				if !errors.Is(err, errSessionPersistence) || result.Code != SessionPersistenceCode {
+					t.Fatal("persistence error lost")
+				}
+			default:
+				if err == nil || result.Code != "cost_cap" || result.Retryable {
+					t.Fatal("unsettled cost refusal treated as success")
+				}
+			}
+		})
+	}
+}
+
 func TestFailedNativeRetryOutcome(t *testing.T) {
 	failure := rpc.AutoRetryEndEvent{Attempt: 3, FinalError: rpc.Ptr("private provider detail")}
 	reply := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: rpc.AssistantMessage{

@@ -423,7 +423,7 @@ func TestRealOMPChildSummaries(t *testing.T) {
 					}
 				}
 			}
-			mock := omptest.ChildSummaries(t, r.Dir, depth, pending)
+			mock := omptest.ChildSummaries(t, r.Dir, omptest.ChildScenario{Depth: depth, LeafReply: pending})
 			inbox := make(chan Control, 8)
 			var streamed int64
 			var late, starts int
@@ -671,7 +671,8 @@ func TestRealOMPSuperkitDiscovery(t *testing.T) {
 
 func TestRealOMPCostLimit(t *testing.T) {
 	ctx, r := realOMP(t)
-	r.MaxCost = 0.00001
+	// The provider's computed charge can round one ULP below this price.
+	r.MaxCost = 0.00002
 	if err := os.WriteFile(filepath.Join(r.Dir, "input.txt"), []byte("input"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -690,6 +691,56 @@ func TestRealOMPCostLimit(t *testing.T) {
 	}, inbox)
 	if err == nil || res.Code != "cost_cap" || res.Retryable || mock.Count() != 1 || res.Usage.Total != 15 {
 		t.Fatalf("cost guard err=%v calls=%d result=%#v", err, mock.Count(), res)
+	}
+}
+
+func TestRealOMPResumedCostLimit(t *testing.T) {
+	requireRealOMP(t)
+	for _, mode := range []string{"read-only", "edit"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r := realOMP(t)
+			r.ReadOnly = mode == "read-only"
+			if err := os.WriteFile(filepath.Join(r.Dir, "small.txt"), []byte("input"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var read atomic.Bool
+			mock := omptest.Start(t, func(omptest.Request) omptest.Reply {
+				if read.Swap(false) {
+					return omptest.Reply{Tool: "read", Args: map[string]any{"path": "small.txt"}}
+				}
+				return omptest.Reply{Text: "reply"}
+			})
+			first, err := Run(ctx, r, nil, nil)
+			if err != nil || mock.Count() != 1 || first.Usage.Total != 15 {
+				t.Fatalf("initial turn usage=%+v err=%v", first.Usage, err)
+			}
+			r.RequireHistory = true
+			r.Prompt = "Read the input and summarize it."
+			for _, budget := range []float64{.000020, .000021} {
+				r.TurnBudget = budget
+				read.Store(true)
+				before := mock.Count()
+				inbox := make(chan Control, 2)
+				res, err := Run(ctx, r, func(e Event) error {
+					if e.Kind == "approval" {
+						inbox <- Control{Kind: "answer", ID: e.ID, Approved: true}
+					}
+					return nil
+				}, inbox)
+				calls := mock.Count() - before
+				t.Logf("resumed %s allowance=%.6f calls=%d tokens=%d code=%s", mode, budget, calls, res.Usage.Total, res.Code)
+				if res.State.SessionID != first.State.SessionID || res.Usage.Total != 15*calls || !res.Usage.CostKnown {
+					t.Fatalf("incorrect resumed usage=%+v err=%v", res.Usage, err)
+				}
+				if budget == .000020 {
+					if calls != 1 || err == nil || res.Code != "cost_cap" || res.Retryable {
+						t.Fatalf("expected the first read to exhaust the budget, got %d calls err=%v", calls, err)
+					}
+				} else if calls != 2 || err != nil || res.Text != "reply" {
+					t.Fatalf("a positive remainder must admit the next call, got %d calls err=%v", calls, err)
+				}
+			}
+		})
 	}
 }
 
@@ -1017,7 +1068,7 @@ func TestRealOMPBackgroundSummary(t *testing.T) {
 				t.Fatalf("lost foreground answer: %v", err)
 			}
 			configure(false)
-			r.Prompt = "another question"
+			r.Prompt, r.TurnBudget = "another question", .000019
 			next, err := Run(ctx, r, nil, nil)
 			if err != nil || mock.Count() != 5 || next.Usage.Total != 15 || !next.Usage.CostKnown {
 				t.Fatalf("resumed turn usage=%+v err=%v", next.Usage, err)

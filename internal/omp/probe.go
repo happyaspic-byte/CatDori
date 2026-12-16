@@ -201,12 +201,14 @@ func (p *runtime) startup(ctx context.Context) (rpc.SessionState, []string, erro
 						Names        []string
 						Superstack   bool
 						JournalStart string
+						SessionCost  *float64
 					}
 					if err := json.Unmarshal(observation.Value, &active); err != nil {
 						return s, nil, err
 					}
 					p.superstack = active.Superstack
 					p.journalStart = active.JournalStart
+					p.sessionCost = active.SessionCost
 					return s, active.Names, nil
 				}
 			case rpc.ExtensionError:

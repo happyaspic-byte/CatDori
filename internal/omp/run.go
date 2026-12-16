@@ -77,6 +77,10 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 }
 
 func (t *turn) outcome(err, shutdownErr error) (Result, error) {
+	if err == nil && t.costRefused {
+		t.result.Code, t.result.Retryable = "cost_cap", false
+		err = errors.New("OMP cost limit prevented a model request. Check the budget and workspace before retrying")
+	}
 	// The last assistant message can have stopReason=stop even when OMP
 	// exhausted empty-output retries. Its completed prompt_result alone
 	// cannot authorize a worker commit. Keep explicit provider errors intact.
@@ -98,6 +102,15 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 		}
 	}
 	err = t.result.finish(err, shutdownErr)
+	// A lost session lease can hide completed calls from both the final
+	// journal and the RPC window. Preserve measured charges, but do not
+	// certify the total. With no measurements the hub uses its ready event.
+	u := t.result.Usage
+	if t.result.HistoryUncertain() && !u.TokensMissing && (u.Total > 0 || u.CostUSD > 0) {
+		if e := t.addUsage("", "", Usage{TokensMissing: true}); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
 	return t.result, err
 }
 
@@ -124,7 +137,8 @@ func prompt(r Request) (rpc.PromptCommand, error) {
 	if r.SuperkitPath != "" && !filepath.IsAbs(r.SuperkitPath) {
 		return cmd, errors.New("expected an absolute Superkit path")
 	}
-	if r.MaxAgents < 0 || math.IsNaN(r.MaxCost) || math.IsInf(r.MaxCost, 0) || r.MaxCost < 0 {
+	if r.MaxAgents < 0 || math.IsNaN(r.MaxCost) || math.IsInf(r.MaxCost, 0) || r.MaxCost < 0 ||
+		math.IsNaN(r.TurnBudget) || math.IsInf(r.TurnBudget, 0) || r.TurnBudget < 0 {
 		return cmd, errors.New("invalid OMP resource limits")
 	}
 	switch r.ApprovalMode {
@@ -205,6 +219,7 @@ type turn struct {
 	lastUpdate                     time.Time
 	acknowledged, yielded, settled bool
 	compactRequested, retryFailed  bool
+	costRefused                    bool
 }
 
 func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error {
@@ -214,6 +229,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if state.SessionID != sessionID(r.SessionID) {
 		return errors.New("OMP opened a different session")
+	}
+	if err := t.seed.confirm(ctx, r, projectState(state), t.sessionCost); err != nil {
+		return err
 	}
 	// A saved session can contain just a header. Count the restored native
 	// context, which can include a compaction summary instead of raw turns.

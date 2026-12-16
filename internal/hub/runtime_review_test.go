@@ -140,7 +140,7 @@ func TestRuntimeReviewBudgetDecimal(t *testing.T) {
 		t.Logf("remaining %.18g, estimate %.18g", remaining, 0.2)
 	})
 	runs := h.take(t)
-	if len(runs) != 1 || math.Abs(runs[0].Job.MaxCost-0.20) > 1e-12 {
+	if len(runs) != 1 || math.Abs(runs[0].Job.TurnBudget-0.20) > 1e-12 || runs[0].Job.MaxCost != 0 {
 		t.Errorf("exact decimal estimate rejected, runs=%d reason=%q", len(runs), h.view(t).Tasks[0].Reason)
 	}
 }
@@ -154,8 +154,8 @@ func TestRuntimeReviewResumedAccounting(t *testing.T) {
 	h.finish(t, first, omp.Event{Kind: "usage", Model: "test/first", Usage: &omp.Usage{Input: 5, Output: 5, Total: 10, CostUSD: 0.50, CostKnown: true}})
 	check(t, h.change(t, "POST", "sessions", first.Job.Session, "message", map[string]string{"text": "continue"}))
 	next := h.take(t)[0]
-	if next.Job.MaxCost != 1 || next.Job.Session != first.Job.Session {
-		t.Fatal("resume cap includes incorrect historical amount")
+	if next.Job.TurnBudget != .5 || next.Job.MaxCost != 0 || next.Job.Session != first.Job.Session {
+		t.Fatal("resume must reserve only the new turn")
 	}
 	h.finish(t, next, omp.Event{Kind: "usage", Model: "test/first", Usage: &omp.Usage{Input: 5, Output: 5, Total: 10, CostUSD: 0.50, CostKnown: true}})
 	check(t, h.change(t, "POST", "sessions", first.Job.Session, "message", map[string]string{"text": "continue again"}))
@@ -170,7 +170,7 @@ func TestRuntimeReviewResumedAccounting(t *testing.T) {
 	*now = now.AddDate(0, 1, 0)
 	h.online(t)
 	third := h.take(t)
-	if len(third) != 1 || third[0].Job.MaxCost != 1.5 {
+	if len(third) != 1 || third[0].Job.TurnBudget != .5 || third[0].Job.MaxCost != 0 {
 		t.Fatalf("wrong cap after monthly reset")
 	}
 	view := h.view(t)

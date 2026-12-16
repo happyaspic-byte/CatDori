@@ -10,11 +10,20 @@ import (
 	"time"
 )
 
+// ChildScenario controls the depth and the replies after delegation.
+type ChildScenario struct {
+	Depth       int
+	BeforeTask  *Reply
+	LeafReply   func() Reply
+	ParentReply func(Request) Reply
+}
+
 // ChildSummaries delegates to a native OMP task. Only the leaf exceeds
 // its compaction threshold, once on entry and once after the read tool.
 // A test can interrupt the leaf while its final reply is still pending.
-func ChildSummaries(t testing.TB, dir string, depth int, pending func() Reply) *Server {
+func ChildSummaries(t testing.TB, dir string, scenario ChildScenario) *Server {
 	t.Helper()
+	depth := scenario.Depth
 	data := strings.Repeat(strings.Repeat("region ", 9)+"region\n", 1580)
 	if err := os.WriteFile(filepath.Join(dir, "child.txt"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -30,7 +39,14 @@ func ChildSummaries(t testing.TB, dir string, depth int, pending func() Reply) *
 	var delegated, read atomic.Bool
 	var summaries atomic.Int64
 	s := Start(t, func(q Request) Reply {
-		if q.Number == 1 {
+		taskRequest := int64(1)
+		if scenario.BeforeTask != nil {
+			if q.Number == 1 {
+				return *scenario.BeforeTask
+			}
+			taskRequest++
+		}
+		if q.Number == taskRequest {
 			if depth == 2 {
 				return delegate("middle", "delegate intermediate work")
 			}
@@ -52,13 +68,16 @@ func ChildSummaries(t testing.TB, dir string, depth int, pending func() Reply) *
 				if !read.Swap(true) {
 					return Reply{Tool: "read", Args: map[string]any{"path": "child.txt"}}
 				}
-				if pending != nil {
-					return pending()
+				if scenario.LeafReply != nil {
+					return scenario.LeafReply()
 				}
 				return Reply{Text: "leaf response", Delay: 450 * time.Millisecond}
 			case bytes.Contains(m.Content, []byte("delegate intermediate work")) && !delegated.Swap(true):
 				return leaf()
 			}
+		}
+		if scenario.ParentReply != nil {
+			return scenario.ParentReply(q)
 		}
 		return Reply{Text: "brief response"}
 	})
