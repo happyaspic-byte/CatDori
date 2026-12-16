@@ -67,6 +67,27 @@ func must(t *testing.T, err error) {
 
 const Host = "fixture"
 
+// Only forward directories needed by these runtimes and keep their order.
+// The npm OMP directory can also contain a placeholder bun, and a working
+// Bun installation can in turn have a different omp alongside it.
+func runtimePath() string {
+	selected := map[string]bool{}
+	for _, name := range []string{"node", "bun", "omp"} {
+		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
+			selected[filepath.Dir(path)] = true
+		}
+	}
+	var dirs []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		dir = filepath.Clean(dir)
+		if selected[dir] {
+			dirs = append(dirs, dir)
+			delete(selected, dir)
+		}
+	}
+	return strings.Join(append(dirs, "/usr/bin", "/bin"), ":")
+}
+
 // NewSSH starts an isolated worker and installs its client config for this
 // test process and children. agentDir may only refer to the disposable
 // omptest provider profile. Never supply a real user profile here.
@@ -148,14 +169,7 @@ UsePAM no
 `, account.Username, port, clientKey, dir), 0600)
 	// Only the runtime path and the disposable provider profile travel to
 	// the fixture. Never copy credentials, arbitrary environment or SSH keys.
-	bin := "/usr/bin:/bin"
-	// Prepend OMP last. A Bun or Node bin directory can also contain a
-	// different npm installation of omp than the caller selected.
-	for _, name := range []string{"node", "bun", "omp"} {
-		if path, err := exec.LookPath(name); err == nil {
-			bin = filepath.Dir(path) + ":" + bin
-		}
-	}
+	bin := runtimePath()
 	profile := "export HOME=" + shQuote(t.TempDir()) + "\n"
 	if pi := agentDir; pi != "" {
 		profile += "export PI_CODING_AGENT_DIR=" + shQuote(pi) + " PI_NO_UPDATE=1\n"

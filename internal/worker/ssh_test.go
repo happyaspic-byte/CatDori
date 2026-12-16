@@ -161,6 +161,14 @@ func TestRealSSHOMP(t *testing.T) {
 		t.Fatalf("worker resolved OMP %q, expected %q", host.Tools["omp"], program)
 	}
 	t.Logf("OpenSSH worker resolved %s", program)
+	for _, name := range []string{"bun", "node"} {
+		if path, err := exec.LookPath(name); err == nil {
+			if host.Tools[name] != path {
+				t.Fatalf("worker resolved %s %q, expected %q", name, host.Tools[name], path)
+			}
+			t.Logf("OpenSSH worker resolved %s at %s", name, path)
+		}
+	}
 	target.Identity = host.Identity
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
