@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,20 +51,88 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 			p.kill()
 		}
 	}()
-	defer func() {
-		if e := p.close(err != nil); e != nil {
-			err = errors.Join(err, fmt.Errorf("OMP shutdown: %w", e))
+	t := turn{runtime: p, inbox: inbox, dialogs: make(map[string]dialog)}
+	t.emit = func(event Event) error {
+		// A read can finish after cancellation. Keep metering any
+		// completed batch without sending late events to the operator.
+		if err := ctx.Err(); err != nil || emit == nil {
+			return err
 		}
-	}()
-	if emit == nil {
-		emit = func(Event) error { return nil }
+		return emit(event)
 	}
-	t := turn{runtime: p, emit: emit, inbox: inbox, dialogs: make(map[string]dialog), requestID: uuid.NewString()}
+	defer func() {
+		// The SDK keeps unread frames available after Close. Do not call
+		// the operator's callback again after cancellation or a log error.
+		t.emit = nil
+		shutdownErr := p.shutdown(err != nil, t.collectPending)
+		if e := t.finishJournal(r, err != nil || shutdownErr != nil); e != nil {
+			err = errors.Join(err, e)
+		}
+		result, err = t.outcome(err, shutdownErr)
+	}()
 	err = t.run(ctx, r, cmd)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !errors.Is(err, errSessionPersistence) {
 		err = ctx.Err()
 	}
+	return result, err
+}
+
+func (t *turn) outcome(err, shutdownErr error) (Result, error) {
+	// A scoped extension refusal uses ctx.abort(). Keep cancellations from
+	// the caller and any unrelated storage or provider error intact.
+	if t.costUnconfirmed && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		t.result.Code, t.result.Retryable = CostUnconfirmedCode, false
+		err = errors.Join(errors.New("OMP did not confirm task label costs. Check provider usage and workspace before retrying"), err)
+	} else if t.costRefused && (err == nil || err == errPromptAborted) {
+		t.result.Code, t.result.Retryable = "cost_cap", false
+		err = errors.New("OMP cost limit prevented a model request. Check the budget and workspace before retrying")
+	}
+	// The last assistant message can have stopReason=stop even when OMP
+	// exhausted empty-output retries. Its completed prompt_result alone
+	// cannot authorize a worker commit. Keep explicit provider errors intact.
+	if err == nil && t.retryFailed {
+		t.result.Code, t.result.Retryable = RetryExhaustedCode, false
+		err = errors.New("OMP retries ended without a successful response. Inspect the session and workspace before retrying")
+	}
+	if t.journal != nil && t.journal.pending && !t.result.Usage.TokensMissing {
+		// No trustworthy final boundary for this compaction. Retain
+		// measured amounts while marking the final cost incomplete.
+		if e := t.addUsage("", "", Usage{TokensMissing: true}); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
+	if t.window != nil {
+		// Only supplement what is still missing after the final frames.
+		if e := t.reconcileUsage(t.window.before, t.window.after); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
+	err = t.result.finish(err, shutdownErr)
+	// A lost lease or a still-pending label can hide charges from both
+	// the final journal and the RPC window. Preserve measured charges.
+	// With no measurements the hub uses its ready event.
+	u := t.result.Usage
+	if (t.result.HistoryUncertain() || t.costUnconfirmed) && !u.TokensMissing && (u.Total > 0 || u.CostUSD > 0) {
+		if e := t.addUsage("", "", Usage{TokensMissing: true}); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
 	return t.result, err
+}
+
+func (r *Result) finish(err, shutdownErr error) error {
+	if shutdownErr != nil {
+		err = errors.Join(err, fmt.Errorf("OMP shutdown: %w", shutdownErr))
+	}
+	// A late storage error takes precedence over provider retry advice.
+	// Keep all measured usage even if OMP could not save the transcript.
+	switch {
+	case errors.Is(err, errSessionPersistence):
+		r.Code, r.Retryable = SessionPersistenceCode, false
+	case shutdownErr != nil:
+		r.Code, r.Retryable = SessionShutdownCode, false
+	}
+	return err
 }
 
 func prompt(r Request) (rpc.PromptCommand, error) {
@@ -74,7 +143,8 @@ func prompt(r Request) (rpc.PromptCommand, error) {
 	if r.SuperkitPath != "" && !filepath.IsAbs(r.SuperkitPath) {
 		return cmd, errors.New("expected an absolute Superkit path")
 	}
-	if r.MaxAgents < 0 || math.IsNaN(r.MaxCost) || math.IsInf(r.MaxCost, 0) || r.MaxCost < 0 {
+	if r.MaxAgents < 0 || math.IsNaN(r.MaxCost) || math.IsInf(r.MaxCost, 0) || r.MaxCost < 0 ||
+		math.IsNaN(r.TurnBudget) || math.IsInf(r.TurnBudget, 0) || r.TurnBudget < 0 {
 		return cmd, errors.New("invalid OMP resource limits")
 	}
 	switch r.ApprovalMode {
@@ -135,17 +205,62 @@ func validThinking(level string) bool {
 	return false
 }
 
+type usageWindow struct {
+	before, after rpc.SessionStats
+}
+
 type turn struct {
 	*runtime
 	emit                           func(Event) error
 	inbox                          <-chan Control
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
+	charges                        map[chargeKey]struct{}
+	children                       *childJournals
+	mainMetered                    bool
+	window                         *usageWindow
+	journal                        *compactionCursor
 	requestID                      string
 	result                         Result
 	lastUpdate                     time.Time
 	acknowledged, yielded, settled bool
-	compactRequested               bool
+	compactRequested, retryFailed  bool
+	costRefused, costUnconfirmed   bool
+}
+
+// OMP owns the transcript. Verify the selected file's identity and
+// append access without writing any bytes to it. Read-only reviews run
+// without extensions, so a new journal may not exist until OMP replies.
+func sessionStorageReady(r Request, s State) bool {
+	if !ownSession(r, s) {
+		return false
+	}
+	root, err := os.OpenRoot(r.SessionDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	name := filepath.Base(s.SessionFile)
+	info, err := root.Lstat(name)
+	if os.IsNotExist(err) && r.ReadOnly && !r.RequireHistory {
+		// Probe creation with a unique empty file outside OMP's *.jsonl set.
+		probe := ".catdori-" + uuid.NewString()
+		f, err := root.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return false
+		}
+		return errors.Join(f.Close(), root.Remove(probe)) == nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := root.OpenFile(name, os.O_RDWR|os.O_APPEND, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	return err == nil && os.SameFile(info, st) && sessionHeader(f).ID == s.SessionID
 }
 
 func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error {
@@ -155,6 +270,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if state.SessionID != sessionID(r.SessionID) {
 		return errors.New("OMP opened a different session")
+	}
+	if err := t.seed.confirm(ctx, r, projectState(state), t.sessionCost); err != nil {
+		return err
 	}
 	// A saved session can contain just a header. Count the restored native
 	// context, which can include a compaction summary instead of raw turns.
@@ -166,6 +284,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if state.Model == nil {
 		return ErrNoModel
+	}
+	if !sessionStorageReady(r, projectState(state)) {
+		return errSessionPersistence
 	}
 	actual := state.Model.Provider + "/" + state.Model.ID
 	if strings.Contains(r.Model, "/") && actual != r.Model {
@@ -190,7 +311,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if _, err = t.SetEventFilter(ctx, rpc.SetEventFilterCommand{Events: []string{
 		"message_end", "tool_execution_start", "tool_execution_end", "tool_execution_update", "tool_stream_update",
-		"auto_retry_start", "retry_fallback_applied", "model_changed", "thinking_level_changed", "notice",
+		"auto_retry_start", "auto_retry_end", "retry_fallback_applied", "model_changed", "thinking_level_changed", "notice",
 		"auto_compaction_start", "auto_compaction_end", "manual_compaction_start", "manual_compaction_end",
 	}}); err != nil {
 		return err
@@ -203,6 +324,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 			return err
 		}
 	}
+	t.beginJournal(ctx, r, state)
 	before, err := t.GetSessionStats(ctx)
 	if err != nil {
 		return err
@@ -210,12 +332,25 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	if err = t.snapshot(ctx, "ready"); err != nil {
 		return err
 	}
+	if t.maxCost > 0 {
+		notice := "OMP cost limit active. Using fixed effort and mechanical stop detection. Automatic prewalk, task splitting, judged rules and automatic memory recall are disabled."
+		if !r.ReadOnly {
+			notice += " OMP model fallback is off for this turn. Hub retry policy still applies."
+		}
+		if err = t.emit(Event{Kind: "notice", Text: notice}); err != nil {
+			return err
+		}
+	}
+	if !r.ReadOnly {
+		t.children = childBaseline(r, t.result.State)
+	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
 	// Acknowledgement can arrive after an extension dialog, or even after
 	// prompt_result. The SDK's PromptAndWait retains every event. Consume
 	// Frames instead so multi-hour runs do not retain a second transcript.
+	t.requestID = uuid.NewString()
 	ack := make(chan error, 1)
 	go func() {
 		response, err := t.Prompt(rpc.WithRequestID(ctx, t.requestID), cmd)
@@ -237,9 +372,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	if err != nil {
 		return err
 	}
-	if err = t.reconcileUsage(before, after); err != nil {
-		return err
-	}
+	t.window = &usageWindow{before, after}
 	return routing.ValidateProof(r.Workflow, t.result.Workflows)
 }
 
@@ -256,6 +389,16 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 		if t.acknowledged && t.yielded && t.settled && compact == nil {
 			if !t.compactRequested {
 				return nil
+			}
+			// The native gate can miss an already billed task label.
+			// Do not send a queued compact after a refusal or after the
+			// observed charges have exhausted this turn's allowance.
+			if t.costUnconfirmed {
+				return t.emit(Event{Kind: "error", Text: "OMP task label cost unconfirmed before manual compaction"})
+			}
+			if t.costRefused || t.exhausted(t.result.Usage.CostUSD) {
+				t.costRefused = true
+				return t.emit(Event{Kind: "error", Text: "OMP cost limit reached before manual compaction"})
 			}
 			// Manual OMP compaction interrupts a live turn. Wait until all
 			// async tasks settle, then keep servicing hooks during compact.
@@ -277,6 +420,9 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				if compactRefused(err) {
+					t.costRefused = true
 				}
 				return t.emit(Event{Kind: "error", Text: redact.Text("OMP compact failed: " + err.Error())})
 			}
@@ -306,6 +452,9 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 			if !ok {
 				return t.Err()
 			}
+			if err := t.trackCompaction(ctx, frame.Value); err != nil {
+				return err
+			}
 			if err := t.receive(frame.Value); err != nil {
 				return err
 			}
@@ -325,6 +474,30 @@ func (t *turn) snapshot(ctx context.Context, kind string) error {
 	s, err := t.GetState(ctx)
 	if err != nil {
 		return err
+	}
+	// OMP 19.7.0 bills its auto classifier ahead of before_agent_start
+	// without consulting or charging the session cost gate. Pin OMP's own
+	// effective level before the prompt and after a live model switch.
+	// Inspect the actual session to cover profile defaults and resumes.
+	if t.maxCost > 0 && value(s.ConfiguredThinkingLevel) == rpc.ConfiguredThinkingLevelAuto {
+		level := string(value(s.ThinkingLevel))
+		if level == "" {
+			level = "off"
+		}
+		if err := t.setModel(ctx, "", level); err != nil {
+			return err
+		}
+		pinned, err := t.GetState(ctx)
+		if err != nil {
+			return err
+		}
+		if pinned.SessionID != s.SessionID || value(pinned.ConfiguredThinkingLevel) == rpc.ConfiguredThinkingLevelAuto {
+			return errors.New("could not disable OMP auto thinking under a cost limit")
+		}
+		s = pinned
+		if err := t.emit(Event{Kind: "notice", Text: "OMP cost limit active. Skipped billed auto thinking and selected " + level}); err != nil {
+			return err
+		}
 	}
 	next := projectState(s)
 	if t.result.State.SessionID != "" && t.result.State.SessionID != s.SessionID {

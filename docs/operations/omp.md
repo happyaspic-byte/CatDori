@@ -29,11 +29,14 @@ Ensure the corresponding PATH is set for systemd or the [SSH worker](workers.md)
 In a container, run with an init process that reaps child processes, e.g.
 `docker run --init`. OMP manages a shared per-user daemon. When no clients
 or units remain, upstream defaults to three seconds before exit. When starting
-OMP RPC, CatDori defaults `OMP_DAEMON_IDLE_GRACE_MS` to `30000` to keep a newly
-started daemon available between catalog discovery and the first turn.
-An explicit value in the worker environment takes precedence. An already
-running daemon keeps its own lifecycle. Language servers can hold it longer.
-Avoid killing the daemon during a turn or health probe.
+OMP RPC, CatDori defaults `OMP_DAEMON_IDLE_GRACE_MS` to `120000`. This keeps a
+new daemon available across discovery, dispatch and a slow first turn startup.
+The daemon can therefore occupy memory for two idle minutes. Language servers
+can hold it longer. CatDori passes through any nonempty worker setting. Use
+positive milliseconds for a custom interval. OMP 19.7.0 interprets `0` as its
+own three-second default. An already running daemon keeps its own lifecycle.
+Task deadlines stay the same. Avoid killing the daemon during a turn or health
+probe.
 
 On a CPU-constrained worker prefer the standalone executable. Loading several
 copies of the npm CLI can delay version detection and the session lease.
@@ -43,8 +46,32 @@ When as many turns are starting, the hub gives them priority over new catalog
 launches for up to 30 seconds. A turn stops counting as soon as OMP is ready
 or the worker stops responding. A continuous stream of new tasks cannot extend
 the same delay. Resource checks for workers with current catalogs continue.
-If a persistence error occurs, check the worker's OMP history before retrying.
-A provider may have received a request even when a session could not be saved.
+
+If you use the npm build, leave enough CPU for its daemon to start.
+On the local worker, run `catdori doctor --json` from a trusted directory
+after setup, before submitting work. Check that `models` is positive and
+that there is no `omp_error`. This exercises RPC and model discovery.
+The npm build can accept a prompt before its daemon starts listening.
+For a saved session with extensions, CatDori waits for the npm daemon
+and retries a connection timeout once. Both builds save new sessions
+through OMP before reporting readiness. The worker checks the selected
+file, its session ID and append access. Read-only reviews keep extensions
+disabled. For a new review without a file, the worker tests creation and
+removal of an empty file in the private session directory. Keep this
+directory writable even for reviews. The title slot and session header
+must fit in the first 1 MiB. A later write can still fail.
+See the [single-core trials](../testing/results.ko.md#단일-코어에서-유휴-후-재시작).
+
+If OMP reports a session storage error or exits abnormally during shutdown,
+CatDori records the failure, keeps measured charges and marks the total
+as incomplete. The hub stops automatic
+retries and model failover for that attempt, even if the provider also
+reported a transient error. If this overlaps a pause or cancellation,
+the task can end as `failed` with a history warning. Ordinary resume is
+blocked. An older transcript can exist without the last turn. A model call
+or tool action may already have taken effect. Inspect `catdori task attempts ID`,
+the original worker's OMP history, disk space, daemon health, workspace changes
+and provider usage. Use `catdori task retry ID` only if a repeat is safe.
 
 Check the active OMP profile in a trusted directory. Run `omp` and select a
 provider with `/login` or an available local model with `/model`. Complete any
@@ -83,6 +110,11 @@ environments. Other provider variables and files remain accessible to OMP.
 Use a private provider profile. Never put keys in a checkout, prompt or action
 log. Only run trusted projects and extensions. OMP loads project configuration
 and the worker's tools run with that account's permissions.
+
+Check `omp models` as the service user even when the profile is new. On EC2,
+OMP can discover Bedrock models from the host environment. It can also discover
+a local model server. A listing alone does not prove that inference will be
+authorized or free. CatDori preserves the worker's provider discovery policy.
 
 If a provider already works in OMP, select its exact `provider/id`. For an
 OpenAI-compatible gateway such as 9router-go, merge the following example into
@@ -168,9 +200,107 @@ catdori usage
   usage adds an unknown cost record to the task and session. It does not
   create a charge or prove that OMP saved a transcript. OMP may send
   separate thinking capability probes for a new
-  gateway model. These can incur charges beyond session statistics. The OMP
-  cost limit stops subsequent calls once the session cap is reached. A single
-  request can exceed the remaining budget. Reconcile charges with the provider.
+  gateway model. These can incur charges beyond session statistics.
+- Daily and monthly budgets cover both prior charges and active reservations.
+  For each retry or resumed turn the worker adds the new allowance to
+  OMP's own starting spend. Some child calls are recorded only in child
+  sessions. They reduce the hub balance without increasing the allowance.
+  When a limit is active, the worker reads the root session one record
+  at a time, with a 64 MiB limit per record. If it cannot verify the
+  history, check the worker's original session files before retrying.
+  OMP checks the cost of completed calls before admitting the next
+  request. An expensive response or several concurrent requests can
+  exceed the remaining budget. Also set limits with the provider.
+- When CatDori assigns a USD limit, it pins OMP's effective thinking level
+  for the session and child tasks. This skips the separate paid classifier
+  for `auto`, including after a live change. Check the actual level with
+  `catdori session inspect ID`. Select a supported level explicitly when
+  the effort matters. With no CatDori limit, native `auto` stays available.
+- A limited turn uses a temporary OMP configuration. It selects
+  `mechanical` stop detection, disables automatic prewalk, automatic
+  prompt splitting, model-judged question rules and automatic Mnemopi
+  recall. Pattern rules still run. Put mandatory checks in project
+  tests and approval policy. Subagents still run concurrently but share
+  the main OMP thread so they can check task-label charges. The worker
+  does not edit the profile. See the [source analysis](../analysis/omp.md).
+- For a cost-limited turn with tools, CatDori sets OMP's
+  `retry.modelFallback` to `false`. An empty task label can otherwise
+  trigger another paid role. The setting also affects foreground calls.
+  The hub's own retry and failover rules still apply. The worker keeps
+  the configured roles and the `models.offline` provider restriction.
+- OMP can send a separate request to label a delegated task even with
+  `--no-title`. CatDori checks completed charges before delegation and
+  subsequent calls. It deducts label charges from OMP's in-memory limit.
+  A title can retry a transient error on the same model. When funds run
+  out with a title pending, CatDori cancels that session's running
+  `task` jobs and interrupts its prompt. This can stop blocking tasks
+  as well. Inspect any pending edits.
+- With a cost limit, the observer requires OMP's exported session manager
+  and its usage notifications. On 19.7.0 it chains `onEntryAppended`
+  after profile startup. An extension replacing the listener during
+  a task must forward the previous callback. After changing OMP or
+  extensions, [check label charges](../testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)
+  before relying on budget controls.
+- A child can finish its answer while its label is still in flight.
+  CatDori waits up to ten seconds for outstanding label charges at
+  completion or compaction. A missing charge can mean the provider is
+  still responding or OMP skipped a title the adapter expected. When
+  the wait expires, `cost_unconfirmed` preserves measured charges and
+  marks the total incomplete. There is no automatic retry, model switch,
+  commit or project test. Check provider usage, the session and the
+  worktree before manually retrying. OMP's `eval` agent accepts an
+  explicit, nonblank `label` to skip generation.
+- OMP can admit two parts of a summary together. Even a provider queue
+  with one slot can deliver both. A later optional display summary is
+  skipped when the balance runs out. If the requested compact succeeded,
+  the worker may still commit the edit and run the project test. The hub
+  checks funds before the next stage. Use provider quotas for strict
+  limits, especially with concurrent and independently billed calls.
+- If OMP or the worker refuses a follow-up call or manual compaction
+  because of the budget, the worker
+  reports `cost_cap`. It leaves approved edits in the worktree without
+  committing them or running the project test command. Check the
+  worktree, the task attempts and the available budget before retrying.
+- Read-only questions and reviews keep their restricted tools during
+  compaction. CatDori reads summary charges with OMP's `get_entries`.
+  For a resumed session it can use an ID from the last 64 KiB of the
+  worker's private file. OMP confirms the starting point before input.
+  For edits, the observer reports the starting ID and individual charges.
+  OMP can also prepare summaries in the background without applying them
+  or announcing compaction. Those calls can incur costs even if the
+  visible context stays the same. After OMP exits, the worker checks for
+  charges since the confirmed position on both completion and cancellation.
+  It checks the last 64 KiB first and can read up to the last 8 MiB.
+  Each entry ID counts once across observer, RPC and file records.
+  When a question is interrupted, completed summaries alone cannot
+  establish the cost of its unanswered request.
+  A lost cursor, a response beyond the 64 MiB RPC limit or an incomplete
+  summary can leave the total uncertain. Check provider usage before
+  allocating the remaining budget. The worker never edits that file.
+- Native OMP tasks can save summary charges in their own session files.
+  The worker records the last entry ID before the prompt, then checks
+  only tasks reported over RPC. It verifies each link to the parent
+  session and counts a charge once per session and entry ID, even on
+  repeated wakeups. The initial scan covers up to 4,096 directory entries
+  and 256 journals, with a 64 KiB tail per existing file. The final check
+  reads up to 8 MiB per child and 32 MiB across all children. If the
+  worker cannot verify a boundary or a child does not finish, the total
+  may be incomplete. Check the provider's records before resuming work.
+- On cancellation, the worker still collects usage reported during OMP
+  shutdown. Late answers, tool events and workflow notices are ignored.
+  The hub compares its journal with the final total before adding missing
+  charges. A receipt carries up to 256 pending items with model identifiers
+  of up to 512 bytes each. When those items cannot explain the difference,
+  the hub attributes only the remaining total to the session's final model.
+  In that case model-level attribution may be approximate. A process killed
+  before it reports usage may leave additional charges with the provider.
+- Empty responses can consume budget. OMP may retry within a single
+  worker attempt. CatDori counts each reported call once, even if OMP
+  moves it to a `discarded-turn` journal entry. On `retry_exhausted`, the
+  worker stops before committing or running project tests. An earlier
+  tool action can still have changed files. Check the session, review
+  `git status` and the changes in the worker's working tree, and compare
+  provider usage before deciding whether to run `catdori task retry ID`.
 - Hub retries count worker attempts. OMP can also retry a turn and its
   provider transport can retry individual requests. In local tests of OMP
   19.7.0's OpenAI-compatible chat transport, a persistent HTTP 429 or 503
@@ -197,10 +327,13 @@ catdori usage
 컨테이너에서는 `docker run --init` 등으로 종료한 자식 프로세스를 수거할
 수 있는 init 프로세스를 실행한다. OMP는 사용자별 공유 데몬을 관리한다.
 클라이언트와 작업 단위가 모두 없어지면 OMP의 기본 종료 유예 시간은 3초다.
-CatDori에서 RPC를 시작할 때는 모델 조회 직후 첫 작업이 같은 데몬을 쓸 수
-있도록 `OMP_DAEMON_IDLE_GRACE_MS`의 기본값을 `30000`으로 정한다. 워커 환경에
-이미 지정된 값이 우선하며 실행 중인 데몬의 설정은 유지된다. 언어 서버가 남아
-있으면 더 오래 유지될 수 있다. 작업 중이나 상태 점검 때 공유 데몬을 강제 종료하지 않는다.
+CatDori는 모델 조회와 배정 후 첫 작업이 느리게 시작돼도 같은 데몬을 쓸 수
+있도록 RPC의 `OMP_DAEMON_IDLE_GRACE_MS` 기본값을 `120000`으로 정한다.
+유휴 상태에서도 데몬이 2분간 메모리를 차지할 수 있고 언어 서버가 남아 있으면
+더 오래 유지될 수 있다. 워커 환경에 비어 있지 않은 값을 지정하면 그대로
+전달한다. 유예 시간을 직접 정할 때는 양수 밀리초를 지정한다. OMP 19.7.0은
+`0`을 자체 기본값인 3초로 처리한다. 실행 중인 데몬의 설정과 작업 기한은 유지된다.
+작업 중이나 상태 점검 때 공유 데몬을 강제 종료하지 않는다.
 
 CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여러 개가 동시에
 시작하면 버전 확인과 세션 쓰기 권한 확보가 지연될 수 있다. 버전 확인은 호출자의
@@ -209,8 +342,28 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 새 목록 조회를 최대 30초 미뤄 작업을 우선한다. OMP가 준비되거나 워커가 응답하지
 않으면 해당 작업은 제한에서 빠진다. 새 작업이 계속 들어와도 같은 대기 시간을
 연장하지 않는다. 목록이 최신인 워커의 자원 점검은 계속한다.
-저장에 실패해도 공급자가 요청을 받았을 수 있으므로 재시도 전
-워커의 OMP 대화 이력을 확인한다.
+
+npm판은 데몬을 시작할 CPU 여유를 확보한다. 초기 설정을 마친 로컬 워커에서
+첫 작업을 제출하기 전에 신뢰하는 경로에서 `catdori doctor --json`을 실행한다.
+`models`가 양수이고 `omp_error`가 없는지 확인한다. 이 명령은 RPC 연결과
+모델 조회를 확인한다. npm판은 데몬이 준비되기 전에 첫 입력을 받을 수 있다.
+확장을 사용하는 저장 세션에서는 데몬을 기다리고, 연결 시간이 초과되면 한 번
+더 시도한다. 두 배포판 모두 OMP가 새 세션을 저장한 뒤 준비 완료를 알린다.
+워커는 선택한 파일과 세션 ID, 추가 쓰기 권한을 확인한다. 읽기 전용 검토는
+확장을 끈다. 새 검토의 기록 파일이 없으면 전용 세션 폴더에 빈 파일을 만들고
+삭제해 확인한다. 검토 전용 워커도 이 폴더의 쓰기 권한이 필요하다. 제목과
+세션 헤더는 파일의 첫 1 MiB 안에 있어야 한다. 이후 저장
+단계에서 오류가 발생할 수 있다. [단일 코어 시험 결과](../testing/results.ko.md#단일-코어에서-유휴-후-재시작)를 참고한다.
+
+OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
+실패와 측정된 사용량을 기록하고 총액을 미확인으로 표시한다.
+공급자의 일시 오류가 함께 발생해도 허브는
+자동 재시도와 대체 모델 전환을 중단한다. 일시정지나 취소와 겹치면 작업이
+이력 경고와 함께 `failed`로 끝날 수 있다. 이때 일반 재개도 막는다.
+이전 이력이 남아 있어도 마지막 대화가 빠졌을 수 있다. 모델 호출이나 도구 실행은
+이미 이뤄졌을 수 있으므로 `catdori task attempts ID`, 원래 워커의 OMP 기록과
+디스크 여유 공간, 데몬 상태, 작업 경로의 변경 사항과 공급자 사용량을 대조한다.
+반복해도 안전한 경우에만 `catdori task retry ID`로 재시도한다.
 
 신뢰하는 디렉터리에서 `omp`를 실행하고 `/login`으로 공급자에 로그인하거나
 `/model`로 로컬 모델을 선택한다. MCP의 최초 인증도 여기서 완료한다.
@@ -245,6 +398,11 @@ GitHub 토큰 변수를 제외한다. OMP는 그 밖의 공급자 환경변수�
 있는 파일에 접근할 수 있다. 키는 전용 프로필이나 서비스 환경에만 두고
 저장소, 프롬프트, 작업 로그에 남기지 않는다. OMP는 프로젝트 설정을 로드하며
 워커 계정의 권한으로 도구를 실행하므로 신뢰하는 프로젝트와 확장만 사용한다.
+
+새 프로필에서도 서비스 계정으로 `omp models`를 확인한다. OMP는 EC2에서
+호스트 정보를 바탕으로 Bedrock 모델을 발견하거나 로컬 모델 서버를 찾을 수 있다.
+목록에 보이는 모델도 실제 호출에는 별도 권한이 필요하거나 비용이 들 수 있다.
+CatDori는 워커에 설정된 공급자 탐색 정책을 유지한다.
 
 OMP에 이미 등록한 모델은 정확한 `provider/id`로 선택한다. 9router-go 등
 OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워커의
@@ -300,9 +458,92 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   비용이 불확실하다는 뜻이다. OMP가 준비된 뒤 사용량을 받기 전에 작업이
   중단되면 작업과 세션에 비용 미확인 기록을 남긴다. 이때 금액을 임의로 더하거나
   대화가 저장됐다고 가정하지 않는다. OMP가 신규 게이트웨이 모델의 추론 기능을 시험할
-  때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
-  상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
-  초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+  때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다.
+- 일간·월간 예산에서는 이미 쓴 금액과 실행 중인 작업의 예약액을 뺀다.
+  재시도와 재개 시 워커는 OMP가 계산한 시작 비용에 이번 배정액만 더한다.
+  하위 세션에만 남은 비용은 허브 잔액에서 차감되며 다음 시도의 한도를
+  늘리지 않는다. 한도가 있으면 워커는 최상위 세션 파일을 한 줄씩 읽는다.
+  항목당 최대 크기는 64 MiB다. 이력 대조가 실패하면 재시도 전에 워커의
+  원래 세션 파일을 확인한다. OMP는 완료된 호출의 비용을 기준으로 다음
+  요청을 허용한다. 한 번의 큰 요청이나 동시에 실행 중인 여러 요청으로
+  잔액을 넘길 수 있으므로 공급자 측 한도도 설정한다.
+- CatDori가 비용 한도를 배정하면 주 세션과 하위 작업 모두 OMP가 선택한
+  구체적인 추론 수준을 고정한다. 실행 중 모델을 바꿀 때도 `auto`의 유료 분류를
+  건너뛴다. `catdori session inspect ID`로 적용 수준을 확인하고 필요하면
+  모델이 지원하는 수준을 지정한다. CatDori 한도가 없으면 OMP의 `auto`를 유지한다.
+- 한도가 있는 턴에는 임시 설정을 사용한다. 종료 감지는 `mechanical`을 쓰고
+  자동 사전 계획, 자동 병렬 분할, 모델이 판단하는 질문형 규칙과 Mnemopi
+  자동 기억 조회를 끈다. 패턴 규칙은 유지한다. 필수 검사는 승인 정책과
+  프로젝트 시험으로 강제한다. 하위 작업은 동시에 실행할 수 있으며 이름 생성
+  비용을 함께 확인하도록 OMP의 주 스레드를 공유한다. 워커 프로필은 수정하지
+  않는다. [소스 분석](../analysis/omp.md)에 동작 근거가 있다.
+- 한도가 있고 도구를 사용하는 턴에는 OMP의 `retry.modelFallback`을
+  `false`로 설정한다. 이름 생성 결과가 비었을 때 다른 역할로 유료 요청이
+  이어지는 것을 막는다. 이 설정은 주 모델 호출에도 적용된다. 허브의 재시도와
+  모델 전환 정책은 계속 적용하며, 프로필의 모델 역할과 `models.offline`의
+  공급자 제한은 유지한다.
+- OMP는 `--no-title`을 사용해도 위임한 작업의 이름을 별도 요청으로 생성할 수
+  있다. 워커는 위임과 후속 호출 전에 비용을 확인하고 이름 생성 비용을 OMP의
+  실행 중 한도에서 차감한다. 일시적 오류가 나면 같은 모델로 이름 생성을
+  재시도할 수 있다. 이름 생성이 진행 중일 때 예산이 소진되면 해당 세션에서
+  실행 중인 `task` 작업을 취소하고 해당 세션의 입력 처리를 중단한다. 동기
+  하위 작업도 멈출 수 있으므로 남은 편집 내용을 확인한다.
+- 한도를 적용한 도구 작업에서는 OMP가 내보낸 세션 매니저와 사용량 알림이
+  필요하다. 19.7.0에서는 프로필 초기화 후 기존 `onEntryAppended`를
+  연결한다. 작업 도중 이 콜백을 교체하는 확장은 이전 콜백도 호출해야 한다.
+  OMP나 확장을 변경한 뒤에는 [이름 비용 시험](../testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)을
+  실행해 한도 적용 여부를 확인한다.
+- 하위 작업이 답변을 마친 뒤에도 이름 생성이 진행 중일 수 있다. 작업 종료나
+  압축 시점에 정산을 최대 10초 기다린다. 공급자 응답이 늦거나 OMP가 워커의
+  예상과 달리 이름 생성을 생략하면 기록이 없을 수 있다. 대기 시간이 지나면
+  `cost_unconfirmed`로 확인한 금액을 보존하고 총액을 미확인으로 표시한다.
+  자동 재시도, 모델 전환, 커밋과 프로젝트 시험은 실행하지 않는다. 공급자
+  사용량, 세션과 남은 파일을 대조하고 직접 재시도한다. OMP의 `eval`로
+  위임할 때 공백이 아닌 `label`을 지정하면 이름 생성을 생략할 수 있다.
+- OMP가 두 부분의 요약을 함께 승인하면 공급자의 동시 요청 수를 1개로
+  제한해도 둘 다 전송될 수 있다. 잔액이 소진되면 이어지는 표시용 요약은
+  생략한다. 요청한 압축이 성공하면 워커는 편집을 커밋하고 프로젝트 시험을
+  실행할 수 있다. 허브는 다음 단계 전에 잔액을 확인한다. 동시 요청이나 별도
+  과금 호출이 있을 때 지출을 엄격히 제한하려면 공급자 한도도 설정한다.
+- 예산 때문에 후속 호출이나 수동 압축을 거부하면 워커는 `cost_cap`을
+  보고한다. 승인한 파일 변경은 작업 경로에 남고 커밋과 프로젝트 시험은
+  실행하지 않는다. 재시도 전에 변경 파일, 시도 내역과 남은 예산을 확인한다.
+- 읽기 전용 질문과 검토는 압축 중에도 도구 제한을 유지한다. OMP의
+  `get_entries`로 요약 비용을 조회한다. 재개 시에는 워커 전용 세션
+  파일의 마지막 64 KiB에서 가져온 ID를 활용할 수 있다. 입력 전에 OMP와
+  기준 위치를 대조한다. 편집 작업에서는 관찰 확장이 시작 ID와 각 호출의
+  사용량을 전달한다. 확장과 RPC가 같은 기록을 전달해도 항목 ID로 대조해
+  한 번만 집계한다. OMP는 압축 알림 없이 백그라운드에서 요약을 준비할 수
+  있다. 대화에 적용하지 않은 요약도 비용이 발생할 수 있다. 작업 완료와
+  취소 모두 OMP가 종료된 뒤 같은 세션 파일에서 기준 위치 이후의 비용을
+  확인한다. 마지막 64 KiB부터 확인하고 필요하면 최대 8 MiB까지 읽는다.
+  이미 집계한 ID는 제외한다. 질문을 취소했다면 완료된 요약 비용만으로
+  응답을 받지 못한 요청의 비용을 확정할 수 없다. 기준 항목이
+  사라지거나 RPC 응답이 64 MiB를 넘거나 요약이 끝나지 않으면 총액이
+  미확인으로 남을 수 있다. 남은 예산을 배정하기 전에 공급자 사용량과
+  대조한다. 워커는 OMP 기록 파일을 편집하지 않는다.
+- OMP 하위 작업의 요약 비용은 별도 세션 파일에 남을 수 있다. 워커는
+  입력 전에 마지막 항목 ID를 기록하고 종료 후 RPC로 확인한 작업만
+  대조한다. 상위 세션과의 관계를 단계별로 검증한다. 같은 하위 작업을
+  여러 번 재개해도 세션 ID와 항목 ID가 같은 비용은 한 번만 집계한다.
+  처음에는 디렉터리 항목 4,096개, 기록 파일 256개까지 확인한다. 기존
+  파일은 끝에서 64 KiB까지 읽는다. 종료 후에는 하위 파일마다 최대
+  8 MiB, 전체 32 MiB까지 읽는다. 기준 위치가 불분명하거나 하위 작업이
+  완료되지 않으면 총액이 미확인으로 남을 수 있다. 작업을 재개하기 전에
+  공급자 사용량과 대조한다.
+- 취소 후에도 OMP가 종료 중에 보낸 사용량은 기록한다. 늦게 도착한 답변,
+  도구 이벤트, 워크플로 공지는 반영하지 않는다. 허브는 이미 기록한 사용량과
+  최종 합계를 대조한다. 종료 영수증에는 모델 식별자가 512바이트 이하인
+  미전달 항목을 최대 256개 담는다. 이 항목으로 차액을 설명할 수 없으면
+  남은 차액만 세션의 마지막 모델에 반영하므로 모델별 금액은 근사치일 수
+  있다. 사용량을 보고하기 전에 프로세스가 강제 종료되면 공급자에만
+  추가 비용이 기록될 수 있다.
+- 빈 응답에도 비용이 들 수 있다. 워커가 한 번 실행되는 동안 OMP가 여러 번
+  요청할 수 있다. OMP가 응답 기록을 `discarded-turn`으로 옮겨도 보고된
+  호출당 한 번만 집계한다. `retry_exhausted`가 발생하면 워커는 커밋과
+  프로젝트 테스트 전에 멈춘다. 앞서 도구가 파일을 변경했을 수 있으므로
+  세션과 워커 작업 경로의 `git status` 및 변경 내용을 점검하고 공급자
+  사용량을 대조한 뒤 `catdori task retry ID` 실행 여부를 결정한다.
 - 허브는 워커 실행 단위로 재시도 횟수를 센다. OMP는 턴을, 공급자 전송
   계층은 개별 요청을 추가로 재시도할 수 있다. OMP 19.7.0의 OpenAI 호환
   채팅 전송을 로컬에서 시험했을 때 `retry.enabled`를 `false`로 설정해도

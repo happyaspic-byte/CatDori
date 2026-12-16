@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -174,7 +175,9 @@ func admit(t Target, j Job) (assignment, error) {
 	if !safeID.MatchString(j.ID) || !safeID.MatchString(j.TaskID) || j.Dir == "" {
 		return a, errors.New("invalid attempt ID, task ID or project")
 	}
-	if j.TimeoutSec < 0 || j.TimeoutSec > 365*24*3600 || j.MaxCost < 0 || j.MaxAgents < 0 {
+	if j.TimeoutSec < 0 || j.TimeoutSec > 365*24*3600 || j.MaxAgents < 0 ||
+		j.MaxCost < 0 || math.IsNaN(j.MaxCost) || math.IsInf(j.MaxCost, 0) ||
+		j.TurnBudget < 0 || math.IsNaN(j.TurnBudget) || math.IsInf(j.TurnBudget, 0) {
 		return a, errors.New("invalid worker limit")
 	}
 	switch j.Mode {

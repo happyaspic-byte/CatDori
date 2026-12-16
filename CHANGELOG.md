@@ -17,13 +17,53 @@
 
 ### Reliability checks
 
+- Accounted for task names when OMP appends their usage records. A paid
+  name can exhaust the balance just before a second name's HTTP retry.
+  Preserved the session listener installed by a profile extension.
+- Waited for OMP's daemon on npm workers with extensions. Asked OMP to
+  save new sessions before reporting readiness. Checked existing history
+  and tested storage for new read-only reviews with extensions disabled.
+- Kept child jobs cancellable while task names settled. Checked retries
+  during parallel delegation, delayed compaction until the balance was
+  clear and blocked replay and commits on an unconfirmed charge.
+  Recognized explicit names supplied through OMP's `eval` agent.
+
+- Counted paid task labels toward OMP's compaction limit. Disabled model
+  fallback on turns with tools and a cost limit. Cancelled pending label
+  retries at exhaustion and verified when OMP skips the display summary.
+
+- Skipped separate thinking and stop classifiers on turns with a cost
+  limit, checked native task-label charges and prevented automatic commits
+  after a manual compaction was refused for lack of funds.
+
+- Included background charges from nested and resumed OMP tasks. Retained
+  measured usage when a child was interrupted and tested the remaining
+  daily budget after a hub restart.
+
 - Allowed for a slow OMP cold start followed by protocol negotiation. Kept
   caller deadlines and cancellation, and identified startup timeouts that
   occur before CatDori sends the task prompt.
-
+- Kept a new OMP daemon available for two idle minutes between model
+  discovery and a slow first launch. A failed session write or abnormal
+  shutdown stops automatic retries, model failover and ordinary resume
+  even when paired with a transient provider error.
+- Isolated OMP test profiles from EC2 and local provider discovery.
 - A rejected worker request cannot run again if a delayed copy arrives.
   An unconfirmed control produces a warning. Terminal usage receipts recover
-  metering gaps without charging the same interval twice.
+  metering gaps without charging the same interval twice. Pending replies
+  at cancellation count toward model usage and the next budget decision.
+  Late text, approvals and workflow notices cannot change the closed turn.
+- Count each billed empty reply once across native retries. If OMP
+  exhausts recovery, the worker retains any edits for inspection and stops
+  before committing or starting the project's tests.
+- Track summary costs by native entry ID during questions, reviews and
+  edits. If cancellation interrupts a summary or its usage lookup, retain
+  confirmed charges and mark the total incomplete. Read-only sessions
+  keep their original tool restrictions. Include background summaries in
+  the next budget decision even when OMP leaves them out of the conversation.
+- Preserve daily and monthly limits when resuming a delegated turn. A late
+  cost refusal stops the worker before commit. A session storage failure
+  retains measured charges and flags the remaining cost as unknown.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

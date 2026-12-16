@@ -29,6 +29,18 @@ var versionPattern = regexp.MustCompile(`^omp(?:/| v)([0-9]+)\.([0-9]+)\.([0-9]+
 // ErrNoModel identifies a worker profile with no usable default model.
 var ErrNoModel = errors.New("OMP has no default model. Run omp as the worker user and use /login or select a local model with /model")
 
+// Keep provider details and paths in OMP's own logs. The same diagnostic
+// applies to a notice during a turn and one sent only on shutdown.
+var errSessionPersistence = errors.New("OMP could not persist the session. Inspect the worker history, workspace and provider usage before retrying")
+
+const (
+	versionLimit = 30 * time.Second
+	startupLimit = 45*time.Second + rpc.DefaultTimeout
+	// Keep the daemon from discovery available across a slow first launch.
+	// This is an idle grace period, independent of the task deadline.
+	daemonGrace = 2 * time.Minute
+)
+
 // OMP can exit with no ready frame if its profile or selector is invalid.
 // Retain only matching prefixes of known diagnostics. Never expose raw
 // stderr, which can contain provider configuration or private prompts.
@@ -74,7 +86,7 @@ func Version(ctx context.Context, executable string) (string, error) {
 	// npm OMP loads Bun and its dependency graph even for --version.
 	// Limit this step independently. The worker's 90s inspection deadline
 	// also bounds the subsequent handshake and catalog reads.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, versionLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program(executable), "--version")
 	cmd.Env = Environment(cmd.Environ())
@@ -122,16 +134,17 @@ func Environment(src []string) []string {
 func rpcEnvironment(src []string) []string {
 	env := Environment(src)
 	const key = "OMP_DAEMON_IDLE_GRACE_MS"
+	fallback := key + "=" + strconv.FormatInt(daemonGrace.Milliseconds(), 10)
 	for i, kv := range env {
 		name, value, _ := strings.Cut(kv, "=")
 		if strings.EqualFold(name, key) {
 			if value == "" {
-				env[i] = key + "=30000"
+				env[i] = fallback
 			}
 			return env
 		}
 	}
-	return append(env, key+"=30000")
+	return append(env, fallback)
 }
 
 func sessionID(id string) string {
@@ -143,13 +156,17 @@ func sessionID(id string) string {
 
 type runtime struct {
 	*rpc.Client
-	pid        int
-	scratch    string
-	prefix     string
-	superstack bool
-	done       chan struct{}
-	waitErr    error
-	kill       func()
+	pid          int
+	scratch      string
+	prefix       string
+	superstack   bool
+	journalStart string
+	seed         costSeed
+	maxCost      float64
+	sessionCost  *float64
+	done         chan struct{}
+	waitErr      error
+	kill         func()
 }
 
 // Use the SDK's NewClient transport with our own child instead of Start. EOF
@@ -202,7 +219,9 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 		nonce := uuid.NewString()
 		p.prefix = "catdori:" + nonce + ":"
 		file := filepath.Join(p.scratch, "observer.ts")
-		if err := os.WriteFile(file, []byte(strings.ReplaceAll(observer, "__RUN_NONCE__", nonce)), 0600); err != nil {
+		capUSD := strconv.FormatFloat(r.MaxCost, 'f', -1, 64)
+		code := strings.NewReplacer("__RUN_NONCE__", nonce, "__COST_LIMIT__", capUSD).Replace(observer)
+		if err := os.WriteFile(file, []byte(code), 0600); err != nil {
 			return nil, err
 		}
 		args = append(args, "--extension", file)
@@ -211,9 +230,8 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 	if r.MaxCost > 0 {
 		args = append(args, "--max-cost", strconv.FormatFloat(r.MaxCost, 'f', -1, 64))
 	}
-	if r.MaxAgents > 0 {
+	if limit := r.limitSettings(); limit != "" {
 		config := filepath.Join(p.scratch, "limits.yml")
-		limit := fmt.Sprintf("task:\n  maxConcurrency: %d\n", r.MaxAgents)
 		if err := os.WriteFile(config, []byte(limit), 0600); err != nil {
 			return nil, err
 		}
@@ -223,6 +241,17 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 }
 
 func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
+	if r.MaxCost > 0 {
+		r.MaxCost = costAllowance(r.MaxCost)
+	}
+	if !probe && r.TurnBudget > 0 {
+		var err error
+		p.seed, err = prepareCostLimit(ctx, &r)
+		if err != nil {
+			return err
+		}
+	}
+	p.maxCost = r.MaxCost
 	args, err := p.args(r, probe)
 	if err != nil {
 		return err
@@ -292,7 +321,6 @@ func (p *runtime) connect(ctx context.Context, stdout io.Reader, stdin io.WriteC
 	// OMP announces ready before finishing extension startup. Allow for a
 	// 45s cold start plus the SDK's negotiation timeout. The SDK still limits
 	// negotiation independently and an earlier task or probe deadline wins.
-	const startupLimit = 45*time.Second + rpc.DefaultTimeout
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, startupLimit)
 	defer cancel()
@@ -323,6 +351,10 @@ func (p *runtime) connect(ctx context.Context, stdout io.Reader, stdin io.WriteC
 }
 
 func (p *runtime) close(abort bool) error {
+	return p.shutdown(abort, nil)
+}
+
+func (p *runtime) shutdown(abort bool, collect func(rpc.RpcServerFrameVariant) error) error {
 	defer os.RemoveAll(p.scratch)
 	// Bound writes as well as reads. A peer that stops reading can block an
 	// in-progress command even after its own context deadline.
@@ -334,15 +366,18 @@ func (p *runtime) close(abort bool) error {
 		cancel()
 	}
 	err := p.Close()
+	var storageErr, usageErr error
 	for frame := range p.Frames() {
-		if notice, ok := frame.Value.(rpc.NoticeEvent); ok && persistenceError(notice) {
-			err = errors.Join(err, errors.New("OMP could not persist the session"))
+		if failureSource(frame.Value) == "session-persistence" {
+			storageErr = errSessionPersistence
+		}
+		if collect != nil {
+			// Still collect later valid measurements after a malformed one.
+			if e := collect(frame.Value); e != nil && usageErr == nil {
+				usageErr = e
+			}
 		}
 	}
 	<-p.done
-	return errors.Join(err, p.waitErr)
-}
-
-func persistenceError(notice rpc.NoticeEvent) bool {
-	return notice.Source != nil && *notice.Source == "session-persistence" && notice.Level == "error"
+	return errors.Join(err, storageErr, usageErr, p.waitErr)
 }

@@ -140,7 +140,7 @@ func TestRuntimeReviewBudgetDecimal(t *testing.T) {
 		t.Logf("remaining %.18g, estimate %.18g", remaining, 0.2)
 	})
 	runs := h.take(t)
-	if len(runs) != 1 || math.Abs(runs[0].Job.MaxCost-0.20) > 1e-12 {
+	if len(runs) != 1 || math.Abs(runs[0].Job.TurnBudget-0.20) > 1e-12 || runs[0].Job.MaxCost != 0 {
 		t.Errorf("exact decimal estimate rejected, runs=%d reason=%q", len(runs), h.view(t).Tasks[0].Reason)
 	}
 }
@@ -154,8 +154,8 @@ func TestRuntimeReviewResumedAccounting(t *testing.T) {
 	h.finish(t, first, omp.Event{Kind: "usage", Model: "test/first", Usage: &omp.Usage{Input: 5, Output: 5, Total: 10, CostUSD: 0.50, CostKnown: true}})
 	check(t, h.change(t, "POST", "sessions", first.Job.Session, "message", map[string]string{"text": "continue"}))
 	next := h.take(t)[0]
-	if next.Job.MaxCost != 1 || next.Job.Session != first.Job.Session {
-		t.Fatal("resume cap includes incorrect historical amount")
+	if next.Job.TurnBudget != .5 || next.Job.MaxCost != 0 || next.Job.Session != first.Job.Session {
+		t.Fatal("resume must reserve only the new turn")
 	}
 	h.finish(t, next, omp.Event{Kind: "usage", Model: "test/first", Usage: &omp.Usage{Input: 5, Output: 5, Total: 10, CostUSD: 0.50, CostKnown: true}})
 	check(t, h.change(t, "POST", "sessions", first.Job.Session, "message", map[string]string{"text": "continue again"}))
@@ -170,7 +170,7 @@ func TestRuntimeReviewResumedAccounting(t *testing.T) {
 	*now = now.AddDate(0, 1, 0)
 	h.online(t)
 	third := h.take(t)
-	if len(third) != 1 || third[0].Job.MaxCost != 1.5 {
+	if len(third) != 1 || third[0].Job.TurnBudget != .5 || third[0].Job.MaxCost != 0 {
 		t.Fatalf("wrong cap after monthly reset")
 	}
 	view := h.view(t)
@@ -195,5 +195,66 @@ func TestRuntimeReviewAvailableFallback(t *testing.T) {
 	if len(runs) != 1 || runs[0].Job.Model != "test/available" || runs[0].WorkerID != first.WorkerID || !runs[0].Job.RequireHistory {
 		v := h.view(t)
 		t.Fatalf("usable failover unavailable, jobs=%d model=%s remaining=%v state=%s reason=%s", len(runs), v.Agents[0].Model, v.Agents[0].Failover, v.Tasks[0].Status, v.Tasks[0].Reason)
+	}
+}
+
+// A shutdown persistence failure can accompany a transient provider error.
+// A retry or failover could duplicate a turn whose history was never saved.
+func TestSessionPersistenceStopsAutomaticRetry(t *testing.T) {
+	for _, code := range []string{omp.SessionPersistenceCode, omp.SessionShutdownCode} {
+		t.Run(code, func(t *testing.T) {
+			h, now := reviewClock(t)
+			p := h.project(t)
+			reviewPolicy(t, h, map[string]routing.Role{"lead": {Model: "test/primary", Failover: []string{"test/backup"}}})
+			h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Validate the reply.", MaxRetries: 2})
+			first := h.take(t)[0]
+			h.job(t, "run", worker.Snapshot{
+				State: worker.Failed, Error: "OMP HTTP 503 service unavailable\nOMP shutdown: could not persist the session",
+				Result: omp.Result{Code: code, Usage: omp.Usage{Total: 15, CostKnown: true, CostUSD: 0.00002}},
+			})
+			*now = now.Add(31 * time.Second)
+			runs := h.take(t)
+			v := h.view(t)
+			if len(runs) != 0 || v.Tasks[0].Status != Failed || v.Agents[0].Model != first.Job.Model {
+				t.Fatalf("retried a session with uncertain history: jobs=%d status=%s model=%s", len(runs), v.Tasks[0].Status, v.Agents[0].Model)
+			}
+			if len(v.Usage) != 1 || v.Sessions[0].Tokens != 15 {
+				t.Fatal("lost accounting for a failed session")
+			}
+		})
+	}
+}
+
+func TestExhaustedRetryKeepsCharges(t *testing.T) {
+	verifyManualRetry(t, omp.RetryExhaustedCode, true)
+}
+
+func TestUnconfirmedCostKeepsCharges(t *testing.T) {
+	verifyManualRetry(t, omp.CostUnconfirmedCode, false)
+}
+
+func verifyManualRetry(t *testing.T, code string, known bool) {
+	t.Helper()
+	h, now := reviewClock(t)
+	p := h.project(t)
+	reviewPolicy(t, h, map[string]routing.Role{"lead": {Model: "test/primary", Failover: []string{"test/backup"}}})
+	task := h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Report status", MaxRetries: 2}).(Task)
+	first := h.take(t)[0]
+	h.job(t, "run", worker.Snapshot{
+		State: worker.Failed, Error: "HTTP 503 during a retry",
+		Result: omp.Result{Code: code, Usage: omp.Usage{Total: 60, CostUSD: 0.00008, CostKnown: known, TokensMissing: !known}},
+	})
+	*now = now.Add(time.Minute)
+	h.online(t) // Refresh the worker heartbeat after advancing the clock.
+	runs := h.take(t)
+	v := h.view(t)
+	if len(runs) != 0 || v.Tasks[0].Status != Failed || v.Agents[0].Model != first.Job.Model ||
+		v.Sessions[0].Tokens != 60 || v.Tasks[0].Cost != 0.00008 || v.Tasks[0].CostKnown != known {
+		t.Fatal("lost charges or automatically retried failed response")
+	}
+	check(t, h.change(t, "POST", "tasks", task.ID, "retry", nil))
+	runs = h.take(t)
+	if len(runs) != 1 || runs[0].ID == first.ID || runs[0].Job.Model != first.Job.Model || runs[0].Job.Session != first.Job.Session || !runs[0].Job.RequireHistory {
+		t.Fatal("expected an explicit retry in the same session")
 	}
 }

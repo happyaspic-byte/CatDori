@@ -56,7 +56,8 @@ type Job struct {
 	Superkit     bool        `json:"superkit,omitempty"`
 	ApprovalMode string      `json:"approval_mode,omitempty"`
 	MaxAgents    int         `json:"max_agents,omitempty"`
-	MaxCost      float64     `json:"max_cost,omitempty"`
+	MaxCost      float64     `json:"max_cost,omitempty"`    // absolute OMP limit on previously issued jobs
+	TurnBudget   float64     `json:"turn_budget,omitempty"` // USD reserved for this attempt
 	ReadOnly     bool        `json:"read_only,omitempty"`
 	Images       []omp.Image `json:"images,omitempty"`
 	TimeoutSec   int         `json:"timeout_sec,omitempty"`

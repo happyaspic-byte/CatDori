@@ -334,3 +334,35 @@ func TestUnpricedInterruptionRequiresReadiness(t *testing.T) {
 		})
 	}
 }
+
+// A journal callback can lose its acknowledgement after the event commits.
+// A bounded receipt may instead carry only a prefix of the pending charges.
+func TestUsageReceiptAlreadyJournaled(t *testing.T) {
+	for _, extra := range []int64{0, 2} {
+		h := newTestHub(t)
+		h.online(t)
+		p := h.project(t)
+		task := h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Report on files"}).(Task)
+		r := h.take(t)[0]
+		delta := omp.Usage{Input: 2, Total: 2, CostUSD: 0.25, CostKnown: true}
+		snap := worker.Snapshot{
+			ID: r.ID, Identity: r.Target.Identity, State: worker.Canceled, Stage: "omp", Cursor: 1,
+			Events: []worker.Event{{Seq: 1, Event: omp.Event{Kind: "usage", Model: "test/local", Usage: &delta}}},
+			Result: omp.Result{State: omp.State{Model: "test/final"}, Usage: delta,
+				Unstreamed: []omp.ModelUsage{{Model: "test/local", Usage: delta}}},
+		}
+		for range extra {
+			check(t, snap.Result.Usage.Add(delta))
+		}
+		check(t, h.change(t, "POST", "tasks", task.ID, "cancel", nil))
+		h.test(t, func(q *transaction) {
+			check(t, q.receipt(r, snap, true))
+			check(t, q.receipt(r, snap, true))
+		})
+		v := h.view(t)
+		if v.Tasks[0].Cost != snap.Result.Usage.CostUSD || v.Sessions[0].Tokens != snap.Result.Usage.Total ||
+			len(v.Usage) != 1+min(int(extra), 1) {
+			t.Fatalf("extra=%d recorded usage %#v", extra, v.Usage)
+		}
+	}
+}

@@ -35,4 +35,6 @@ fi
 printf '%s  %s\n' 11ac46682b0c7b1f3f949a35c5160072e976493b091aebabd6d80b2bac102d1a "$archive" | sha256sum --check
 unzip -q "$archive" -d "$tools"
 export CATDORI_OMP_TEST=1 CATDORI_SSH_TEST=1 CATDORI_OMP_TEST_SUPERKIT="$tools/omp-superkit"
-go test -mod=readonly -count=1 -p 1 -timeout=15m -v ./internal/omp/... ./internal/worker/... ./tests/e2e/...
+# This bounds the whole package, including dozens of cold OMP starts.
+# Each test retains its own deadline for the worker or RPC operation.
+go test -mod=readonly -count=1 -p 1 -timeout=25m -v ./internal/omp/... ./internal/worker/... ./tests/e2e/...

@@ -12,7 +12,15 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 )
 
+var errPromptAborted = errors.New("OMP turn aborted")
+
 func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
+	switch failureSource(frame) {
+	case "session-persistence":
+		return errSessionPersistence
+	case "cost-gate":
+		t.costRefused = true
+	}
 	switch f := frame.(type) {
 	case rpc.PromptResultEvent:
 		if value(f.ID) != t.requestID {
@@ -26,7 +34,7 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 			t.yielded, t.settled = true, f.SessionSettled
 		case rpc.PromptStatusAborted:
 			t.result.Code = "aborted"
-			return errors.New("OMP turn aborted")
+			return errPromptAborted
 		case rpc.PromptStatusError:
 			t.result.Code = "provider"
 			if f.Error == nil {
@@ -57,9 +65,6 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 	case rpc.ExtensionUiRequest:
 		return t.dialog(f.Value)
 	case rpc.NoticeEvent:
-		if persistenceError(f) {
-			return errors.New("OMP failed to persist this session")
-		}
 		if f.Level == "error" {
 			return t.emit(Event{Kind: "error", Text: redact.Text(f.Message)})
 		}
@@ -78,11 +83,14 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		}
 		return t.emit(Event{Kind: "tool_end", ID: f.ToolCallID, Tool: f.ToolName, Text: status})
 	case rpc.SubagentLifecycleEvent:
+		t.followChild(f.Payload)
 		return t.emit(Event{Kind: "agent", ID: f.Payload.ID, Agent: f.Payload.Agent, Text: string(f.Payload.Status)})
 	case rpc.SubagentEvent:
 		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
 			return t.message(m, f.Payload.ID)
 		}
+	case rpc.AutoRetryEndEvent:
+		t.retryFailed = !f.Success
 	case rpc.AutoRetryStartEvent:
 		return t.emit(Event{Kind: "notice", Text: fmt.Sprintf("OMP retry %d/%d in %d ms", f.Attempt, f.MaxAttempts, f.DelayMs)})
 	case rpc.RetryFallbackAppliedEvent:
@@ -134,20 +142,10 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 			}
 		}
 	case rpc.AssistantMessage:
-		if id := value(f.MessageID); id != "" {
-			if t.messages == nil {
-				t.messages = make(map[messageKey]struct{})
-			}
-			key := messageKey{agent, id}
-			if _, exists := t.messages[key]; exists {
-				return nil
-			}
-			t.messages[key] = struct{}{}
-		}
-		model := m.Provider + "/" + m.Model
-		if err := t.addUsage(model, agent, usage(m.Usage)); err != nil {
+		if fresh, err := t.meterMessage(f, agent); !fresh || err != nil {
 			return err
 		}
+		model := m.Provider + "/" + m.Model
 		var visible strings.Builder
 		for _, b := range m.Content {
 			if c, ok := b.Value.(rpc.TextContent); ok {
@@ -157,12 +155,101 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 		text := redact.Text(visible.String())
 		if agent == "" {
 			t.result.Text = text
+			if m.StopReason == rpc.StopReasonStop && strings.TrimSpace(text) != "" {
+				t.retryFailed = false
+			}
 		}
 		if text != "" {
 			return t.emit(Event{Kind: "assistant", ID: value(f.MessageID), Agent: agent, Model: model, Text: text})
 		}
 	}
 	return nil
+}
+
+// OMP may already have sent a successful, unsettled prompt_result
+// before a background task needs another request. A typed refusal
+// can then be the only failure notice for the entire turn.
+func failureSource(frame rpc.RpcServerFrameVariant) string {
+	var event any = frame
+	if sub, child := frame.(rpc.SubagentEvent); child {
+		event = sub.Payload.Event.Value
+	}
+	switch e := event.(type) {
+	case rpc.NoticeEvent:
+		if e.Level == "error" {
+			return value(e.Source)
+		}
+	case rpc.ManualCompactionEndEvent:
+		if !e.Aborted && !value(e.Skipped) && e.Result == nil && compactCostError.MatchString(value(e.ErrorMessage)) {
+			return "cost-gate"
+		}
+	case rpc.AutoCompactionEndEvent:
+		if autoCompactRefused(e) {
+			return "cost-gate"
+		}
+	}
+	return ""
+}
+
+// During shutdown only collect measurements and final failure signals.
+// Never project text or respond to a late dialog, workflow or tool event.
+func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
+	if t.requestID == "" {
+		return nil // Startup failed before CatDori submitted this turn.
+	}
+	if failureSource(frame) == "cost-gate" {
+		t.costRefused = true
+	}
+	switch f := frame.(type) {
+	case rpc.ManualCompactionStartEvent, rpc.AutoCompactionStartEvent, rpc.ManualCompactionEndEvent, rpc.AutoCompactionEndEvent:
+		if t.journal != nil {
+			t.journal.pending = true
+		}
+	case rpc.AutoRetryEndEvent:
+		// A late failure can stop a commit, but a late success cannot
+		// reverse a failure without an accepted response.
+		t.retryFailed = t.retryFailed || !f.Success
+	case rpc.MessageEndEvent:
+		_, err := t.meterMessage(f, "")
+		return err
+	case rpc.SubagentLifecycleEvent:
+		t.followChild(f.Payload)
+	case rpc.SubagentEvent:
+		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
+			_, err := t.meterMessage(m, f.Payload.ID)
+			return err
+		}
+	case rpc.ExtensionUiRequest:
+		if n, ok := f.Value.(rpc.NotifyUiRequest); ok {
+			o := t.observe(n.Message)
+			t.costNotice(o)
+			if o.Key == "usage" {
+				return t.observedUsage(o)
+			}
+		}
+	}
+	return nil
+}
+
+func (t *turn) meterMessage(f rpc.MessageEndEvent, agent string) (bool, error) {
+	m, ok := f.Message.Value.(rpc.AssistantMessage)
+	if !ok {
+		return false, nil
+	}
+	if id := value(f.MessageID); id != "" {
+		if t.messages == nil {
+			t.messages = make(map[messageKey]struct{})
+		}
+		key := messageKey{agent, id}
+		if _, exists := t.messages[key]; exists {
+			return false, nil
+		}
+		t.messages[key] = struct{}{}
+	}
+	if agent == "" {
+		t.mainMetered = true
+	}
+	return true, t.addUsage(m.Provider+"/"+m.Model, agent, usage(m.Usage))
 }
 
 func (t *turn) proof(name string) error {
@@ -184,12 +271,35 @@ func (t *turn) addUsage(model, agent string, delta Usage) error {
 	if err := t.result.Usage.Add(delta); err != nil {
 		return err
 	}
-	return t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &delta})
+	var err error
+	if t.emit != nil {
+		record := delta
+		err = t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &record})
+		if err == nil {
+			return nil
+		}
+	}
+	// Keep the terminal receipt bounded. If attribution is incomplete,
+	// the hub can still reconcile the full aggregate against its journal.
+	if len(t.result.Unstreamed) < 256 && len(model) <= 512 {
+		t.result.Unstreamed = append(t.result.Unstreamed, ModelUsage{Model: model, Usage: delta})
+	}
+	return err
 }
 
 // Add accumulates one attempt in stream order. The worker and hub use
 // identical arithmetic to reconcile an interrupted final event.
 func (u *Usage) Add(delta Usage) error {
+	// Apply the same fallback on both sides of the journal. If a provider
+	// omitted a total, retain its components and the uncertainty flag.
+	if delta.Total == 0 {
+		for _, n := range []int64{delta.Input, delta.Output, delta.CacheRead, delta.CacheWrite} {
+			if n < 0 || n > math.MaxInt64-delta.Total {
+				return errors.New("invalid OMP token usage")
+			}
+			delta.Total += n
+		}
+	}
 	for _, pair := range [][2]int64{
 		{u.Input, delta.Input}, {u.Output, delta.Output}, {u.CacheRead, delta.CacheRead},
 		{u.CacheWrite, delta.CacheWrite}, {u.Total, delta.Total}, {u.Reasoning, delta.Reasoning},

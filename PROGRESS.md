@@ -21,7 +21,7 @@ VERIFIED names the checks that passed, and DONE means integrated.
 | 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
 | 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
 | 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
-| 14 · release | REVIEW | Independent reviews led to corrective commits. [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) merged at 03fd07c. Recheck the slow-start correction at its exact SHA. The [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) tracks the final approvals, merge and platform checks |
+| 14 · release | REVIEW | Independent reviews led to corrective commits. [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) and [PR #2](https://github.com/happyaspic-byte/CatDori/pull/2) merged. Recheck provider isolation, session persistence and cancellation accounting on the exact head. The [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) tracks the final approvals, merge and platform checks |
 
 The development runs above apply to individual working snapshots. They do not
 certify a release or a specific final SHA. Live paid model calls, real bot
@@ -111,3 +111,187 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   and a timed run reproduced the failure after a 43.081s wait for ready.
   `7ea9ce6` allows the subsequent negotiation to finish. The SDK deadline
   and cancellation still apply. Repeat the release gates on the correction.
+
+### Second integration and session durability
+
+- DONE · [PR #2](https://github.com/happyaspic-byte/CatDori/pull/2) merged
+  `242f08a` at `2b21e6b` with the same tree. The reviewed tip passed 224
+  top-level Go tests including an hour-long run, real OMP and SSH, and a
+  90-second virtual link interruption while the hub restarted.
+- BLOCKED · [Release verification on that merge](https://github.com/happyaspic-byte/CatDori/actions/runs/49806377204)
+  failed on a hosted AWS runner. A separate gateway run lost the native
+  transcript after the daemon changed. That merge was never tagged.
+- VERIFIED · Reproduced the 256-model inventory on a loopback-only Ubuntu
+  guest with synthetic EC2 identification. The test isolation in `766164e`
+  restored two fixture models and the empty-profile diagnostic. Worker
+  profiles outside tests keep their own discovery settings.
+- VERIFIED · With `bc4943f` the same OMP daemon survived a 40-second gap
+  and the first task on a slow Ubuntu guest. The journal contained the
+  user request and reply. One upstream call accounted for 15 fixture tokens.
+- REVIEW · `c3b2ec3` stops implicit replay if an OMP shutdown failed without
+  a storage notice or if an uncertain write raced a pause. The focused
+  receipt and retry checks passed. Require independent review, a fresh
+  full run on the exact head and a separate run on the next merge.
+
+## Cancellation accounting
+
+- BLOCKED · [PR #3](https://github.com/happyaspic-byte/CatDori/pull/3) at
+  `e008e59` passed its [CI checks](https://github.com/happyaspic-byte/CatDori/actions/runs/49814738049).
+  Independent review found that a reply already saved by OMP could be missing
+  from the final usage after cancellation. The earlier head was withheld.
+- VERIFIED · `c722cd6` preserves 30 fixture tokens for two calls even when
+  only 15 reached the callback. The hub attributed two delayed model charges
+  once each, rejected a duplicate receipt and held the next task on budget.
+  See [reproduction and scope](docs/testing/results.ko.md#취소-직전의-사용량).
+- REVIEW · Bind new reviews, build and full tests to the updated head.
+  Repeat on the integrated default branch before publishing.
+
+## Empty responses and budget recovery
+
+- DONE · [CI](https://github.com/happyaspic-byte/CatDori/actions/runs/49818939964)
+  passed at `f048de0`. Independent review then found duplicate metering and
+  a successful exit after OMP exhausted retries. We withheld that revision.
+- VERIFIED · `3a26207` passed the [focused checks](docs/testing/e2e.md#check-empty-responses)
+  with real OMP and a loopback provider. Three calls produced three charges
+  after a hub restart. A failed response after a file write left the file
+  uncommitted. See the [observations](docs/testing/results.ko.md#빈-응답과-예산).
+- REVIEW · Check the new PR revision independently. Repeat the release
+  checks on its integrated commit. See the release verification report
+  for the final commits and results.
+
+## Read-only compaction and interrupted summaries
+
+- DONE · Reviewers withheld `6701dc7` after reproducing missing summary
+  costs in questions and reviews. The previous writable case passed.
+  An older `f048de0` soak also timed out awaiting worker admission while
+  several checks shared the host. See [the observations](docs/testing/results.ko.md#읽기-전용-대화의-압축).
+- VERIFIED · At `0316c3d` both OMP distributions reported 45 fixture tokens
+  after compaction and 75 with two empty replies. The compiled hub retained
+  five charges after restart and held the next over-budget estimate.
+  An interrupted summary preserved reported charges with the total marked
+  incomplete. [Reproduction](docs/testing/e2e.md#check-read-only-compaction).
+- REVIEW · Repeat on the final PR and main commits. Use the GitHub release
+  record to identify the reviewed revision, approvals and packaged binaries.
+
+## Cancellation during a summary or its usage lookup
+
+- DONE · Both independent reviewers held `bc96406` after reproducing
+  missing charges during a pending lookup and an interrupted edit.
+  [Measurements](docs/testing/results.ko.md#압축-중-취소와-기록-조회).
+- VERIFIED · At `94dc7ee` each OMP distribution retained 45 measured
+  tokens when a lookup was canceled and 30 when the second summary was
+  interrupted. Restarting the compiled hub preserved two charges and
+  the incomplete total with one attempt. Six Go tests passed 100 times
+  each under the race detector.
+- REVIEW · Rebind approvals, CI, integration and release checks to the
+  exact final revisions. The release report records these results.
+
+### Background summary costs
+
+- BLOCKED · Both reviewers held `d8813aa` because OMP saved speculative
+  summaries without compaction notifications. A restarted hub admitted
+  a job whose estimate exceeded the remaining daily budget.
+- VERIFIED · At `61ca224`, OMP 19.7.0 standalone and npm both yielded
+  45 tokens on completion, 30 measured tokens and an incomplete total
+  on early cancellation. The compiled hub held the next job without a
+  model call. The race detector covered nine boundary cases 100 times.
+  The hub's scripted peer now supplies session history and a nullable
+  leaf ID. All 208 default Go tests passed with the race detector.
+- REVIEW · Require new head-specific evidence for the 44 opt-in tests,
+  CI, two independent reviews and the deployment checks. Repeat on main.
+
+### Native OMP task charges
+
+- BLOCKED · Both reviewers held `0f96ad2`. Two summaries in a child
+  session went uncounted. After restart two separate over-budget
+  requests ran with estimates of $0.00087 and $0.00088.
+- VERIFIED · At `4a4d633` both OMP distributions recorded 150 tokens on
+  two levels of delegation and 75 measured tokens with an incomplete
+  total on cancellation. The compiled hub retained seven charges and
+  held the next job on restart. All 209 default Go tests passed under
+  the race detector, including 23 journal cases also run 100 times.
+- REVIEW · Repeat the 46 opt-in checks and the independent, CI and
+  deployment checks for the precise candidate and integrated revisions.
+
+### Resumed spending and settlement
+
+- BLOCKED · Both reviewers held `b267095`. Retry or resume could reuse
+  the cost of a child, a late cost refusal could allow a commit and an
+  interrupted history write could leave a partial total marked complete.
+- VERIFIED · At `d7c48c5` both OMP distributions admitted one call at the
+  exact price. The compiled hub allowed one additional call after restart.
+  A refused follow-up left the edit uncommitted. All 213 default Go tests
+  passed with race detection. The 33 new unit cases ran 100 times each.
+- REVIEW · Run all 49 opt-in checks, independent review, CI and deployment
+  checks against the new candidate. Revalidate the integrated revision.
+
+### Additional OMP calls under a cost limit
+
+- BLOCKED · Both reviewers held `0b2a324`. Native auxiliary calls could
+  bypass the cost gate. A separate worker test found that a refused
+  manual compact could still lead to a commit.
+- VERIFIED · At `1831760` the standalone and npm distributions sent one
+  request for a limited question and two with unlimited auto thinking.
+  A billed task label blocked the fifth request. Refused compaction left
+  the approved edit uncommitted. Successful compaction allowed the commit
+  and project test. The race detector covered all 217 default Go tests
+  and 36 targeted cases repeated 100 times each.
+- REVIEW · Run 52 opt-in tests, CI, independent reviews and deployment
+  checks on the candidate. Revalidate the integrated revision.
+
+### Task labels, retries and split compaction
+
+- BLOCKED · Both reviewers held `d0139c1` after CI passed. A short
+  display summary could start after two paid summaries exhausted the
+  remaining balance. A blank label or HTTP 503 could trigger a new call.
+- VERIFIED · At `6d5fba7` both OMP distributions passed 19 focused
+  scenarios each. The 217 default Go tests ran under the race detector
+  and 36 checks passed 100 times each. With a paid label, the split
+  compact cases made 6, 8, 8 and 9 calls. Only the last one sent the
+  display request. A further 31 checks included two hub restarts and
+  provider slot timing. The worker kept a refused edit uncommitted.
+- VERIFIED · On a single core, a fresh npm run reported five session
+  storage failures in six selected cases. All six passed separately
+  with the standalone executable and on npm after a catalog probe.
+- REVIEW · Run all 54 opt-in tests, check cold starts and reported
+  persistence errors on constrained workers, and bind CI, deployment
+  checks and both reviews to the current candidate. Repeat the full
+  verification on the integrated revision before publishing.
+
+### Late charges, overlapping labels and single-core npm sessions
+
+- BLOCKED · Both independent reviewers held local `70f98f4`. Waiting
+  for an early title missed a charge that arrived during split summaries.
+  A pending retry also survived the end of its child or ran inline.
+- DONE · `81a051b` waits for OMP's daemon on saved npm sessions with
+  extensions when Bun sees one CPU. `4a8bce1` checks pending title
+  costs, preserves cancellation and stops automatic replay when the
+  balance is uncertain.
+- VERIFIED · Before committing, 219 default Go tests passed with race
+  detection, along with vet and 45 conditions repeated 100 times each.
+  Both OMP installations passed 36 focused cases each. Further suites
+  covered 31 request ordering and billing cases and 29 delayed responses,
+  retries, concurrent labels and restarts. See the [measurements](docs/testing/results.ko.md#늦은-작업-이름과-동시-위임).
+- REVIEW · Require both reviews on the final SHA, all 56 opt-in tests,
+  the constrained worker and VM checks and remote CI. Repeat on the
+  merged tree. Publish only after native platform and archive checks.
+
+### Journal notification and storage before the first prompt
+
+- BLOCKED · Both reviewers held `c1300cc` after [CI passed](https://github.com/happyaspic-byte/CatDori/actions/runs/49898208206).
+  Two labels overlapped and one retried after the first had exhausted
+  the allowance. The old npm package run also hit its 15-minute deadline.
+- DONE · `b8e72ff` checks each announced charge before the retry timer.
+  `a856674` verifies the selected journal and append access or the
+  creation of new read-only history. `74898f0` sets a one-second HTTP 503
+  hint in the provider fixture and allows 25 minutes per Go package.
+- VERIFIED · Vet, 220 default race tests and 55 cases repeated 100 times.
+  Both distributions passed 18 targeted tests each. In each of three
+  denied-write cases the worker stopped before making a new request.
+  [Timing measurements](docs/testing/results.ko.md#사용량-기록과-재시도의-순서)
+  separate retries of uncertain order from charges seen before expiry.
+- REVIEW · Bind both independent reviews, CI, 57 opt-in tests, endurance,
+  VM and timing checks to the same head. Repeat on the merged revision.
+  Use the [published release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
+  for the final integration record, signed-off review texts, report hashes
+  and verified downloads.

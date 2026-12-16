@@ -5,6 +5,22 @@ package omp
 // TestedVersion is the npm @oh-my-pi/pi-coding-agent version used for compatibility tests.
 const TestedVersion = "19.7.0"
 
+// SessionPersistenceCode marks a failed native history write. A provider
+// request or tool action may already have taken effect.
+const SessionPersistenceCode = "session_persistence"
+
+// SessionShutdownCode means the runtime did not close cleanly. The absence
+// of a final storage error cannot confirm that OMP saved the last turn.
+const SessionShutdownCode = "session_shutdown"
+
+// RetryExhaustedCode means OMP reported a failed recovery despite a
+// completed prompt. Earlier tool changes may already be on disk.
+const RetryExhaustedCode = "retry_exhausted"
+
+// CostUnconfirmedCode means a delegated title was still outstanding at
+// settlement. A provider error alone cannot authorize automatic replay.
+const CostUnconfirmedCode = "cost_unconfirmed"
+
 // Request starts one turn. Dir, SessionDir, Executable and SuperkitPath are
 // worker-controlled paths, never taken verbatim from a messenger prompt.
 // Reuse SessionDir and SessionID for each turn to resume the same transcript.
@@ -21,6 +37,7 @@ type Request struct {
 	ReadOnly     bool    `json:"read_only,omitempty"`     // suppress extension/MCP discovery and allow only read tools
 	ApprovalMode string  `json:"approval_mode,omitempty"` // default write
 	MaxCost      float64 `json:"max_cost,omitempty"`      // USD, across the OMP session including prior turns
+	TurnBudget   float64 `json:"turn_budget,omitempty"`   // USD available for this turn alone
 	MaxAgents    int     `json:"max_agents,omitempty"`    // upper bound on OMP task concurrency
 	Images       []Image `json:"images,omitempty"`
 
@@ -118,11 +135,25 @@ type Control struct {
 	Thinking string `json:"thinking,omitempty"`
 }
 
+// ModelUsage attributes a charge that could not reach the live event log.
+// It is part of the final total, never an additional bill.
+type ModelUsage struct {
+	Model string `json:"model"`
+	Usage Usage  `json:"usage"`
+}
+
 type Result struct {
-	State     State    `json:"state"`
-	Text      string   `json:"text,omitempty"`
-	Usage     Usage    `json:"usage"`
-	Workflows []string `json:"workflows,omitempty"` // observed in this turn
-	Retryable bool     `json:"retryable,omitempty"`
-	Code      string   `json:"code,omitempty"`
+	State      State        `json:"state"`
+	Text       string       `json:"text,omitempty"`
+	Usage      Usage        `json:"usage"`
+	Unstreamed []ModelUsage `json:"unstreamed_usage,omitempty"`
+	Workflows  []string     `json:"workflows,omitempty"` // observed in this turn
+	Retryable  bool         `json:"retryable,omitempty"`
+	Code       string       `json:"code,omitempty"`
+}
+
+// HistoryUncertain reports whether the last turn may be missing from a
+// native session, even when an earlier transcript still exists.
+func (r Result) HistoryUncertain() bool {
+	return r.Code == SessionPersistenceCode || r.Code == SessionShutdownCode
 }

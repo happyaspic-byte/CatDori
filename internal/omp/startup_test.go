@@ -129,3 +129,73 @@ func TestRPCStartupCancellation(t *testing.T) {
 		}
 	})
 }
+
+// OMP can report the storage error only when its stdin closes, after a
+// retryable provider error has already ended the event loop.
+func TestSessionPersistenceOnShutdown(t *testing.T) {
+	in, stdin := io.Pipe()
+	stdout, out := io.Pipe()
+	p := &runtime{done: make(chan struct{}), kill: func() {
+		_ = in.Close()
+		_ = out.Close()
+	}}
+	defer p.kill()
+	go func() {
+		defer close(p.done)
+		defer out.Close()
+		defer in.Close()
+		enc := json.NewEncoder(out)
+		if err := readyV2(enc); err != nil {
+			return
+		}
+		var cmd struct{ ID, Type string }
+		if err := json.NewDecoder(in).Decode(&cmd); err != nil {
+			return
+		}
+		if cmd.Type != "negotiate_protocol" {
+			t.Errorf("unexpected command %q", cmd.Type)
+			return
+		}
+		if err := enc.Encode(map[string]any{
+			"type": "response", "id": cmd.ID, "command": cmd.Type,
+			"success": true, "data": map[string]int{"protocolVersion": 2},
+		}); err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, in)
+		_ = enc.Encode(map[string]string{
+			"type": "notice", "source": "session-persistence", "level": "error", "message": "private diagnostic",
+		})
+	}()
+	var err error
+	p.Client, err = p.connect(t.Context(), stdout, stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := Result{Code: "http_503", Retryable: true, Usage: Usage{Total: 15}}
+	providerErr := errors.New("HTTP 503")
+	err = result.finish(providerErr, p.close(false))
+	if !errors.Is(err, errSessionPersistence) || !errors.Is(err, providerErr) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("shutdown diagnostic: %v", err)
+	}
+	if result.Code != SessionPersistenceCode || result.Retryable || result.Usage.Total != 15 {
+		t.Fatalf("shutdown result: %+v", result)
+	}
+}
+
+func TestSessionPersistenceAbnormalExit(t *testing.T) {
+	providerErr := errors.New("HTTP 503")
+	exitErr := errors.New("exit status 1")
+	result := Result{Code: "http_503", Retryable: true, Usage: Usage{Total: 15}}
+	err := result.finish(providerErr, exitErr)
+	if !errors.Is(err, providerErr) || !errors.Is(err, exitErr) {
+		t.Fatalf("lost provider or shutdown diagnostic: %v", err)
+	}
+	if result.Code != SessionShutdownCode || result.Retryable || result.Usage.Total != 15 {
+		t.Fatalf("unsafe result on abnormal exit: %+v", result)
+	}
+	normal := Result{Code: "http_503", Retryable: true}
+	if err := normal.finish(providerErr, nil); !errors.Is(err, providerErr) || normal.Code != "http_503" || !normal.Retryable {
+		t.Fatalf("lost normal provider retry: %v, %+v", err, normal)
+	}
+}

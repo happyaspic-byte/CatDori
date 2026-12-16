@@ -254,12 +254,17 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	r.Target = worker.Target{}
 	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, Session: r.Job.Session, Role: r.Job.Role, Workflow: r.Job.Workflow}
+	if snap.Result.HistoryUncertain() {
+		// Cancellation can replace the worker diagnostic. Keep this warning
+		// visible in both the attempt receipt and the task summary.
+		snap.Error = "unconfirmed OMP session history. Inspect the worker before explicit retry. " + snap.Error
+	}
 	r.Error = short(redact.Text(snap.Error), 2048)
 	q.put("receipt", r.ID, t.ID, r)
 	interrupted := t.Status == Paused || terminal(t.Status)
-	// Loss overrides a pause or cancellation. A routine resume must never
-	// replay work whose effects have not been confirmed.
-	if snap.State == worker.Lost {
+	// Loss or uncertain history overrides a pause or cancellation. A
+	// routine resume must never replay work with unconfirmed effects.
+	if snap.State == worker.Lost || snap.Result.HistoryUncertain() {
 		q.failure(&t, &a, snap)
 		return q.err
 	}
@@ -376,6 +381,26 @@ func (q *transaction) state(sid string, state omp.State) {
 func (q *transaction) settleUsage(t *Task, r *attempt, sid string, snap worker.Snapshot) {
 	u := snap.Result.Usage
 	prior := r.Metered
+	// A canceled or failed journal callback may still have committed its
+	// event. Use per-model attribution only when the ordered sum exactly
+	// matches the final total. Otherwise reconcile the aggregate below.
+	if tail := snap.Result.Unstreamed; len(tail) > 0 {
+		sum := prior
+		valid := true
+		for _, item := range tail {
+			if err := sum.Add(item.Usage); err != nil {
+				valid = false
+				break
+			}
+		}
+		if valid && sum == u {
+			for _, item := range tail {
+				q.recordUsage(t, r, sid, item.Model, item.Usage, q.now)
+			}
+			q.log("info", "usage.reconciled", t.ID, r.ID)
+			return
+		}
+	}
 	if !r.Measured {
 		if u.Total != 0 || u.Input+u.Output+u.CacheRead+u.CacheWrite != 0 || u.CostUSD != 0 || u.CostKnown || u.TokensMissing || snap.State == worker.Succeeded {
 			q.recordUsage(t, r, sid, snap.Result.State.Model, u, q.now)
@@ -415,16 +440,12 @@ func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.
 	if when.IsZero() || when.After(q.now.Add(5*time.Minute)) {
 		when = q.now
 	}
-	total := u.Total
-	if total == 0 {
-		total = u.Input + u.Output + u.CacheRead + u.CacheWrite
-	}
-	normalized := u
-	normalized.Total = total
-	if err := r.Metered.Add(normalized); err != nil {
+	before := r.Metered.Total
+	if err := r.Metered.Add(u); err != nil {
 		q.fail(err)
 		return
 	}
+	total := r.Metered.Total - before
 	item := Usage{ID: id(), TaskID: t.ID, SessionID: sid, ProjectID: t.ProjectID, WorkerID: r.WorkerID, AttemptID: r.ID, AttemptNumber: r.Number, Model: model, Provider: provider, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: u.CostUSD, CostKnown: u.CostKnown && !u.TokensMissing, CreatedAt: stamp(when), Total: total, TokensMissing: u.TokensMissing || u.Total == 0, Reasoning: u.Reasoning}
 	q.put("usage", item.ID, t.ID, item)
 	t.Cost += u.CostUSD
@@ -507,8 +528,14 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		diagnostic = code + " " + reason
 	}
 	f := routing.Classify(errors.New(diagnostic), a.Tries-1, t.MaxRetries)
-	if snap.State == worker.Lost {
-		f.Class = "uncertain"
+	if snap.State == worker.Lost || snap.Result.HistoryUncertain() || snap.Result.Code == omp.CostUnconfirmedCode {
+		// A transient error in the same receipt cannot authorize replay
+		// when the native history or a pending charge is uncertain.
+		f = routing.Failure{Class: "uncertain"}
+	} else if snap.Result.Code == omp.RetryExhaustedCode {
+		// The native retry loop already finished. Earlier tool actions
+		// may remain in the worktree even when no reply was delivered.
+		f = routing.Failure{Class: "provider"}
 	}
 	q.incident(*t, *a, f.Class, reason)
 	q.log("warn", "failure."+f.Class, t.ID, reason)

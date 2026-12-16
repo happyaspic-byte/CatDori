@@ -41,6 +41,7 @@ func TestPromptBoundary(t *testing.T) {
 		"bypass approval":  func(r *Request) { r.ApprovalMode = "yolo" },
 		"cached approval":  func(r *Request) { r.ApprovalMode = "always-ask-cached" },
 		"limit":            func(r *Request) { r.MaxCost = math.NaN() },
+		"turn-limit":       func(r *Request) { r.TurnBudget = math.Inf(1) },
 		"agents":           func(r *Request) { r.MaxAgents = -1 },
 		"model flag":       func(r *Request) { r.Model = "--agent-dir" },
 		"model whitespace": func(r *Request) { r.Model = "gateway/other id" },
@@ -76,18 +77,80 @@ func TestEnvironment(t *testing.T) {
 }
 
 func TestRPCDaemonGrace(t *testing.T) {
-	for _, explicit := range []string{"", "OMP_DAEMON_IDLE_GRACE_MS=", "OMP_DAEMON_IDLE_GRACE_MS=0", "OMP_DAEMON_IDLE_GRACE_MS=45000"} {
+	if daemonGrace <= versionLimit+startupLimit {
+		t.Fatal("default daemon grace must cover version detection and RPC startup with time for dispatch")
+	}
+	for _, explicit := range []string{
+		"", "OMP_DAEMON_IDLE_GRACE_MS=", "OMP_DAEMON_IDLE_GRACE_MS=0",
+		"OMP_DAEMON_IDLE_GRACE_MS=30000", "OMP_DAEMON_IDLE_GRACE_MS=45000",
+	} {
 		src := []string{"PATH=/bin", "CATDORI_HOME=/private"}
 		if explicit != "" {
 			src = append(src, explicit)
 		}
 		want := explicit
 		if explicit == "" || strings.HasSuffix(explicit, "=") {
-			want = "OMP_DAEMON_IDLE_GRACE_MS=30000"
+			want = "OMP_DAEMON_IDLE_GRACE_MS=120000"
 		}
 		if got := rpcEnvironment(src); !slices.Equal(got, []string{"PATH=/bin", want}) {
 			t.Fatalf("RPC environment for %q: %v", explicit, got)
 		}
+	}
+}
+
+func TestSessionStorage(t *testing.T) {
+	for _, mode := range []string{"new", "missing", "resume", "matched", "mismatch", "outside", "directory", "symlink", "full-header", "oversized-header"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			r := Request{SessionDir: dir, SessionID: "example", ReadOnly: mode != "missing"}
+			s := State{SessionID: sessionID(r.SessionID)}
+			s.SessionFile = filepath.Join(dir, "example_"+s.SessionID+".jsonl")
+			switch mode {
+			case "new", "missing":
+			case "resume":
+				r.RequireHistory = true
+			case "outside":
+				s.SessionFile = filepath.Join(t.TempDir(), filepath.Base(s.SessionFile))
+			case "directory":
+				if err := os.Mkdir(s.SessionFile, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				if err := os.Symlink(filepath.Join(dir, "absent"), s.SessionFile); err != nil {
+					t.Skip(err)
+				}
+			default:
+				id := s.SessionID
+				if mode == "mismatch" {
+					id = "other"
+				}
+				header := `{"type":"session","id":"` + id + `"}`
+				if mode == "full-header" || mode == "oversized-header" {
+					// OMP counts the title slot and the header in the same window.
+					prefix := `{"type":"title","v":1,"title":"","updatedAt":"2026-12-01T00:00:00Z","pad":""}` + "\n"
+					n := 1<<20 - len(prefix) - len(header)
+					if mode == "oversized-header" {
+						n++
+					}
+					header = prefix + header[:len(header)-1] + strings.Repeat(" ", n) + "}"
+				}
+				if err := os.WriteFile(s.SessionFile, []byte(header), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode == "new" || mode == "matched" || mode == "full-header"
+			if ok := sessionStorageReady(r, s); ok != want {
+				t.Fatalf("session ready=%t, want %t", ok, want)
+			}
+			after, err := os.ReadDir(dir)
+			if err != nil || len(after) != len(before) {
+				t.Fatalf("unexpected directory change %v, err=%v", after, err)
+			}
+		})
 	}
 }
 
@@ -126,6 +189,57 @@ func TestArguments(t *testing.T) {
 	if err != nil || reviewer.prefix != "" || slices.Contains(args, "--extension") ||
 		!slices.Contains(args, "read,grep,glob") || !slices.Contains(args, "always-ask") || !slices.Contains(args, "--no-session") {
 		t.Fatalf("unexpected review arguments: %v %v", args, err)
+	}
+}
+
+func TestBudgetedConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		request             Request
+		budget, concurrency bool
+	}{
+		{"no-caps", Request{}, false, false},
+		{"agents-only", Request{MaxAgents: 2}, false, true},
+		{"legacy", Request{MaxCost: 1}, true, false},
+		{"turn", Request{TurnBudget: 1}, true, false},
+		{"both", Request{TurnBudget: 1, MaxAgents: 2}, true, true},
+		{"read-only", Request{ReadOnly: true, TurnBudget: 1, MaxAgents: 2}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &runtime{scratch: t.TempDir()}
+			r := tc.request
+			r.SessionDir, r.SessionID = t.TempDir(), "limits"
+			if r.TurnBudget > 0 {
+				if _, err := prepareCostLimit(t.Context(), &r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args, err := p.args(r, false)
+			if err != nil || slices.Contains(args, "--config") != (tc.budget || tc.concurrency) {
+				t.Fatalf("unexpected arguments %v err=%v", args, err)
+			}
+			settings := r.limitSettings()
+			if strings.Contains(settings, "retry:\n  modelFallback: false") != (tc.budget && !r.ReadOnly) {
+				t.Fatalf("unexpected title fallback policy in %q", settings)
+			}
+			if strings.Count(settings, "task:") > 1 || strings.Contains(settings, "  maxConcurrency: 2\n") != tc.concurrency {
+				t.Fatalf("incorrect task limit %q", settings)
+			}
+			for _, key := range []string{`  autoParallel: "off"`, "  workerThreads: 0", "prewalk:\n  auto: \"off\"", "unexpectedStopDetection: mechanical", "ttsr:\n  judge: \"off\"", "mnemopi:\n  autoRecall: false"} {
+				if strings.Contains(settings, key) != tc.budget {
+					t.Fatalf("unexpected policy for %q in %q", key, settings)
+				}
+			}
+			code, err := os.ReadFile(filepath.Join(p.scratch, "observer.ts"))
+			if r.ReadOnly {
+				if !os.IsNotExist(err) || slices.Contains(args, "--extension") {
+					t.Fatal("read-only profile loaded an extension")
+				}
+			} else if err != nil || strings.Contains(string(code), "__COST_LIMIT__") ||
+				strings.Contains(string(code), "const limit = 0;") == tc.budget {
+				t.Fatal("child effort policy did not match the budget")
+			}
+		})
 	}
 }
 
