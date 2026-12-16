@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,14 @@ func TestRealSSHOMP(t *testing.T) {
 	must(t, err)
 	if !caps.Extension || caps.Protocol == 0 || provider.Count() != 0 {
 		t.Fatal("OMP discovery invoked model or failed to negotiate")
+	}
+	if len(caps.Models) != 2 {
+		t.Fatalf("expected exactly two SSH fixture models, discovered %d", len(caps.Models))
+	}
+	for _, id := range []string{omptest.Model, omptest.ReasoningModel} {
+		if !slices.ContainsFunc(caps.Models, func(m omp.Model) bool { return m.Provider+"/"+m.ID == id }) {
+			t.Fatalf("SSH fixture missing %s", id)
+		}
 	}
 	j := Job{ID: token(), TaskID: "ssh", Dir: ".", Model: omptest.Model, Prompt: "Write the proof to this temporary directory.", ApprovalMode: "always-ask", TimeoutSec: 60}
 	s, approvals := turn(t, ctx, target, j)

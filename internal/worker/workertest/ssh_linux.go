@@ -172,7 +172,8 @@ UsePAM no
 	bin := runtimePath()
 	profile := "export HOME=" + shQuote(t.TempDir()) + "\n"
 	if pi := agentDir; pi != "" {
-		profile += "export PI_CODING_AGENT_DIR=" + shQuote(pi) + " PI_NO_UPDATE=1\n"
+		// The remote login does not inherit the local fixture's environment.
+		profile += "export PI_CODING_AGENT_DIR=" + shQuote(pi) + " PI_NO_UPDATE=1 AWS_EC2_METADATA_DISABLED=true\n"
 	}
 	agent := shQuote(exe) + " worker-agent --root " + shQuote(root)
 	put("entry", fmt.Sprintf(`#!/bin/sh

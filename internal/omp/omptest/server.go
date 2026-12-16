@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,23 @@ type Reply struct {
 	Delay  time.Duration
 }
 
+// WriteConfig preserves each test's extra settings while disabling OMP's
+// implicit local providers. A fresh HOME does not hide a running model server
+// or a model supplied by the OS. Explicit fixture providers remain enabled.
+func WriteConfig(t testing.TB, agentDir string, extra map[string]any) {
+	t.Helper()
+	settings := make(map[string]any)
+	maps.Copy(settings, extra)
+	settings["disabledProviders"] = []string{"ollama", "llama.cpp", "lm-studio", "apple", "local", "web"}
+	body, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "config.yml"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Start sets HOME and PI_CODING_AGENT_DIR to fresh directories and writes
 // models.yml for this test. Use Model explicitly and pass on these two
 // environment variables to subprocesses. Do not combine with t.Parallel.
@@ -99,6 +117,11 @@ func Start(t testing.TB, respond func(Request) Reply) *Server {
 			t.Setenv(name, "")
 		}
 	}
+	// On EC2, OMP can infer a Bedrock credential source from the host's
+	// hardware identity alone. Set this after clearing inherited AWS_*.
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("OLLAMA_HOST", "")
+	WriteConfig(t, s.AgentDir, nil)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.gateway.Load() && r.Header.Get("Authorization") != "Bearer local-fixture" {
 			http.Error(w, "missing test authorization", http.StatusUnauthorized)

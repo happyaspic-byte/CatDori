@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +44,9 @@ func TestRealOMPProbe(t *testing.T) {
 		mock.Count() != 0 || caps.Superkit != (superkit != "") {
 		t.Fatalf("invalid probe: version=%s protocol=%d extension=%v tools=%v superkit=%v calls=%d",
 			caps.Version, caps.Protocol, caps.Extension, caps.Tools, caps.Superkit, mock.Count())
+	}
+	if len(caps.Models) != 2 {
+		t.Fatalf("expected exactly two fixture models, discovered %d", len(caps.Models))
 	}
 	for _, id := range []string{omptest.Model, omptest.ReasoningModel} {
 		i := slices.IndexFunc(caps.Models, func(m Model) bool { return m.Provider+"/"+m.ID == id })
@@ -387,10 +392,9 @@ func TestRealOMPCompaction(t *testing.T) {
 		}
 		return omptest.Reply{Text: "condensed context"}
 	})
-	path := filepath.Join(mock.AgentDir, "config.yml")
-	if err := os.WriteFile(path, []byte("compaction:\n  keepRecentTokens: 50\n  methodOrder: [soft]\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+		"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+	})
 	r.Prompt = strings.Repeat("region ", 3000)
 	if _, err := Run(ctx, r, nil, nil); err != nil {
 		t.Fatal(err)
@@ -442,9 +446,9 @@ func TestRealOMPRole(t *testing.T) {
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
 		return omptest.Reply{Text: "role ok"}
 	})
-	if err := os.WriteFile(filepath.Join(mock.AgentDir, "config.yml"), []byte("modelRoles:\n  smol: "+omptest.ReasoningModel+":medium\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+		"modelRoles": map[string]string{"smol": omptest.ReasoningModel + ":medium"},
+	})
 	r.Model = "@smol"
 	res, err := Run(ctx, r, nil, nil)
 	if err != nil || res.State.Model != omptest.ReasoningModel || res.State.Thinking != "medium" || res.Text != "role ok" {
@@ -461,18 +465,32 @@ func TestRealOMPNoProfile(t *testing.T) {
 	for _, name := range []string{"HOME", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"} {
 		t.Setenv(name, t.TempDir())
 	}
-	// Prevent credentials from the host or its named profiles participating.
+	omptest.WriteConfig(t, os.Getenv("PI_CODING_AGENT_DIR"), nil)
+	// An empty environment alone still permits host-based model discovery.
+	// Point discovery at a disposable loopback server so a regression is
+	// visible even on machines without EC2 or a running local model server.
+	var requests atomic.Int64
+	ambient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"ambient","object":"model"}]}`))
+	}))
+	defer ambient.Close()
+	t.Setenv("OMP_TEST_ENDPOINT", ambient.URL)
 	executable := filepath.Join(t.TempDir(), "empty-profile-omp")
 	const wrapper = `#!/bin/sh
 exec env -i PATH="$PATH" HOME="$HOME" PI_CONFIG_DIR="$PI_CONFIG_DIR" \
+  AWS_EC2_METADATA_DISABLED=true AWS_EC2_METADATA_SERVICE_ENDPOINT="$OMP_TEST_ENDPOINT" \
+  OLLAMA_HOST="$OMP_TEST_ENDPOINT" LLAMA_CPP_BASE_URL="$OMP_TEST_ENDPOINT/v1" \
+  LM_STUDIO_BASE_URL="$OMP_TEST_ENDPOINT/v1" \
   PI_CODING_AGENT_DIR="$PI_CODING_AGENT_DIR" OMP_DAEMON_IDLE_GRACE_MS=100 omp "$@"
 `
 	if err := os.WriteFile(executable, []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
 	}
 	caps, err := Probe(ctx, executable, r.Dir)
-	if !errors.Is(err, ErrNoModel) || caps.Version == "" {
-		t.Fatalf("empty profile version=%q err=%v", caps.Version, err)
+	if !errors.Is(err, ErrNoModel) || caps.Version == "" || requests.Load() != 0 {
+		t.Fatalf("empty profile version=%q ambient requests=%d err=%v", caps.Version, requests.Load(), err)
 	}
 }
 
@@ -496,13 +514,7 @@ func TestRealOMPSuperkitDiscovery(t *testing.T) {
 		}
 		return omptest.Reply{Text: "ok"}
 	})
-	config, err := json.Marshal(map[string]any{"extensions": []string{path}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mock.AgentDir, "config.yml"), config, 0600); err != nil {
-		t.Fatal(err)
-	}
+	omptest.WriteConfig(t, mock.AgentDir, map[string]any{"extensions": []string{path}})
 	caps, err := Probe(ctx, r.Executable, r.Dir)
 	if err != nil || !caps.Superkit || mock.Count() != 0 {
 		t.Fatalf("auto-discovered Superkit=%v calls=%d err=%v", caps.Superkit, mock.Count(), err)
@@ -620,7 +632,9 @@ func TestRealOMPSkillsAndMCP(t *testing.T) {
 		}
 	}
 	write(filepath.Join(skillDir, "SKILL.md"), "---\nname: catdori-fixture\ndescription: Test-only guidance\n---\nReturn a concise response.\n")
-	write(filepath.Join(mock.AgentDir, "config.yml"), "mcp:\n  shared: false\n  startupTimeoutMs: 20000\n")
+	omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+		"mcp": map[string]any{"shared": false, "startupTimeoutMs": 20000},
+	})
 	helper, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
