@@ -1,0 +1,15 @@
+/bin/
+/dist/
+/web/node_modules/
+/web/dist/
+/web/test-results/
+/web/playwright-report/
+*.test
+*.out
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+.coverage/
+.DS_Store
