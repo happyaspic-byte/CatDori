@@ -95,10 +95,21 @@ display summary that needs their outputs gets a separate check.
 An empty label cannot switch to a fallback model on a limited turn with
 tools. A transient error can retry on the same model. At exhaustion, a
 session with a pending label cancels its running task jobs using OMP's
-async job API. The title and the task share a signal. Only the root
-reports a refusal, scoped to the turn. The adapter handles late reports
-while draining messages and rechecks the measured balance before manual
-compaction. The hub still settles actual usage from the normal receipts.
+async job API. Blocking tasks share the prompt's abort signal. The root
+reports a refusal scoped to this turn. A child stays cancellable while
+its final reply is waiting for a label. At turn end and before compaction,
+an unresolved charge has a ten-second deadline. Expiry reports
+`cost_unconfirmed`, blocks automatic retry and retains all known charges
+with an incomplete total. The adapter drains late reports, preserves
+storage errors and rechecks the balance before manual compaction.
+
+While a title is outstanding, a session timer samples OMP's indexed spend
+every 25 ms. It can catch one title exhausting the budget while another
+is backing off and all foreground requests are still in flight. Each
+request also checks again after pending I/O gets a turn. Network response
+time, journal visibility and cancellation are distinct events. Already
+admitted requests and a busy OMP event loop can delay enforcement.
+Provider limits remain essential for a hard ceiling.
 
 An asynchronous prompt can report completion while its children are
 running. A `cost-gate` error on either stream prevents a subsequent

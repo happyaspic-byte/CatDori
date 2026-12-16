@@ -51,8 +51,12 @@ If you use the npm build, leave enough CPU for its daemon to start.
 On the local worker, run `catdori doctor --json` from a trusted directory
 after setup, before submitting work. Check that `models` is positive and
 that there is no `omp_error`. This exercises RPC and model discovery.
-A successful probe cannot guarantee the next session's write lease.
-See the [single-core trials](../testing/results.ko.md#하위-작업-이름과-분할-압축).
+If Bun sees only one CPU, the npm build can accept the first prompt before
+its daemon is listening. For a saved session with extensions, CatDori waits
+for OMP's own daemon client to connect before reporting readiness. Read-only
+reviews keep extensions disabled. Neither a successful probe nor a daemon
+connection guarantees the next session's write lease.
+See the [single-core trials](../testing/results.ko.md#단일-코어에서-유휴-후-재시작).
 
 If OMP reports a session storage error or exits abnormally during shutdown,
 CatDori records the failure, keeps measured charges and marks the total
@@ -224,8 +228,18 @@ catdori usage
   `--no-title`. CatDori checks completed charges before delegation and
   subsequent calls. It deducts label charges from OMP's in-memory limit.
   A title can retry a transient error on the same model. When funds run
-  out with a title pending, CatDori cancels the running `task` jobs of
-  that session. This can interrupt child work. Inspect any pending edits.
+  out with a title pending, CatDori cancels that session's running
+  `task` jobs and interrupts its prompt. This can stop blocking tasks
+  as well. Inspect any pending edits.
+- A child can finish its answer while its label is still in flight.
+  CatDori waits up to ten seconds for outstanding label charges at
+  completion or compaction. A missing charge can mean the provider is
+  still responding or OMP skipped a title the adapter expected. When
+  the wait expires, `cost_unconfirmed` preserves measured charges and
+  marks the total incomplete. There is no automatic retry, model switch,
+  commit or project test. Check provider usage, the session and the
+  worktree before manually retrying. OMP's `eval` agent accepts an
+  explicit, nonblank `label` to skip generation.
 - OMP can admit two parts of a summary together. Even a provider queue
   with one slot can deliver both. A later optional display summary is
   skipped when the balance runs out. If the requested compact succeeded,
@@ -322,8 +336,11 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 npm판은 데몬을 시작할 CPU 여유를 확보한다. 초기 설정을 마친 로컬 워커에서
 첫 작업을 제출하기 전에 신뢰하는 경로에서 `catdori doctor --json`을 실행한다.
 `models`가 양수이고 `omp_error`가 없는지 확인한다. 이 명령은 RPC 연결과
-모델 조회를 확인한다. 점검에 성공해도 다음 세션의 쓰기 권한 확보까지 보장되지는
-않는다. [단일 코어 시험 결과](../testing/results.ko.md#하위-작업-이름과-분할-압축)를 참고한다.
+모델 조회를 확인한다. Bun이 사용할 수 있는 CPU가 하나라면 npm판은 데몬의
+연결 준비가 끝나기 전에 첫 입력을 받을 수 있다. 확장을 사용하는 저장 세션은
+OMP의 데몬 클라이언트가 연결된 뒤 준비 완료를 알린다. 읽기 전용 검토에서는
+계속 확장을 끈다. 점검과 데몬 연결에 성공해도 다음 세션의 쓰기 권한 확보가
+보장되지는 않는다. [단일 코어 시험 결과](../testing/results.ko.md#단일-코어에서-유휴-후-재시작)를 참고한다.
 
 OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
 실패와 측정된 사용량을 기록하고 총액을 미확인으로 표시한다.
@@ -456,8 +473,15 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   있다. 워커는 위임과 후속 호출 전에 비용을 확인하고 이름 생성 비용을 OMP의
   실행 중 한도에서 차감한다. 일시적 오류가 나면 같은 모델로 이름 생성을
   재시도할 수 있다. 이름 생성이 진행 중일 때 예산이 소진되면 해당 세션에서
-  실행 중인 `task` 작업을 취소한다. 하위 작업이 중단될 수 있으므로 남은
-  편집 내용을 확인한다.
+  실행 중인 `task` 작업을 취소하고 해당 세션의 입력 처리를 중단한다. 동기
+  하위 작업도 멈출 수 있으므로 남은 편집 내용을 확인한다.
+- 하위 작업이 답변을 마친 뒤에도 이름 생성이 진행 중일 수 있다. 작업 종료나
+  압축 시점에 정산을 최대 10초 기다린다. 공급자 응답이 늦거나 OMP가 워커의
+  예상과 달리 이름 생성을 생략하면 기록이 없을 수 있다. 대기 시간이 지나면
+  `cost_unconfirmed`로 확인한 금액을 보존하고 총액을 미확인으로 표시한다.
+  자동 재시도, 모델 전환, 커밋과 프로젝트 시험은 실행하지 않는다. 공급자
+  사용량, 세션과 남은 파일을 대조하고 직접 재시도한다. OMP의 `eval`로
+  위임할 때 공백이 아닌 `label`을 지정하면 이름 생성을 생략할 수 있다.
 - OMP가 두 부분의 요약을 함께 승인하면 공급자의 동시 요청 수를 1개로
   제한해도 둘 다 전송될 수 있다. 잔액이 소진되면 이어지는 표시용 요약은
   생략한다. 요청한 압축이 성공하면 워커는 편집을 커밋하고 프로젝트 시험을

@@ -120,3 +120,14 @@
     Preserve concurrent work admitted within the allowance, including
     two summary parts queued for a single provider slot. Verify the
     optional display summary independently from those two requests.
+25. When Bun reports one CPU, wait for the npm runtime's daemon client
+    during setup of a persistent session that loads the observer. The
+    daemon may have exited since the last catalog probe. Keep read-only
+    mode free of extensions. Connection readiness cannot prove persistence.
+26. Keep a child cancellable until its outstanding title has settled.
+    Check the balance while labels overlap and let OMP process queued
+    I/O before a provider handoff. Use the initial lifecycle event to
+    recognize supplied names. If a label remains unresolved for ten
+    seconds at a settlement boundary, retain measured charges, mark the
+    total incomplete and require an explicit retry. A concurrent provider
+    error cannot authorize failover in that state.

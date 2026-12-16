@@ -226,8 +226,28 @@ CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
 작업에 같은 중단 신호를 전달한다. 확장은 `assistant_message`에서 저장
 직전의 응답 비용을 포함하고 `turn_end`에서 기록된 비용을 확인한다.
 잔액이 없고 이름을 기다리는 세션은 `getAsyncJobSnapshot`과
-`cancelAsyncJob`으로 실행 중인 `task`를 취소한다. 도구 설정과 이벤트
-형식은 `extensibility/extensions/types.ts`에서 확인했다.
+`cancelAsyncJob`으로 실행 중인 `task`를 취소한다. `task/index.ts`의
+동기 실행은 해당 목록에 없어 세션의 `abort`도 호출한다. 도구 설정과
+이벤트 형식은 `extensibility/extensions/types.ts`에서 확인했다.
+
+`task/structured-subagent.ts`의 `before_subagent_spawn`은 호출 종류와
+식별자를 제공한다. `eval/agent-bridge.ts`가 전달한 이름은
+`task/executor.ts`의 시작 이벤트에서 `description`으로 확인한다.
+종료 이벤트에는 자동 생성한 이름도 포함될 수 있다. 시작과 진행 이벤트를
+`task/session-observer-registry.ts`의 두 채널에서 대조해 직접 지정한
+이름과 숫자만 있는 지시, 간단한 인사처럼 이름이 생략되는 경우를 구분한다.
+이 판정에 사용한 문구를 저장하거나 허브로 전송하지 않는다. 독립 실행판이
+`tiny/text.ts`의 판정 함수를 확장에 노출하지 않아 모든 생략 조건을 알 수는
+없다. 역할과 모델은 `config/model-roles.ts`와 `config/model-resolver.ts`로 확인한다.
+
+이름이 두 개 이상이면 하나의 결제가 다른 이름의 대기 중 재시도에 영향을
+줄 수 있다. 확장은 이름이 미결일 때만 OMP 타이머로 25밀리초마다
+`getUsageStatistics()`의 누적 비용을 확인한다. 저장소의 응답 처리와
+하위 작업 시작이 겹치면 `context`와 `before_provider_request`에서
+입출력 처리 기회를 준 뒤 다시 확인한다. 바쁜 이벤트 루프는 확인을 늦출
+수 있다. 하위 작업의 답변이 끝날 때 취소 경로를 유지하고, `session_stop`과
+`session.compacting`에서 정산을 기다린다. 10초 안에 확인하지 못하면
+합계를 미확인으로 남기고 후속 압축과 커밋을 막는다.
 
 `session/cost-gate.ts`의 `check`는 요청을 허용할 때마다 루트 설정을
 다시 읽는다. 확장은 `config/settings.ts`의 `findScopedSettings`로
@@ -238,6 +258,14 @@ CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
 호출한다. `sdk.ts`의 비용 검사가 `packages/ai/src/stream.ts`의
 `acquireProviderSlot`보다 먼저 실행되므로 동시 전송을 제한해도 허용된
 요약이 대기열에 남을 수 있다. 뒤따르는 표시용 요약은 별도로 검사한다.
+
+한 코어에서 npm판의 모델 목록 조회는 공유 데몬이 연결을 받을 수 있기
+전에 끝날 수 있다. 저장 세션을 시작할 때 `node:os`의 `availableParallelism`과
+`@oh-my-pi/pi-utils`의 `isCompiledBinary`를 확인한다. 단일 코어 npm판에만
+`daemon/client.ts`의 `daemonClient()` 연결을 기다리는 절차가 있다. 독립
+실행판에는 그 모듈을 가져오지 않는다. 확장을 끄는 읽기 전용 모드도
+변경하지 않는다. 데몬 연결에 성공해도 개별 세션의 쓰기 권한은 별도로
+확인해야 한다.
 
 `session/session-maintenance.ts`의 `#emitManualCompactionEnd`와 RPC의
 `compact` 실패 응답에는 `session/cost-gate.ts`의 거절 문구만 들어가고

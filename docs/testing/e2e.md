@@ -188,9 +188,9 @@ to check that the measured amount remains and the total is uncertain.
 ### Check auxiliary calls under a cost limit
 
 ```sh
-go test -race -count=100 -run '^Test(BudgetedConfig|DelegatedCostRefusal|CompactRefusal|QueuedCompactionBudget)$' ./internal/omp
+go test -race -count=100 -run '^Test(BudgetedConfig|DelegatedCostRefusal|UnconfirmedLabelCost|CompactRefusal|QueuedCompactionBudget)$' ./internal/omp
 CATDORI_OMP_TEST=1 go test -race -count=1 -p 1 -timeout=10m -v \
-  -run '^Test(RealOMP(BudgetedThinking|BudgetedChildThinking|LiveModel|LabelRetryBudget)|RealWorker(BudgetedCompact|LabelCompactionBudget))$' \
+  -run '^Test(RealOMP(BudgetedThinking|BudgetedChildThinking|LiveModel|LabelRetryBudget|LabelLifetime|ParallelLabelBudget)|RealWorker(BudgetedCompact|LabelCompactionBudget))$' \
   ./internal/omp ./internal/worker
 ```
 
@@ -208,6 +208,23 @@ that the title is attempted only once, also in offline mode. After a
 successful paid title, test a queued split compact at $0.000119, $0.000159,
 $0.000160 and $0.000161. Expect 6, 8, 8 and 9 calls. Only the last case
 should send a display request containing both previous summaries.
+
+Keep the title outstanding after the child replies. No split summary
+may start until the label settles. Repeat with an unanswered title.
+Check for `cost_unconfirmed`, an incomplete total, no automatic retry
+or commit and a preserved workspace. Exercise both inline and background
+children during a 503 backoff. Hold two children and their parent open,
+let one label use the remaining allowance and check that the other never
+retries. Repeat with funds and expect a successful retry. With `eval`,
+compare a named child to an automatically labelled child. Count actual
+title requests, child replies and journal entries.
+
+Pin the Linux hub, worker and OMP to one CPU. In a new profile, run
+`catdori doctor --json` and exercise the first authorized edit immediately
+and after 135 idle seconds. With a loopback provider, verify zero model
+requests during discovery and idle time. Restart the hub after each
+attempt and compare the branch, provider count and charges. Check both
+the standalone and npm builds.
 
 ## Executed paths and pass criteria
 
@@ -348,6 +365,20 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 유료 이름 생성에 이어 분할 압축을 요청한 경우 0.000119, 0.000159,
 0.000160, 0.000161달러 한도에서 호출 수는 6, 8, 8, 9회입니다. 마지막
 경우에만 앞선 요약 두 개를 포함한 표시용 요청이 전송됩니다.
+
+하위 작업이 답변한 뒤에도 이름 응답을 늦추고, 이름 비용이 반영되기 전에
+요약이 시작되는지 검사합니다. 이름이 끝내 오지 않으면 `cost_unconfirmed`와
+미확인 합계가 남아야 합니다. 자동 재시도와 커밋 없이 파일을 유지합니다.
+동기와 비동기 작업에서 503 재시도를 확인합니다. 두 하위 작업과 상위 응답을
+동시에 지연시켜 하나의 이름이 잔액을 소진하면 다른 이름의 재시도가
+멈추는지 확인합니다. 잔액이 있으면 재시도가 성공해야 합니다. `eval`에서
+이름을 지정한 경우와 자동 생성한 경우의 요청 수와 기록을 대조합니다.
+
+Linux 허브와 워커, OMP에 CPU 하나를 지정합니다. 새 프로필에서
+`catdori doctor --json`을 실행하고 곧바로 첫 편집을 승인하는 경우와
+135초 유휴 후 승인하는 경우를 비교합니다. 모델 조회와 유휴 중 모의 공급자
+호출이 없어야 합니다. 시도마다 허브를 재시작해 브랜치와 호출 수, 청구 내역을
+확인합니다. 독립 실행판과 npm판을 모두 검사합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

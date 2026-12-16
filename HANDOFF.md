@@ -194,3 +194,12 @@ title and a transient error under a cost limit with and without offline
 mode. Inspect the committed branch and persisted charges through a hub
 restart. A single-core npm cold start can lose a session lease. Preserve
 the failure and compare against the standalone build before retrying.
+
+Both reviewers held local `70f98f4`. Check [late title settlement](docs/testing/results.ko.md#늦은-작업-이름과-동시-위임)
+and [daemon startup](docs/testing/results.ko.md#단일-코어에서-유휴-후-재시작)
+on top of `81a051b` and `4a8bce1`. Keep the original failure evidence.
+On each revision verify a funded retry, an interrupted title, an explicit
+eval label and an unknown total. Check the journal, worktree and charges
+after restart. Repeat the one-CPU idle test on both distributions.
+The source summary records development evidence. The published reports
+must include the final CI runs, review digests and exact integrated SHA.

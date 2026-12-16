@@ -17,6 +17,13 @@
 
 ### Reliability checks
 
+- Waited for OMP's daemon connection on single-core npm workers before
+  starting a saved session with extensions. Retained read-only restrictions.
+- Kept child jobs cancellable while task names settled. Checked retries
+  during parallel delegation, delayed compaction until the balance was
+  clear and blocked replay and commits on an unconfirmed charge.
+  Recognized explicit names supplied through OMP's `eval` agent.
+
 - Counted paid task labels toward OMP's compaction limit. Disabled model
   fallback on turns with tools and a cost limit. Cancelled pending label
   retries at exhaustion and verified when OMP skips the display summary.

@@ -257,3 +257,21 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   persistence errors on constrained workers, and bind CI, deployment
   checks and both reviews to the current candidate. Repeat the full
   verification on the integrated revision before publishing.
+
+### Late charges, overlapping labels and single-core npm sessions
+
+- BLOCKED · Both independent reviewers held local `70f98f4`. Waiting
+  for an early title missed a charge that arrived during split summaries.
+  A pending retry also survived the end of its child or ran inline.
+- DONE · `81a051b` waits for OMP's daemon on saved npm sessions with
+  extensions when Bun sees one CPU. `4a8bce1` checks pending title
+  costs, preserves cancellation and stops automatic replay when the
+  balance is uncertain.
+- VERIFIED · Before committing, 219 default Go tests passed with race
+  detection, along with vet and 45 conditions repeated 100 times each.
+  Both OMP installations passed 36 focused cases each. Further suites
+  covered 31 request ordering and billing cases and 29 delayed responses,
+  retries, concurrent labels and restarts. See the [measurements](docs/testing/results.ko.md#늦은-작업-이름과-동시-위임).
+- REVIEW · Require both reviews on the final SHA, all 56 opt-in tests,
+  the constrained worker and VM checks and remote CI. Repeat on the
+  merged tree. Publish only after native platform and archive checks.
