@@ -68,6 +68,9 @@ type Job struct {
 	Test         []string    `json:"test,omitempty"`     // verify commit after run, or for verify/regression/rollback
 	Repo         string      `json:"repo,omitempty"`     // GitHub owner/name
 	SHA          string      `json:"sha,omitempty"`      // exact commit for non-run modes
+
+	// RequireHistory prevents a retry or follow-up from losing the prior conversation.
+	RequireHistory bool `json:"require_history,omitempty"`
 }
 
 const (

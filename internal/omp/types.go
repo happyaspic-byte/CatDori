@@ -23,6 +23,9 @@ type Request struct {
 	MaxCost      float64 `json:"max_cost,omitempty"`      // USD, across the OMP session including prior turns
 	MaxAgents    int     `json:"max_agents,omitempty"`    // upper bound on OMP task concurrency
 	Images       []Image `json:"images,omitempty"`
+
+	// RequireHistory asks OMP to reopen the saved conversation and fail if it is empty.
+	RequireHistory bool `json:"require_history,omitempty"`
 }
 
 type Image struct {

@@ -31,6 +31,9 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 	}
 	p, err := launch(ctx, r, false)
 	if err != nil {
+		if r.RequireHistory {
+			return result, fmt.Errorf("open OMP session history: %w", err)
+		}
 		return result, err
 	}
 	// In the exceptional case of a peer that won't read stdin, cancellation
@@ -152,6 +155,11 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if state.SessionID != sessionID(r.SessionID) {
 		return errors.New("OMP opened a different session")
+	}
+	// A saved session can contain just a header. Count the restored native
+	// context, which can include a compaction summary instead of raw turns.
+	if r.RequireHistory && (value(state.SessionFile) == "" || state.MessageCount <= 0) {
+		return errors.New("OMP session history is empty. Restore the original session before retrying")
 	}
 	if !state.IsSettled {
 		return errors.New("OMP session still has work in flight")

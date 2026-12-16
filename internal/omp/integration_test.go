@@ -94,6 +94,7 @@ func TestRealOMPResume(t *testing.T) {
 	}
 	r.Prompt = "now explain the literal word `workflowz`"
 	r.Model, r.Thinking = omptest.Model, "low"
+	r.RequireHistory = true
 	second, err := Run(ctx, r, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +110,35 @@ func TestRealOMPResume(t *testing.T) {
 	}
 	if mock.Count() != 2 {
 		t.Fatalf("unexpected provider calls: %d", mock.Count())
+	}
+}
+
+// OMP's native clear_context preserves the UUID and journal on disk,
+// so --resume can succeed without any context for the next model turn.
+func TestRealOMPRejectsClearedHistory(t *testing.T) {
+	ctx, r := realOMP(t)
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply { return omptest.Reply{Text: "old answer"} })
+	first, err := Run(ctx, r, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.RequireHistory = true
+	p, err := launch(ctx, r, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := p.ClearContext(ctx)
+	closeErr := p.close(false)
+	if err != nil || closeErr != nil || dropped.DroppedCount == 0 {
+		t.Fatalf("clear_context dropped=%v err=%v close=%v", dropped.DroppedCount, err, closeErr)
+	}
+	if st, err := os.Stat(first.State.SessionFile); err != nil || st.Size() == 0 {
+		t.Fatal("expected a persisted test session")
+	}
+	r.Prompt = "Continue from your earlier answer."
+	out, err := Run(ctx, r, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "history") || mock.Count() != 1 || out.Text != "" {
+		t.Fatalf("empty conversation reached model err=%v calls=%d", err, mock.Count())
 	}
 }
 

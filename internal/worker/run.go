@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -172,15 +173,19 @@ func (l *ledger) verify(ctx context.Context, j Job, s *Snapshot) error {
 
 func (l *ledger) turn(ctx context.Context, a assignment, dir string, s *Snapshot, inbox <-chan omp.Control) error {
 	j := a.Job
-	session, err := privateDir(filepath.Join(l.dir, "sessions", a.sessionKey()))
+	openSession := privateDir
+	if j.RequireHistory {
+		openSession = existingPrivateDir
+	}
+	session, err := openSession(filepath.Join(l.dir, "sessions", a.sessionKey()))
 	if err != nil {
-		return err
+		return fmt.Errorf("open OMP session history: %w", err)
 	}
 	if err := l.enter(ctx, j.ID, "omp"); err != nil {
 		return err
 	}
 	s.Result, err = omp.Run(ctx, omp.Request{
-		Executable: a.OMP, Dir: dir, SessionDir: session, SessionID: a.sessionKey(),
+		Executable: a.OMP, Dir: dir, SessionDir: session, SessionID: a.sessionKey(), RequireHistory: j.RequireHistory,
 		Prompt: j.Prompt, Model: j.Model, Thinking: j.Thinking, Images: j.Images,
 		Workflow: j.Workflow, SuperkitPath: a.Superkit, ApprovalMode: j.ApprovalMode,
 		MaxCost: j.MaxCost, MaxAgents: j.MaxAgents, ReadOnly: j.ReadOnly || j.Mode == "review",

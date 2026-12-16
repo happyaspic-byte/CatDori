@@ -97,6 +97,14 @@ func TestArguments(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "maxConcurrency: 3") {
 		t.Fatal("missing task cap")
 	}
+	saved := filepath.Join(dir, "unavailable")
+	args, err = p.args(Request{Dir: dir, SessionDir: saved, SessionID: "stable", RequireHistory: true}, false)
+	if err != nil || !slices.Contains(args, "--resume") || slices.Contains(args, "--session-id") || !slices.Contains(args, saved) {
+		t.Fatalf("unexpected resume arguments: %v %v", args, err)
+	}
+	if _, err = os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatal("resume prepared a new session directory")
+	}
 	reviewer := &runtime{scratch: t.TempDir()}
 	args, err = reviewer.args(Request{ReadOnly: true, SuperkitPath: dir, ApprovalMode: "yolo"}, true)
 	if err != nil || reviewer.prefix != "" || slices.Contains(args, "--extension") ||

@@ -103,6 +103,13 @@ catdori usage
   original worker. Avoid manual JSONL edits and concurrent writers. Completion
   requires a matching prompt result and a settled session, including pending
   native subagents. Cancellation can leave changed files.
+- When prior conversation history is required, the worker uses OMP's
+  `--resume` with the original UUID and session directory. It checks the
+  loaded session ID, file and message count before submitting the prompt.
+  A missing or empty history stops that attempt. Verify the original worker's
+  storage and restore its matching session and artifacts before retrying.
+  A [hub backup](backup.md) excludes these files. If recovery is impossible,
+  inspect prior work and start a separate task with an explicit handoff.
 - Compact requests coalesce until the session settles. Manual compaction can
   interrupt a running turn in OMP, so CatDori applies it at this boundary.
   Check the event history for the commit or an error such as insufficient
@@ -131,6 +138,11 @@ catdori usage
   gateway model. These can incur charges beyond session statistics. The OMP
   cost limit stops subsequent calls once the session cap is reached. A single
   request can exceed the remaining budget. Reconcile charges with the provider.
+- Hub retries count worker attempts. OMP can also retry a turn and its
+  provider transport can retry individual requests. In local tests of OMP
+  19.7.0's OpenAI-compatible chat transport, a persistent HTTP 429 or 503
+  resulted in six HTTP requests even with `retry.enabled` set to `false`.
+  Check the provider's request logs when investigating rate limits.
 
 ## 한국어
 
@@ -199,6 +211,12 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   디렉터리와 아티팩트, 프로젝트를 유지한다. JSONL을 직접 고치거나 동시에
   여러 실행기로 열지 않는다. 요청 ID가 일치하는 결과를 받은 뒤 OMP의 비동기
   자식 작업까지 종료돼야 완료로 처리한다. 취소해도 작업 파일 변경은 남을 수 있다.
+- 이전 대화가 필요한 경우 워커는 OMP의 `--resume`에 원래 UUID와 세션
+  디렉터리를 지정한다. 프롬프트를 보내기 전에 OMP가 연 세션 ID, 파일과
+  메시지 수를 확인한다. 기록이 없거나 비어 있으면 시도를 중단한다. 원래 워커의
+  저장소를 점검하고 해당 세션과 아티팩트를 복원한 뒤 재시도한다.
+  [허브 백업](backup.md)에는 이 파일들이 포함되지 않는다. 복구가 불가능하면
+  기존 작업 내역을 확인하고 인수인계 내용을 명시해 별도 작업을 시작한다.
 - OMP의 수동 압축은 실행 중인 턴을 중단할 수 있다. CatDori는 `session compact`
   요청을 모아 모든 작업이 끝나는 시점에 한 번 실행한다. 이벤트 기록에서
   압축 성공이나 대화량 부족 등의 오류를 확인한다. 자동 압축은 OMP 프로필을 따른다.
@@ -224,12 +242,18 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
   상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
   초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+- 허브는 워커 실행 단위로 재시도 횟수를 센다. OMP는 턴을, 공급자 전송
+  계층은 개별 요청을 추가로 재시도할 수 있다. OMP 19.7.0의 OpenAI 호환
+  채팅 전송을 로컬에서 시험했을 때 `retry.enabled`를 `false`로 설정해도
+  HTTP 429 또는 503이 계속되면 HTTP 요청이 6회 발생했다. 호출 한도 문제를
+  조사할 때 공급자 요청 기록을 함께 확인한다.
 
 ## Verification · 검증
 
 ```sh
 go test ./internal/omp/...
 CATDORI_OMP_TEST=1 go test -race -count=1 -timeout=8m ./internal/omp
+CATDORI_OMP_TEST=1 go test -race -count=1 -run '^TestRealWorkerRequiresSessionHistory$' ./internal/worker
 CATDORI_OMP_TEST=1 CATDORI_OMP_TEST_SUPERKIT=/absolute/path/to/omp-superkit \
   go test -race -count=1 -timeout=8m -v ./internal/omp
 ```

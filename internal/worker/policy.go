@@ -123,7 +123,14 @@ func privateDir(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
+	return existingPrivateDir(dir)
+}
+
+func existingPrivateDir(dir string) (string, error) {
 	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return "", errors.New("worker state directory is missing")
+	}
 	if err != nil || !info.IsDir() || !private(info) {
 		return "", errors.New("worker state must be a private directory owned by this account")
 	}

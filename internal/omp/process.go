@@ -150,6 +150,10 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 	args := []string{"--mode", "rpc-ui", "--no-title", "--no-pty"}
 	if probe {
 		args = append(args, "--no-session")
+	} else if r.RequireHistory {
+		// --session-id can silently create a new conversation under a lost UUID.
+		// Native --resume must find it in the original session directory.
+		args = append(args, "--resume", sessionID(r.SessionID), "--session-dir", r.SessionDir)
 	} else {
 		if err := os.MkdirAll(r.SessionDir, 0700); err != nil {
 			return nil, err

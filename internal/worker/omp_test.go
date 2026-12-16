@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -101,5 +102,71 @@ func turn(t *testing.T, ctx context.Context, target Target, j Job) (Snapshot, in
 		}
 		s, err = Poll(ctx, target, j.ID, s.Cursor)
 		must(t, err)
+	}
+}
+
+// Reopening a known conversation must fail before a model call if its
+// transcript volume disappears, even if an empty directory replaces it.
+func TestRealWorkerRequiresSessionHistory(t *testing.T) {
+	if os.Getenv("CATDORI_OMP_TEST") != "1" {
+		t.Skip("set CATDORI_OMP_TEST=1 with OMP on PATH")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	provider := omptest.Start(t, func(r omptest.Request) omptest.Reply {
+		if r.Number == 1 {
+			return omptest.Reply{Text: "saved answer"}
+		}
+		for _, m := range r.Messages {
+			if m.Role == "assistant" && strings.Contains(string(m.Content), "saved answer") {
+				return omptest.Reply{Text: "history restored"}
+			}
+		}
+		return omptest.Reply{Text: "no prior answer"}
+	})
+	target := probe(t, local(t))
+	j := Job{ID: token(), TaskID: "chat", Dir: ".", Prompt: "Remember this answer.", Session: "chat-1",
+		Mode: "run", Model: omptest.Model, ReadOnly: true, TimeoutSec: 60}
+	first, _ := turn(t, ctx, target, j)
+	if first.State != Succeeded || first.Result.Text != "saved answer" {
+		t.Fatalf("new session: %s %q", first.State, first.Error)
+	}
+	j.ID, j.Prompt = token(), "What was your answer?"
+	j.RequireHistory = true
+	second, _ := turn(t, ctx, target, j)
+	if second.State != Succeeded || second.Result.Text != "history restored" || provider.Count() != 2 {
+		t.Fatalf("resume: %s %q calls=%d", second.State, second.Error, provider.Count())
+	}
+	file := second.Result.State.SessionFile
+	if !filepath.IsAbs(file) || !inside(target.StateDir, file) {
+		t.Fatalf("unexpected fixture session path %q", file)
+	}
+	data, err := os.ReadFile(file)
+	must(t, err)
+	header, _, ok := bytes.Cut(data, []byte("\n"))
+	if !ok {
+		t.Fatal("fixture missing OMP session header")
+	}
+	dir := filepath.Dir(file)
+	must(t, os.Rename(dir, dir+".saved"))
+	for _, scenario := range []string{"missing", "empty", "header only"} {
+		switch scenario {
+		case "empty":
+			must(t, os.MkdirAll(dir, 0700))
+		case "header only":
+			// A valid UUID and a nonempty file do not establish that OMP
+			// recovered any messages. Keep the original fixture untouched.
+			must(t, os.WriteFile(file, append(header, '\n'), 0600))
+		}
+		j.ID = token()
+		s, _ := turn(t, ctx, target, j)
+		if s.State != Failed || !strings.Contains(s.Error, "history") || provider.Count() != 2 {
+			t.Errorf("%s transcript: state=%s error=%q calls=%d", scenario, s.State, s.Error, provider.Count())
+		}
+		if scenario == "missing" {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatal("recreated missing session directory")
+			}
+		}
 	}
 }
