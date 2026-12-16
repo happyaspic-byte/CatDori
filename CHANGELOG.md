@@ -17,6 +17,10 @@
 
 ### Reliability checks
 
+- Allowed for a slow OMP cold start followed by protocol negotiation. Kept
+  caller deadlines and cancellation, and identified startup timeouts that
+  occur before CatDori sends the task prompt.
+
 - A rejected worker request cannot run again if a delayed copy arrives.
   An unconfirmed control produces a warning. Terminal usage receipts recover
   metering gaps without charging the same interval twice.

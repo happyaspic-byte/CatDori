@@ -55,6 +55,22 @@ and worker catalogs. The version check accepts 19.x starting at 19.7.0. Other
 versions in this range still require compatibility tests. Each connection must
 negotiate RPC v2. Startup fails if OMP cannot select a model.
 
+### Cold start and negotiation
+
+The version check has a 30-second limit. Once the subprocess starts, CatDori
+allows up to 75 seconds for the RPC connection. This covers 45 seconds for
+a cold start plus the SDK's 30-second negotiation allowance. OMP can announce
+`ready` while extensions are still starting. Negotiation gets at most 30 seconds
+and ends sooner if the connection, task or worker inspection deadline expires.
+An SSH worker's entire model inspection has a 90-second limit.
+
+A startup timeout marked `before task input` means CatDori has not sent the
+task prompt to that process. A profile's startup hooks may already have run.
+Check worker load, the OMP profile and extension initialization. Review
+`catdori task attempts ID`, the original worker and project state. Timeouts
+do not trigger automatic resubmission. Use `catdori task retry ID` only after
+you have established that another attempt is safe.
+
 ### Profile and gateway
 
 OMP reads the active profile's providers, credentials, role assignments,
@@ -203,6 +219,20 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 워커별 모델 목록을 확인한다. 버전 검사는 19.7.0 이상의 19.x를 허용한다.
 다른 버전은 별도 호환성 검증을 거친다. 각 연결은 RPC v2 협상에 성공해야
 하며 OMP가 사용할 모델을 선택하지 못하면 시작에 실패한다.
+
+### 첫 기동과 연결 제한 시간
+
+버전 확인은 최대 30초다. OMP 프로세스를 시작한 뒤 RPC 연결에는 최대 75초를
+허용한다. 첫 기동에 필요한 45초와 SDK의 협상 기한 30초를 합한 값이다. OMP는
+확장 초기화가 끝나기 전에 `ready`를 보낼 수 있다. 프로토콜 협상은 최대 30초이며
+연결 전체나 작업, 워커 점검의 기한이 먼저 오면 그때 종료한다. SSH 워커의 모델
+점검은 버전 확인을 포함해 전체 90초 이내로 제한한다.
+
+시작 오류에 `before task input`이 표시되면 CatDori가 해당 프로세스에 작업
+프롬프트를 보내기 전에 시간이 만료된 것이다. 프로필의 시작 훅은 이미 실행됐을 수
+있다. 워커 부하, OMP 프로필, 확장 초기화와 `catdori task attempts ID`를 확인한다.
+시간 초과만으로 자동 재실행하지 않는다. 원래 워커와 프로젝트 상태를 대조해
+다시 실행해도 안전할 때만 `catdori task retry ID`를 사용한다.
 
 ### 프로필과 게이트웨이
 
