@@ -64,8 +64,8 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 		// the operator's callback again after cancellation or a log error.
 		t.emit = nil
 		shutdownErr := p.shutdown(err != nil, t.collectPending)
-		if t.journal != nil && t.journal.pending {
-			err = errors.Join(err, t.recoverCompaction(r))
+		if e := t.finishJournal(r, err != nil || shutdownErr != nil); e != nil {
+			err = errors.Join(err, e)
 		}
 		result, err = t.outcome(err, shutdownErr)
 	}()
@@ -84,7 +84,7 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 		t.result.Code, t.result.Retryable = RetryExhaustedCode, false
 		err = errors.New("OMP retries ended without a successful response. Inspect the session and workspace before retrying")
 	}
-	if t.journal != nil && t.journal.pending {
+	if t.journal != nil && t.journal.pending && !t.result.Usage.TokensMissing {
 		// No trustworthy final boundary for this compaction. Retain
 		// measured amounts while marking the final cost incomplete.
 		err = errors.Join(err, t.addUsage("", "", Usage{TokensMissing: true}))
@@ -192,6 +192,7 @@ type turn struct {
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
 	charges                        map[string]struct{}
+	mainMetered                    bool
 	window                         *usageWindow
 	journal                        *compactionCursor
 	requestID                      string

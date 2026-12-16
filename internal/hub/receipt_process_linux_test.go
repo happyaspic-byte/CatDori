@@ -48,6 +48,23 @@ func serveReceiptRPC(dir string) error {
 	}
 	sid := os.Args[i+1]
 	type frame = map[string]any
+	// Model the same persistent journal as the RPC peer. A missing file
+	// cannot establish that the two responses are the only charges.
+	j := slices.Index(os.Args, "--session-dir")
+	if j < 0 || j+1 >= len(os.Args) {
+		return errors.New("missing fixture session directory")
+	}
+	file := filepath.Join(os.Args[j+1], "test_"+sid+".jsonl")
+	journal, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	appendRow := json.NewEncoder(journal).Encode
+	if err := appendRow(frame{"type": "session", "id": sid}); err != nil {
+		return err
+	}
+	entries := []frame{}
 	recv, send := json.NewDecoder(os.Stdin).Decode, json.NewEncoder(os.Stdout).Encode
 	if err := send(frame{"type": "ready", "protocolVersion": 1, "supportedProtocolVersions": []int{1, 2}, "maxFrameBytes": 1048576, "maxReassembledFrameBytes": 67108864}); err != nil {
 		return err
@@ -91,10 +108,15 @@ func serveReceiptRPC(dir string) error {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
-			data = frame{"sessionId": sid, "isSettled": true,
+			data = frame{"sessionId": sid, "sessionFile": file, "isSettled": true,
 				"model": frame{"id": "fixture", "provider": "local", "name": "Fixture", "api": "test", "baseUrl": "", "reasoning": false, "input": []string{"text"},
 					"cost": frame{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "contextWindow": 4000, "maxTokens": 1000},
 				"dumpTools": []frame{{"name": "read", "description": "fixture only"}}}
+		case "get_entries":
+			data = frame{"entries": entries, "leafId": nil}
+			if len(entries) > 0 {
+				data["leafId"] = entries[len(entries)-1]["id"]
+			}
 		case "set_event_filter":
 			data["events"] = req["events"]
 		case "set_subagent_subscription":
@@ -136,10 +158,18 @@ func serveReceiptRPC(dir string) error {
 					"cost": frame{"input": 0.125, "output": 0.125, "cacheRead": 0, "cacheWrite": 0, "total": 0.25}},
 				"stopReason": "stop", "timestamp": n + 1}
 			event := frame{"type": "message_end", "message": msg}
-			if scenario == "late" && n == 1 {
+			delay := scenario == "late" && n == 1
+			if delay {
 				// Both messages appear in the session statistics above.
 				// Hold the second event until the worker closes stdin.
 				msg["model"] = "other"
+			}
+			entry := frame{"type": "message", "id": fmt.Sprintf("reply-%d", n), "message": msg}
+			if err := appendRow(entry); err != nil {
+				return err
+			}
+			entries = append(entries, entry)
+			if delay {
 				late = event
 				continue
 			}

@@ -115,6 +115,36 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 	done := s.await("completed compaction", func(v hub.Snapshot) bool {
 		return v.Tasks[0].Status == hub.Completed && v.Tasks[0].Attempts == 2
 	})
+	s.checkSummaryBudget("read-only", provider, p.ID, task.ID, sid, done)
+}
+
+// No compact command or lifecycle notice announces these summaries.
+// Omitting even one would let an unaffordable task start after a restart.
+func TestCompiledBackgroundBudget(t *testing.T) {
+	bin := binary(t)
+	provider := omptest.Start(t, func(omptest.Request) omptest.Reply {
+		return omptest.Reply{Text: "brief reply"}
+	})
+	omptest.WriteConfig(t, provider.AgentDir, map[string]any{"compaction": map[string]any{
+		"thresholdTokens": 3000, "keepRecentTokens": 50, "methodOrder": []string{"soft"},
+	}})
+	s := launch(t, bin)
+	var p hub.Project
+	s.call("POST", "projects", map[string]any{"name": "summary", "path": temp(t)}, &p, "")
+	var task hub.Task
+	s.call("POST", "tasks", request(p.ID, "question", strings.Repeat("region ", 6500)), &task, "")
+	done := s.await("answer with background summaries", func(v hub.Snapshot) bool {
+		return len(v.Tasks) == 1 && v.Tasks[0].Status == hub.Completed
+	})
+	if len(done.Sessions) != 1 || done.Tasks[0].Attempts != 1 || provider.Count() != 3 {
+		t.Fatalf("expected one foreground reply and two summaries, got %d calls", provider.Count())
+	}
+	s.checkSummaryBudget("background", provider, p.ID, task.ID, done.Sessions[0].ID, done)
+}
+
+func (s *service) checkSummaryBudget(label string, provider *omptest.Server, projectID, taskID, sid string, done hub.Snapshot) {
+	t := s.t
+	t.Helper()
 	calls := provider.Count()
 	cost := float64(calls) * 0.00002
 	check := func(v hub.Snapshot) {
@@ -123,7 +153,7 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 			t.Fatal("expected the same single task and session")
 		}
 		if calls < 3 || int64(len(v.Usage)) != calls || v.Sessions[0].ID != sid ||
-			v.Sessions[0].Tokens != 15*calls || v.Tasks[0].ID != task.ID || !v.Tasks[0].CostKnown ||
+			v.Sessions[0].Tokens != 15*calls || v.Tasks[0].ID != taskID || !v.Tasks[0].CostKnown ||
 			math.Abs(v.Tasks[0].Cost-cost) > 1e-12 {
 			t.Fatalf("calls=%d charges=%d tokens=%d cost=%.5f", calls, len(v.Usage), v.Sessions[0].Tokens, v.Tasks[0].Cost)
 		}
@@ -136,7 +166,7 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 	check(after)
 	const daily = 0.001
 	s.call("PATCH", "settings", map[string]any{"daily_budget": daily}, nil, "")
-	input := request(p.ID, "question", "Can this start?")
+	input := request(projectID, "question", "Can this start?")
 	input.EstimateUSD = daily - cost + 0.00001
 	var next hub.Task
 	s.call("POST", "tasks", input, &next, "")
@@ -155,7 +185,7 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 	if provider.Count() != calls {
 		t.Fatal("unexpected model request while held")
 	}
-	t.Logf("read-only restored calls=%d charges=%d tokens=%d cost=%.5f next estimate=%.5f held=true", calls, len(after.Usage), after.Sessions[0].Tokens, after.Tasks[0].Cost, input.EstimateUSD)
+	t.Logf("%s restored calls=%d charges=%d tokens=%d cost=%.5f next estimate=%.5f held=true", label, calls, len(after.Usage), after.Sessions[0].Tokens, after.Tasks[0].Cost, input.EstimateUSD)
 }
 
 func (s *service) queueCompaction(sid string) {

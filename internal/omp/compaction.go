@@ -40,6 +40,10 @@ func (t *turn) beginJournal(ctx context.Context, r Request, state rpc.SessionSta
 	t.journal = journalTail(entries, err)
 	if t.journal.valid && len(entries.Entries) == 0 {
 		t.journal.since = cmd.Since
+		// Only a fresh session can have no history and no previous ID.
+		if cmd.Since == nil && state.MessageCount > 0 {
+			t.journal.valid = false
+		}
 	}
 }
 

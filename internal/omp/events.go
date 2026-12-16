@@ -209,6 +209,9 @@ func (t *turn) meterMessage(f rpc.MessageEndEvent, agent string) (bool, error) {
 		}
 		t.messages[key] = struct{}{}
 	}
+	if agent == "" {
+		t.mainMetered = true
+	}
 	return true, t.addUsage(m.Provider+"/"+m.Model, agent, usage(m.Usage))
 }
 

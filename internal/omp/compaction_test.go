@@ -218,12 +218,96 @@ func TestCompactionIncomplete(t *testing.T) {
 				}
 			case "ordinary":
 				tr.journal = journalTail(rpc.SessionEntries{}, errors.New("response exceeded the transport limit"))
+				// An ordinary turn can incur charges without compaction events.
+				if err := tr.finishJournal(Request{}, false); err != nil {
+					t.Fatal(err)
+				}
 			}
 			tr.emit = nil
 			r, err := tr.outcome(nil, nil)
-			known := mode == "ordinary"
-			if err != nil || r.Usage.Total != want || r.Usage.CostKnown != known || r.Usage.TokensMissing == known {
+			if err != nil || r.Usage.Total != want || r.Usage.CostKnown || !r.Usage.TokensMissing {
 				t.Fatalf("incorrect uncertainty: %+v err=%v", r.Usage, err)
+			}
+		})
+	}
+}
+
+// An unused speculative summary has no start/end events. Its two calls
+// can appear in the file but not in the active statistics window.
+func TestBackgroundSummarySettlement(t *testing.T) {
+	r := Request{SessionDir: t.TempDir(), SessionID: "background"}
+	sid := sessionID(r.SessionID)
+	state := State{SessionID: sid, SessionFile: filepath.Join(r.SessionDir, "time_"+sid+".jsonl")}
+	stored := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	header := stored(map[string]string{"type": "session", "id": sid})
+	base := header + stored(compactCharge("past", "old")) + stored(map[string]string{"type": "message", "id": "anchor"})
+	for _, tc := range []struct {
+		name       string
+		want       int64
+		incomplete bool
+	}{
+		{"finished", 9, false}, {"large", 9, false}, {"overlap", 9, false},
+		{"interrupted", 6, true}, {"observed-only", 6, true}, {"missing-anchor", 3, true},
+		{"malformed", 9, true}, {"not-submitted", 0, false}, {"fresh", 9, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, events := collectingTurn()
+			tr.journal = &compactionCursor{valid: true, since: rpc.Ptr("anchor")}
+			tr.result.State = state
+			data := base
+			if tc.name == "large" {
+				data += stored(map[string]string{"type": "message", "id": "long", "text": strings.Repeat("x", 70<<10)})
+			}
+			interrupted := tc.name == "interrupted" || tc.name == "observed-only"
+			u := rpc.Usage{Input: 2, Output: 1, TotalTokens: 3, Cost: rpc.UsageCost{Total: .02}}
+			switch tc.name {
+			case "not-submitted":
+				tr.requestID = ""
+			case "fresh":
+				data = header
+				tr.journal = journalTail(journalBatch(t), nil)
+			case "missing-anchor":
+				tr.journal.since = rpc.Ptr("lost")
+			}
+			if !interrupted && tr.requestID != "" {
+				m := rpc.AssistantMessage{Provider: "p", Model: "answer", Usage: u}
+				if _, err := tr.meterMessage(rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: m}}, ""); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name != "missing-anchor" {
+					tr.window = &usageWindow{after: rpc.SessionStats{Tokens: rpc.TokenUsage{Total: 6}, Cost: .04}}
+				}
+			}
+			for _, id := range []string{"one", "two"} {
+				data += stored(compactCharge(id, "summary"))
+				if tc.name == "observed-only" || (tc.name == "overlap" && id == "one") {
+					if err := tr.addJournalCharge(id, ModelUsage{Model: "p/summary", Usage: usage(u)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.name == "malformed" {
+				data += stored(map[string]string{"type": "model_usage", "id": "bad"})
+			}
+			if err := os.WriteFile(state.SessionFile, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := len(*events)
+			tr.emit = nil
+			if err := tr.finishJournal(r, interrupted); err != nil {
+				t.Fatal(err)
+			}
+			result, err := tr.outcome(nil, nil)
+			got := result.Usage
+			if err != nil || len(*events) != before || got.Total != tc.want || got.CostUSD != float64(tc.want/3)*.02 ||
+				got.TokensMissing != tc.incomplete || got.CostKnown != (tc.want > 0 && !tc.incomplete) {
+				t.Fatalf("unexpected background totals %+v, err=%v", got, err)
 			}
 		})
 	}

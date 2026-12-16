@@ -1,6 +1,7 @@
 package omp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -851,6 +852,97 @@ func TestRealOMPReadOnlyCompaction(t *testing.T) {
 			r.Prompt = "continue after compaction"
 			next, err := Run(ctx, r, nil, nil)
 			if err != nil || mock.Count() != calls+2 || next.Usage.Total != 15 || !next.Usage.CostKnown || math.Abs(next.Usage.CostUSD-0.00002) > 1e-12 {
+				t.Fatalf("resumed turn usage=%+v err=%v", next.Usage, err)
+			}
+		})
+	}
+}
+
+// OMP can prepare summaries on another branch without applying them.
+// Wait for the two actual journal entries before answering or canceling.
+func TestRealOMPBackgroundSummary(t *testing.T) {
+	requireRealOMP(t)
+	for _, mode := range []string{"finish", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r := realOMP(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			r.ReadOnly = true
+			var active atomic.Pointer[string]
+			mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
+				path := active.Load()
+				if path == nil {
+					return omptest.Reply{Text: "plain answer"}
+				}
+				if len(q.Tools) == 0 {
+					return omptest.Reply{Text: "background summary"}
+				}
+				tick := time.NewTicker(25 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return omptest.Reply{Status: 503}
+					case <-tick.C:
+						data, err := os.ReadFile(*path)
+						if err != nil || bytes.Count(data, []byte(`"purpose":"compaction:soft"`)) < 2 {
+							continue
+						}
+						if mode == "cancel" {
+							cancel()
+							return omptest.Reply{Text: "late", Delay: time.Minute}
+						}
+						return omptest.Reply{Text: "finished"}
+					}
+				}
+			})
+			configure := func(enabled bool) {
+				omptest.WriteConfig(t, mock.AgentDir, map[string]any{"compaction": map[string]any{
+					"enabled": enabled, "idleEnabled": false, "autoContinue": false, "thresholdTokens": 25000,
+					"keepRecentTokens": 50, "methodOrder": []string{"soft"},
+				}})
+			}
+			configure(false)
+			r.Prompt = strings.Repeat("region ", 13800)
+			first, err := Run(ctx, r, nil, nil)
+			if err != nil || mock.Count() != 1 || first.Usage.Total != 15 {
+				t.Fatalf("initial turn usage=%+v err=%v", first.Usage, err)
+			}
+			configure(true)
+			active.Store(&first.State.SessionFile)
+			r.Prompt, r.RequireHistory = "finish the answer", true
+			notices := 0
+			res, err := Run(ctx, r, func(e Event) error {
+				if e.Kind == "notice" && strings.Contains(e.Text, "context compaction") {
+					notices++
+				}
+				return nil
+			}, nil)
+			active.Store(nil)
+			interrupted := mode == "cancel"
+			want := int64(45)
+			if interrupted {
+				want = 30
+			}
+			u := res.Usage
+			t.Logf("background %s calls=%d notices=%d tokens=%d cost=%.5f known=%t", mode, mock.Count()-1, notices, u.Total, u.CostUSD, u.CostKnown)
+			if mock.Count() != 4 || notices != 0 || u.Total != want || u.CostKnown == interrupted || u.TokensMissing != interrupted ||
+				math.Abs(u.CostUSD-float64(want/15)*0.00002) > 1e-12 {
+				t.Fatalf("background settlement usage=%+v err=%v", u, err)
+			}
+			if interrupted {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected cancellation, got %v", err)
+				}
+				return
+			}
+			if err != nil || res.Text != "finished" {
+				t.Fatalf("lost foreground answer: %v", err)
+			}
+			configure(false)
+			r.Prompt = "another question"
+			next, err := Run(ctx, r, nil, nil)
+			if err != nil || mock.Count() != 5 || next.Usage.Total != 15 || !next.Usage.CostKnown {
 				t.Fatalf("resumed turn usage=%+v err=%v", next.Usage, err)
 			}
 		})
