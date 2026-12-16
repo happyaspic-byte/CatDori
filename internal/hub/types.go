@@ -127,11 +127,17 @@ type Worker struct {
 	UpdatedAt   string   `json:"updated_at"`
 }
 type Model struct {
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	Name     string `json:"name"`
-	Thinking bool   `json:"thinking"`
-	WorkerID string `json:"worker_id"`
+	Default        bool     `json:"default"`
+	ThinkingLevels []string `json:"thinking_levels"`
+	Roles          []string `json:"roles"`
+	ContextWindow  int64    `json:"context_window"`
+	InputUSD       float64  `json:"input_usd"`
+	OutputUSD      float64  `json:"output_usd"`
+	ID             string   `json:"id"`
+	Provider       string   `json:"provider"`
+	Name           string   `json:"name"`
+	Thinking       bool     `json:"thinking"`
+	WorkerID       string   `json:"worker_id"`
 }
 type Workflow struct {
 	ID          string   `json:"id"`
@@ -183,21 +189,25 @@ type Message struct {
 	CreatedAt string `json:"created_at"`
 }
 type Usage struct {
-	ID         string  `json:"id"`
-	TaskID     string  `json:"task_id"`
-	SessionID  string  `json:"session_id"`
-	ProjectID  string  `json:"project_id"`
-	WorkerID   string  `json:"worker_id"`
-	AttemptID  string  `json:"attempt_id"`
-	Model      string  `json:"model"`
-	Provider   string  `json:"provider"`
-	Input      int64   `json:"input"`
-	Output     int64   `json:"output"`
-	CacheRead  int64   `json:"cache_read"`
-	CacheWrite int64   `json:"cache_write"`
-	Cost       float64 `json:"cost"`
-	CostKnown  bool    `json:"cost_known"`
-	CreatedAt  string  `json:"created_at"`
+	AttemptNumber int     `json:"attempt_number,omitempty"`
+	Total         int64   `json:"total"`
+	Reasoning     int64   `json:"reasoning"`
+	TokensMissing bool    `json:"tokens_missing"`
+	ID            string  `json:"id"`
+	TaskID        string  `json:"task_id"`
+	SessionID     string  `json:"session_id"`
+	ProjectID     string  `json:"project_id"`
+	WorkerID      string  `json:"worker_id"`
+	AttemptID     string  `json:"attempt_id"`
+	Model         string  `json:"model"`
+	Provider      string  `json:"provider"`
+	Input         int64   `json:"input"`
+	Output        int64   `json:"output"`
+	CacheRead     int64   `json:"cache_read"`
+	CacheWrite    int64   `json:"cache_write"`
+	Cost          float64 `json:"cost"`
+	CostKnown     bool    `json:"cost_known"`
+	CreatedAt     string  `json:"created_at"`
 }
 type Settings struct {
 	DailyBudget   float64                 `json:"daily_budget"`
@@ -240,6 +250,7 @@ type node struct {
 }
 type planStep struct {
 	Agent
+	Attempts  int
 	AttemptID string
 	Tries     int
 	Next      time.Time
@@ -248,6 +259,8 @@ type planStep struct {
 	Prompt    string
 }
 type attempt struct {
+	NextAck      int64
+	Number       int
 	Launching    bool
 	NextPoll     time.Time
 	Misses       int
@@ -268,6 +281,7 @@ type attempt struct {
 	Budget       float64
 }
 type evidence struct {
+	BaseSHA    string             `json:"base_sha,omitempty"`
 	Publishing bool               `json:"publishing"`
 	Unchanged  bool               `json:"unchanged"`
 	Regression *gitops.TestResult `json:"regression,omitempty"`

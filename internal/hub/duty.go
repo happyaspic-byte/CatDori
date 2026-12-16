@@ -118,7 +118,14 @@ func (h *Hub) duty(ctx context.Context) error {
 		}
 		h.dispatch(q, nodes)
 		runs = all[attempt](q, "active")
-		acks = list[attempt](q, "ack", "ORDER BY rowid LIMIT 16")
+		acks = list[attempt](q, "ack", "AND coalesce(json_extract(data,'$.NextAck'),0)<=? ORDER BY rowid LIMIT 16", q.now.Unix())
+		// Reserve before I/O. A silent or disconnected destination must not
+		// keep taking every slot ahead of a reachable worker's receipts.
+		for _, r := range acks {
+			r.NextAck = q.now.Add(30 * time.Second << min(r.Misses, 6)).Unix()
+			r.Misses++
+			q.put("ack", r.ID, r.TaskID, r)
+		}
 		if h.bridge != nil {
 			notices = list[messaging.Notice](q, "notice", "ORDER BY rowid LIMIT 50")
 		}
@@ -291,6 +298,27 @@ type capacity struct {
 	load routing.Worker
 }
 
+// Exact model choices must be available where the work will run. OMP owns
+// role aliases and default selectors. A worktree review is pinned to its writer.
+func offersModels(n node, a planStep, steps []planStep) bool {
+	has := func(selector string) bool {
+		if !strings.Contains(selector, "/") || strings.HasPrefix(selector, "@") || len(n.Caps.Models) == 0 && n.Caps.DefaultModel == "" {
+			return true
+		}
+		return selector == n.Caps.DefaultModel || slices.ContainsFunc(n.Caps.Models, func(m omp.Model) bool { return m.Provider+"/"+m.ID == selector })
+	}
+	if !has(a.Model) {
+		return false
+	}
+	if !a.ReadOnly && a.Mode == "run" {
+		for _, later := range steps {
+			if later.Stage > a.Stage && later.Status != Completed && (later.Mode == "run" || later.Mode == "review") && !has(later.Model) {
+				return false
+			}
+		}
+	}
+	return true
+}
 func (h *Hub) dispatch(q *transaction, nodes []node) {
 	queue := list[Task](q, "task", "AND json_extract(data,'$.status') IN ('queued','running','blocked') ORDER BY rowid")
 	if len(queue) == 0 {
@@ -303,6 +331,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 		loads[n.ID] = &capacity{n, routing.Worker{ID: n.ID, Online: n.Status == "online" && n.Identity != "" && q.now.Sub(parse(n.UpdatedAt)) < time.Minute, Weight: n.Weight, Limit: n.Slots, CPU: n.CPU, CPUs: n.CPUs, RAMMB: n.MemoryMB, FreeMB: n.AvailableMB, DiskFreeMB: n.FreeMB, LastAssigned: n.LastAssigned}}
 	}
 	busy := map[string]bool{}
+	occupied := map[string]bool{}
 	active := all[attempt](q, "active")
 	for _, a := range active {
 		t := must[Task](q, "task", a.TaskID)
@@ -311,6 +340,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 			if t.Heavy {
 				c.load.Heavy++
 			}
+			occupied[t.ProjectID] = true
 			if a.Job.Mode == "run" && !a.Job.ReadOnly && !a.Job.Worktree {
 				busy[t.ProjectID] = true
 			}
@@ -368,7 +398,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				}
 				break
 			}
-			if busy[p.ID] && !p.Worktree {
+			if !p.Worktree && (busy[p.ID] || !a.ReadOnly && occupied[p.ID]) {
 				continue
 			}
 			var choices []routing.Worker
@@ -380,7 +410,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				if a.WorkerID != "" && n.ID != a.WorkerID || t.WorkerID != "" && n.ID != t.WorkerID {
 					continue
 				}
-				if isOMP && (n.OMPVersion == "" || n.Error != "") {
+				if isOMP && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, a, steps)) {
 					continue
 				}
 				if routing.NeedsSuperkit(a.Workflow) && (!settings.Superkit || !n.Caps.Superkit) {
@@ -400,7 +430,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 			choice, ok := routing.Choose(choices, routing.Need{Heavy: t.Heavy, MemoryMB: t.MemoryMB, DiskMB: t.DiskMB})
 			if !ok {
 				if !running {
-					q.hold(&t, "waiting for an eligible worker, OMP capabilities or capacity")
+					q.hold(&t, "waiting for an eligible worker, selected model, OMP capabilities or capacity")
 				}
 				break
 			}
@@ -422,6 +452,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 			if t.Heavy {
 				c.load.Heavy++
 			}
+			occupied[p.ID] = true
 			if !p.Worktree && !a.ReadOnly {
 				busy[p.ID] = true
 			}
@@ -475,7 +506,7 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	case "cleanup":
 		e := must[evidence](q, "evidence", t.ID)
 		if e.Unchanged {
-			j.SHA = e.TestSHA
+			j.SHA = e.BaseSHA
 			j.Repo = ""
 		}
 	case "regression", "rollback":
@@ -487,6 +518,7 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	a.AttemptID = j.ID
 	a.WorkerID = n.ID
 	a.Tries++
+	a.Attempts++
 	a.Evidence = []string{}
 	q.saveAgent(a)
 	if !a.ReadOnly || t.AgentCount == 1 {
@@ -494,7 +526,7 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	}
 	t.Attempts++
 	t.Progress = max(1, t.Progress)
-	q.put("active", j.ID, t.ID, attempt{ID: j.ID, AgentID: a.ID, TaskID: t.ID, WorkerID: n.ID, Target: h.target(n), Job: j, Started: q.now, State: Queued, Budget: budget})
+	q.put("active", j.ID, t.ID, attempt{ID: j.ID, Number: a.Attempts, AgentID: a.ID, TaskID: t.ID, WorkerID: n.ID, Target: h.target(n), Job: j, Started: q.now, State: Queued, Budget: budget})
 	q.transition(t, Running, "")
 	q.log("info", "dispatch", t.ID, fmt.Sprintf("%s · %s · %s", a.Role, n.Name, j.ID))
 }

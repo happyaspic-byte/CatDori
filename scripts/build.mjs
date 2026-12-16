@@ -107,6 +107,7 @@ if (!bundle) {
     };
     writeFileSync(join(stage, "BUILD.json"), JSON.stringify(metadata, null, 2) + "\n");
     writeFileSync(join(stage, "THIRD_PARTY_NOTICES.txt"), notices);
+    writeFileSync(join(stage, "install.sh"), readFileSync("install.sh"), { mode: 0o755 });
     writeFileSync(join(stage, "SHA256SUMS"), sums(stage));
     verify(stage);
     for (const name of [...assets, "SHA256SUMS"]) renameSync(join(stage, name), join(out, name));

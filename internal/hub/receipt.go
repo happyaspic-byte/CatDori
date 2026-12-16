@@ -168,7 +168,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	q.clearWaiting(&t)
 	if ack {
-		q.put("ack", r.ID, t.ID, attempt{ID: r.ID, Target: r.Target, Cursor: r.Cursor})
+		q.put("ack", r.ID, t.ID, attempt{ID: r.ID, TaskID: t.ID, Target: r.Target, Cursor: r.Cursor})
 	}
 	if a.SessionID != "" {
 		q.state(a.SessionID, snap.Result.State)
@@ -217,8 +217,10 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		if interrupted {
 			a.Status = t.Status
 			q.saveAgent(&a)
+			q.incident(t, a, "verification", proofErr.Error())
 			q.log("warn", "receipt.invalid", t.ID, proofErr.Error())
 		} else {
+			q.incident(t, a, "verification", proofErr.Error())
 			q.stop(&t, &a, proofErr.Error())
 		}
 		return q.err
@@ -229,6 +231,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		t.Result = a.Result
 	}
 	q.saveAgent(&a)
+	q.recovered(t, a, r)
 	q.log("info", "agent.complete", t.ID, a.Role+" · "+r.ID)
 	if interrupted {
 		q.put("task", t.ID, t.ProjectID, t)
@@ -308,17 +311,21 @@ func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.
 	if when.IsZero() || when.After(q.now.Add(5*time.Minute)) {
 		when = q.now
 	}
-	if u.CostUSD < 0 || u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 {
+	if u.CostUSD < 0 || u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 || u.Reasoning < 0 || u.Total < 0 {
 		q.fail(errors.New("negative usage delta"))
 		return
 	}
-	item := Usage{id(), t.ID, sid, t.ProjectID, r.WorkerID, r.ID, model, provider, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostUSD, u.CostKnown, stamp(when)}
+	total := u.Total
+	if total == 0 {
+		total = u.Input + u.Output + u.CacheRead + u.CacheWrite
+	}
+	item := Usage{ID: id(), TaskID: t.ID, SessionID: sid, ProjectID: t.ProjectID, WorkerID: r.WorkerID, AttemptID: r.ID, AttemptNumber: r.Number, Model: model, Provider: provider, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: u.CostUSD, CostKnown: u.CostKnown && !u.TokensMissing, CreatedAt: stamp(when), Total: total, TokensMissing: u.TokensMissing || u.Total == 0, Reasoning: u.Reasoning}
 	q.put("usage", item.ID, t.ID, item)
 	t.Cost += u.CostUSD
-	t.CostKnown = t.CostKnown && u.CostKnown
-	s.Tokens += max(u.Total, u.Input+u.Output+u.CacheRead+u.CacheWrite)
+	t.CostKnown = t.CostKnown && item.CostKnown
+	s.Tokens += item.Total
 	s.Cost += u.CostUSD
-	s.CostKnown = s.CostKnown && u.CostKnown
+	s.CostKnown = s.CostKnown && item.CostKnown
 	r.Measured = true
 	r.Budget = max(0, r.Budget-u.CostUSD)
 	q.put("session", sid, t.ID, s)
@@ -378,7 +385,18 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 	if reason == "" {
 		reason = snap.State
 	}
-	f := routing.Classify(errors.New(reason), a.Tries-1, t.MaxRetries)
+	diagnostic := reason
+	if code := snap.Result.Code; code != "" {
+		if status, ok := strings.CutPrefix(code, "http_"); ok {
+			code = "HTTP " + status
+		}
+		diagnostic = code + " " + reason
+	}
+	f := routing.Classify(errors.New(diagnostic), a.Tries-1, t.MaxRetries)
+	if snap.State == worker.Lost {
+		f.Class = "uncertain"
+	}
+	q.incident(*t, *a, f.Class, reason)
 	q.log("warn", "failure."+f.Class, t.ID, reason)
 	if snap.State == worker.Lost {
 		reason = "unconfirmed effects after executor loss; inspect before explicit retry"

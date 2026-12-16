@@ -131,6 +131,7 @@ func (q *transaction) plan(t *Task) error {
 	t.MemoryMB = d.MemoryMB
 	t.DiskMB = d.DiskMB
 	t.Heavy = d.Heavy
+	q.put("agent_limit", t.ID, t.ProjectID, t.AgentCount)
 	t.AgentCount = 0
 	// Worktree publication always passes an independent review. Auxiliary steps
 	// never receive Git credentials through the review protocol.
@@ -238,7 +239,14 @@ func (q *transaction) action(t *Task, action string) error {
 		}
 		ev, _ := get[evidence](q, "evidence", t.ID)
 		if ev.MergedSHA != "" {
-			return conflict("already merged; use regression or rollback")
+			if ev.Revert != nil {
+				return conflict("revert already prepared locally")
+			}
+			for _, a := range agents {
+				if a.Status != Completed && a.Mode != "regression" && a.Mode != "cleanup" && a.Mode != "rollback" {
+					return conflict("cannot rerun a published stage")
+				}
+			}
 		}
 		pending := false
 		for _, a := range agents {
@@ -283,7 +291,15 @@ func (q *transaction) editTask(t *Task, in Input) error {
 	if in.ProjectID != t.ProjectID {
 		return invalid("cannot reassign a task to another project")
 	}
-	if t.Attempts == 0 {
+	needsPlan := in.Kind != t.Kind || in.Workflow != t.Workflow || in.AgentCount != t.AgentCount ||
+		in.Prompt != t.Prompt || !slices.Equal(in.Dependencies, t.Dependencies)
+	if t.Attempts == 0 && needsPlan {
+		if in.AgentCount == t.AgentCount {
+			// The displayed count includes any required independent review.
+			// Restore the originally requested limit for a fresh plan.
+			requested, _ := get[int](q, "agent_limit", t.ID)
+			in.AgentCount = requested
+		}
 		for _, a := range children[planStep](q, "agent", t.ID) {
 			q.remove("agent", a.ID)
 			q.remove("session", a.SessionID)
@@ -293,10 +309,10 @@ func (q *transaction) editTask(t *Task, in Input) error {
 			return err
 		}
 	} else {
-		if in.Kind != t.Kind || in.Workflow != t.Workflow || in.AgentCount != t.AgentCount || in.Prompt != t.Prompt || !slices.Equal(in.Dependencies, t.Dependencies) {
+		if needsPlan {
 			return conflict("started tasks keep their prompt, plan and dependencies")
 		}
-		if in.Priority < 0 || in.Priority > 100 || len(in.Title) > 512 || in.MaxRetries < 0 || in.MaxRetries > 5 || in.EstimateUSD < 0 {
+		if in.Priority < 0 || in.Priority > 100 || strings.TrimSpace(in.Title) == "" || len(in.Title) > 512 || in.MaxRetries < 0 || in.MaxRetries > 5 || in.EstimateUSD < 0 {
 			return invalid("invalid task settings")
 		}
 		if err := validateModel(in.Model, in.Thinking); err != nil {

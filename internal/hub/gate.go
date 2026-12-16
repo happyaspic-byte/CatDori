@@ -26,10 +26,11 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		}
 		e = evidence{Author: a.SessionID}
 		if s.Worktree.Base == s.SHA {
-			if t.Kind != "test" || len(p.Test) == 0 {
+			if t.Kind != "analysis" && t.Workflow != "super-plan" && (t.Kind != "test" || len(p.Test) == 0) {
 				return errors.New("no changed commit to verify; inspect the worktree and task request")
 			}
 			e.Unchanged = true
+			e.BaseSHA = s.SHA
 		}
 		if len(p.Test) > 0 {
 			if !testPassed(s.Test, s.SHA, p.Test) {
@@ -40,7 +41,7 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 			q.log("info", "git.test", t.ID, s.SHA+" · "+s.Test.OutputSHA256)
 		}
 		if e.Unchanged {
-			// A test-only request may have no diff. No review is claimed and
+			// Test and analysis requests may have no diff. No review is claimed and
 			// no branch may be published for a verification of the base.
 			for _, next := range children[planStep](q, "agent", t.ID) {
 				if next.Mode == "review" && next.AttemptID == "" && next.Tries == 0 {
@@ -49,7 +50,7 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 					t.AgentCount--
 				}
 			}
-			q.log("info", "git.no_change", t.ID, "Verified unchanged base "+s.SHA)
+			q.log("info", "git.no_change", t.ID, "Unchanged base "+s.SHA)
 		} else {
 			t.Commit = s.SHA
 			t.Branch = s.Worktree.Branch
@@ -119,11 +120,16 @@ func (q *transaction) advance(t *Task, p Project) {
 		return
 	}
 	switch {
+	case e.Revert != nil:
+		// A local revert never establishes that the shared base recovered.
+		q.transition(t, Failed, "verified revert prepared locally; review and publish separately before starting dependent work")
 	case e.PushedSHA == "":
 		q.systemStep(t, "push", last+1)
 	case e.MergedSHA == "":
 		q.transition(t, Review, "awaiting GitHub checks and merge")
-	case steps[len(steps)-1].Mode == "regression":
+	case !testPassed(e.Regression, e.MergedSHA, p.Test):
+		q.transition(t, Failed, "post-merge regression evidence missing")
+	case len(steps) > 0 && steps[len(steps)-1].Mode == "regression":
 		q.systemStep(t, "cleanup", last+1)
 	default:
 		q.transition(t, Completed, "")
@@ -233,9 +239,7 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			e.Uncertain = true
 			q.transition(&current, Review, "merge result uncertain; automatic writes suspended, check GitHub")
 		} else if !e.Uncertain && gate.Check(live) == nil {
-			e.Merging = true
 			merge = true
-			q.log("info", "git.merge.request", t.ID, t.Commit)
 		} else if !e.Uncertain {
 			reason := "awaiting manual merge"
 			if p.AutoMerge {
@@ -253,7 +257,25 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 	if err != nil || !merge {
 		return err
 	}
-	sha, err := h.github.Merge(ctx, p.Repo, live.Number, gate)
+	sha, err := h.github.MergeWithIntent(ctx, p.Repo, live.Number, gate, func() error {
+		return h.run(ctx, func(q *transaction) error {
+			current := must[Task](q, "task", taskID)
+			proj := must[Project](q, "project", t.ProjectID)
+			confirmed := must[evidence](q, "evidence", taskID)
+			if current.Status != Review || current.Commit != t.Commit || current.Branch != t.Branch || !proj.AutoMerge ||
+				!confirmed.ready(current, proj) || confirmed.PushedSHA != t.Commit || confirmed.PullID != e.PullID ||
+				confirmed.Merging || confirmed.Uncertain || confirmed.MergedSHA != "" {
+				return conflict("pull request no longer authorized")
+			}
+			if err := q.checkPolicy(current, proj); err != nil {
+				return err
+			}
+			confirmed.Merging = true
+			q.put("evidence", taskID, t.ProjectID, confirmed)
+			q.log("info", "git.merge.request", taskID, t.Commit)
+			return q.err
+		})
+	})
 	if err != nil {
 		return h.deferPull(ctx, t.ID, err)
 	}

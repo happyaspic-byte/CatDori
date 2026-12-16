@@ -7,7 +7,7 @@ import { join } from "node:path";
 export const targets = ["linux", "darwin", "windows"].flatMap(os =>
   ["amd64", "arm64"].map(arch => `${os}-${arch}`));
 export const binary = target => `catdori-${target}${target.startsWith("windows-") ? ".exe" : ""}`;
-export const assets = [...targets.map(binary), "BUILD.json", "THIRD_PARTY_NOTICES.txt"].sort();
+export const assets = [...targets.map(binary), "BUILD.json", "install.sh", "THIRD_PARTY_NOTICES.txt"].sort();
 export const checksum = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 export function sums(dir) {

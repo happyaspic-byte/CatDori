@@ -53,7 +53,10 @@ func (h *Hub) snapshot(q *transaction, user User) Snapshot {
 		n.Active = max(n.Active, active[n.ID])
 		s.Workers = append(s.Workers, n.Worker)
 		for _, m := range n.Caps.Models {
-			s.Models = append(s.Models, Model{ID: m.Provider + "/" + m.ID, Provider: m.Provider, Name: m.Name, Thinking: m.Reasoning, WorkerID: n.ID})
+			s.Models = append(s.Models, Model{ID: m.Provider + "/" + m.ID, Provider: m.Provider, Name: m.Name, Thinking: m.Reasoning, WorkerID: n.ID,
+				Default:        n.Caps.DefaultModel == m.Provider+"/"+m.ID,
+				ThinkingLevels: append([]string{}, m.Thinking...), Roles: append([]string{}, m.Roles...),
+				ContextWindow: m.ContextWindow, InputUSD: m.InputUSD, OutputUSD: m.OutputUSD})
 		}
 	}
 	for _, name := range routing.Workflows() {
@@ -102,6 +105,9 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 				out = must[Session](q, "session", key)
 			case "workers/":
 				out = must[node](q, "worker", key).Worker
+			case "projects/lessons":
+				must[Project](q, "project", key)
+				out = list[Lesson](q, "lesson", "AND parent=? ORDER BY rowid DESC", key)
 			case "projects/":
 				out = must[Project](q, "project", key)
 			case "pulls/":

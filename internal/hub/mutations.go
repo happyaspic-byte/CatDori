@@ -45,6 +45,9 @@ func (o operation) permissions() error {
 	if o.user.Role == "admin" {
 		return nil
 	}
+	if o.user.Role == "operator" && o.resource == "projects" && o.action == "lessons" && o.method == "POST" {
+		return nil
+	}
 	if o.user.Role != "operator" || o.resource == "projects" || o.resource == "workers" || o.resource == "settings" || o.resource == "approvals" || o.action == "rollback" {
 		return forbidden
 	}
@@ -64,7 +67,11 @@ func (h *Hub) mutate(ctx context.Context, o operation) (result any, err error) {
 	err = h.run(ctx, func(q *transaction) error {
 		switch o.resource {
 		case "projects":
-			result, err = q.project(o, h.home)
+			if o.action == "lessons" {
+				result, err = q.resolveLesson(o)
+			} else {
+				result, err = q.project(o, h.home)
+			}
 		case "workers":
 			result, err = q.worker(o)
 		case "tasks":

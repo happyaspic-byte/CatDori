@@ -63,6 +63,12 @@ func (gate Gate) Check(p Pull) error {
 // It never modifies repository rules, retries a write, or requests a bypass.
 // The caller can distinguish an ambiguous result by reconciling with Status.
 func (g GitHub) Merge(ctx context.Context, repo string, number int, gate Gate) (string, error) {
+	return g.MergeWithIntent(ctx, repo, number, gate, nil)
+}
+
+// MergeWithIntent calls record after the final read-only checks and before
+// issuing the single merge request. A failed intent write aborts the merge.
+func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, gate Gate, record func() error) (string, error) {
 	if err := gate.evidence(); err != nil {
 		return "", err
 	}
@@ -107,6 +113,11 @@ func (g GitHub) Merge(ctx context.Context, repo string, number int, gate Gate) (
 	}
 	path := fmt.Sprintf("/pulls/%d/merge", number)
 	payload := map[string]string{"sha": gate.SHA, "merge_method": "merge"}
+	if record != nil {
+		if err := record(); err != nil {
+			return "", err
+		}
+	}
 	if err := g.request(ctx, http.MethodPut, repo, path, payload, &answer); err != nil {
 		return "", err
 	}

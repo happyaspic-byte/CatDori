@@ -56,7 +56,7 @@ func (h *Hub) handleMessenger(ctx context.Context, r messaging.Request) (messagi
 				}
 				if t.ID != "" {
 					for _, a := range children[planStep](q, "agent", t.ID) {
-						if a.Mode != "run" || a.Status != Running && a.Status != Completed {
+						if a.Mode != "run" || a.Status != Running && !(a.Status == Completed && t.Status == Completed && t.AgentCount == 1) {
 							continue
 						}
 						if err := q.follow(a.SessionID, r.Text); err != nil {

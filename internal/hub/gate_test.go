@@ -174,7 +174,14 @@ func TestPublicationPipeline(t *testing.T) {
 			} else {
 				h.job(t, "cleanup", worker.Snapshot{SHA: g.head})
 			}
-			want(Completed)
+			if scenario == "regressionFailed" {
+				want(Failed)
+				if got := h.view(t).Tasks[0]; !strings.Contains(got.Result, "prepared locally") {
+					t.Fatal(got)
+				}
+			} else {
+				want(Completed)
+			}
 			if g.merges != 1 {
 				t.Fatal("duplicate merge")
 			}
