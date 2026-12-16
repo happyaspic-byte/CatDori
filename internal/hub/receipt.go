@@ -528,9 +528,9 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		diagnostic = code + " " + reason
 	}
 	f := routing.Classify(errors.New(diagnostic), a.Tries-1, t.MaxRetries)
-	if snap.State == worker.Lost || snap.Result.HistoryUncertain() {
-		// Do not let a transient provider error in the same receipt
-		// authorize a repeat when the native history may be incomplete.
+	if snap.State == worker.Lost || snap.Result.HistoryUncertain() || snap.Result.Code == omp.CostUnconfirmedCode {
+		// A transient error in the same receipt cannot authorize replay
+		// when the native history or a pending charge is uncertain.
 		f = routing.Failure{Class: "uncertain"}
 	} else if snap.Result.Code == omp.RetryExhaustedCode {
 		// The native retry loop already finished. Earlier tool actions

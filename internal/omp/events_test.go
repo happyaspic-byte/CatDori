@@ -345,6 +345,58 @@ func TestDelegatedCostRefusal(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedLabelCost(t *testing.T) {
+	for _, mode := range []string{"live", "late", "storage", "cancel", "provider", "refused", "false", "wrong-scope", "text"} {
+		t.Run(mode, func(t *testing.T) {
+			tr, _ := collectingTurn()
+			tr.result.Usage = Usage{Total: 45, CostUSD: .00006, CostKnown: true}
+			body := tr.prefix + `{"key":"cost_unconfirmed","value":true}`
+			code := "cost_unconfirmed"
+			var cause error
+			switch mode {
+			case "late":
+				tr.emit = nil
+			case "storage":
+				cause, code = errSessionPersistence, SessionPersistenceCode
+			case "provider":
+				cause = errors.New("HTTP 503 service unavailable")
+				tr.result.Code, tr.result.Retryable = "http_503", true
+			case "cancel":
+				cause, code = context.Canceled, ""
+			case "refused":
+				tr.costRefused, cause = true, errPromptAborted
+			case "false":
+				body, code = tr.prefix+`{"key":"cost_unconfirmed","value":false}`, ""
+			case "wrong-scope":
+				body, code = "other:"+body, ""
+			case "text":
+				body, code = "OMP task label cost unconfirmed", ""
+			}
+			frame := rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{Message: body}}
+			if mode != "late" {
+				if err := tr.receive(frame); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tr.emit = nil
+			if err := tr.collectPending(frame); err != nil {
+				t.Fatal(err)
+			}
+			got, err := tr.outcome(cause, nil)
+			missing := code != "" || mode == "cancel"
+			if (mode == "cancel" || mode == "provider") && !errors.Is(err, cause) {
+				t.Fatal("lost the original error")
+			}
+			u := got.Usage
+			if (err != nil) != missing || got.Code != code || got.Retryable ||
+				u.CostKnown == missing || u.TokensMissing != missing || u.Total != 45 || u.CostUSD != .00006 ||
+				len(got.Unstreamed) > 1 {
+				t.Fatalf("result=%+v err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestCompactRefusal(t *testing.T) {
 	const msg = "Cost cap reached: this session spent $0.0000 of its $0.0000 cap (--max-cost / session.maxCost), so the next model request was not sent."
 	for _, tc := range []struct {

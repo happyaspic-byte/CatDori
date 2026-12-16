@@ -29,8 +29,20 @@ func (t *turn) observedUsage(o observation) error {
 	return t.addJournalCharge(entry.ID, ModelUsage{Model: entry.Model, Usage: usage(entry.Usage)})
 }
 
-func (o observation) costRefusal() bool {
-	return o.Key == "cost_refused" && string(o.Value) == "true"
+// Only a scoped observer notification can block a turn here. Handle it
+// identically in the live stream and in the final frames during shutdown.
+func (t *turn) costNotice(o observation) string {
+	if string(o.Value) == "true" {
+		switch o.Key {
+		case "cost_refused":
+			t.costRefused = true
+			return "OMP cost limit reached during delegation"
+		case CostUnconfirmedCode:
+			t.costUnconfirmed = true
+			return "OMP task label cost unconfirmed"
+		}
+	}
+	return ""
 }
 
 func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
@@ -39,9 +51,8 @@ func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
 	switch v := msg.(type) {
 	case rpc.NotifyUiRequest:
 		observation := t.observe(v.Message)
-		if observation.costRefusal() {
-			t.costRefused = true
-			return t.emit(Event{Kind: "error", Text: "OMP cost limit reached during delegation"})
+		if text := t.costNotice(observation); text != "" {
+			return t.emit(Event{Kind: "error", Text: text})
 		}
 		if observation.Key == "usage" {
 			return t.observedUsage(observation)

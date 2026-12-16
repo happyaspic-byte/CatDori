@@ -17,6 +17,10 @@ const SessionShutdownCode = "session_shutdown"
 // completed prompt. Earlier tool changes may already be on disk.
 const RetryExhaustedCode = "retry_exhausted"
 
+// CostUnconfirmedCode means a delegated title was still outstanding at
+// settlement. A provider error alone cannot authorize automatic replay.
+const CostUnconfirmedCode = "cost_unconfirmed"
+
 // Request starts one turn. Dir, SessionDir, Executable and SuperkitPath are
 // worker-controlled paths, never taken verbatim from a messenger prompt.
 // Reuse SessionDir and SessionID for each turn to resume the same transcript.

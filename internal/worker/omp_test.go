@@ -264,11 +264,11 @@ func TestRealWorkerBudgetedCompact(t *testing.T) {
 				Prompt: "Write note.txt. " + strings.Repeat("region ", 3000), Worktree: true, Commit: true,
 				Test: []string{"git", "diff", "--exit-code"}, Model: omptest.ReasoningModel, Thinking: "auto",
 				ApprovalMode: "always-ask", MaxAgents: 2, TurnBudget: .000039, TimeoutSec: 90}
-			want := int64(2)
+			want := compactReceipt{calls: 2, code: "cost_cap"}
 			if mode == "complete" {
-				job.TurnBudget, want = .000099, 4
+				job.TurnBudget, want = .000099, compactReceipt{calls: 4}
 			}
-			checkCompactEdit(t, ctx, target, job, mock, 1, want, mode == "refused")
+			checkCompactEdit(t, ctx, target, job, mock, 1, want)
 		})
 	}
 }
@@ -290,12 +290,19 @@ func TestRealWorkerLabelCompactionBudget(t *testing.T) {
 		{"below", .000159, 2},
 		{"exact", .000160, 2},
 		{"above", .000161, 3},
+		{"late-refused", .000118, 0},
+		{"late-below", .000158, 2},
+		{"late-above", .000162, 3},
+		{"late-retry", .000141, 2},
+		{"unanswered", .000200, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			var side, children atomic.Int64
-			var inherited atomic.Bool
+			var inherited, titleReady atomic.Bool
+			var labelBody atomic.Value
+			childStarted := make(chan struct{})
 			mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
 				switch q.Number {
 				case 1:
@@ -306,21 +313,47 @@ func TestRealWorkerLabelCompactionBudget(t *testing.T) {
 					}}
 				}
 				if len(q.Tools) <= 1 {
+					body, _ := json.Marshal(q.Messages)
+					if labelBody.CompareAndSwap(nil, string(body)) {
+						// Leave the title outstanding through the child's reply
+						// as the parent waits to finish and compact.
+						if tc.name == "unanswered" {
+							return omptest.Reply{Delay: time.Minute}
+						}
+						if strings.HasPrefix(tc.name, "late-") {
+							select {
+							case <-childStarted:
+							case <-time.After(15 * time.Second):
+								t.Error("child never started")
+							}
+							time.Sleep(1600 * time.Millisecond)
+						}
+						if tc.name == "late-retry" {
+							return omptest.Reply{Status: 503}
+						}
+						titleReady.Store(true)
+						return omptest.Reply{Text: "<title>Local report</title>"}
+					}
+					if tc.name == "late-retry" && labelBody.Load() == string(body) && !titleReady.Swap(true) {
+						return omptest.Reply{Text: "<title>Retry label</title>"}
+					}
+					if !titleReady.Load() {
+						t.Error("summary started before the pending label settled")
+					}
 					switch side.Add(1) {
 					case 1:
-						return omptest.Reply{Text: "<title>Local report</title>"}
-					case 2:
 						return omptest.Reply{Text: "part_alpha", Delay: 300 * time.Millisecond}
-					case 3:
+					case 2:
 						return omptest.Reply{Text: "part_beta", Delay: 450 * time.Millisecond}
 					default:
-						body, _ := json.Marshal(q.Messages)
 						inherited.Store(bytes.Contains(body, []byte("part_alpha")) && bytes.Contains(body, []byte("part_beta")))
 						return omptest.Reply{Text: "short reference"}
 					}
 				}
 				if q.Model == "local-thinking" {
-					children.Add(1)
+					if children.Add(1) == 1 {
+						close(childStarted)
+					}
 					return omptest.Reply{Text: "child replied", Delay: 700 * time.Millisecond}
 				}
 				return omptest.Reply{Text: "writer done"}
@@ -342,21 +375,38 @@ func TestRealWorkerLabelCompactionBudget(t *testing.T) {
 				Prompt: "Write a note and delegate a review. " + strings.Repeat("region ", 3000), Worktree: true, Commit: true,
 				Test: []string{"git", "diff", "--exit-code"}, Model: omptest.Model, Thinking: "off",
 				ApprovalMode: "always-ask", MaxAgents: 3, TurnBudget: tc.cap, TimeoutSec: 90}
-			s := checkCompactEdit(t, ctx, target, job, mock, 2, 6+tc.summaries, tc.summaries == 0)
+			want := compactReceipt{calls: 6 + tc.summaries}
+			if tc.summaries == 0 {
+				want.code = "cost_cap"
+			}
+			switch tc.name {
+			case "late-retry":
+				want.calls++ // One unbilled 503.
+				want.unbilled = 1
+			case "unanswered":
+				// No continuation or compact while the title is unconfirmed.
+				want = compactReceipt{calls: 5, unbilled: 1, code: "cost_unconfirmed"}
+			}
+			s := checkCompactEdit(t, ctx, target, job, mock, 2, want)
 			b, err := os.ReadFile(s.Result.State.SessionFile)
 			must(t, err)
 			labels := bytes.Count(b, []byte(`"purpose":"task-label"`))
 			summaries := int64(bytes.Count(b, []byte(`"purpose":"compaction:soft"`)))
 			t.Logf("split cap=%.6f labels=%d summaries=%d inherited=%t", tc.cap, labels, summaries, inherited.Load())
-			if children.Load() != 1 || side.Load() != 1+tc.summaries || inherited.Load() != (tc.summaries == 3) ||
-				labels != 1 || summaries != tc.summaries {
+			if children.Load() != 1 || side.Load() != tc.summaries || inherited.Load() != (tc.summaries == 3) ||
+				(tc.name != "unanswered" && labels != 1) || summaries != tc.summaries {
 				t.Fatalf("unexpected compact requests, child=%d side=%d", children.Load(), side.Load())
 			}
 		})
 	}
 }
 
-func checkCompactEdit(t *testing.T, ctx context.Context, target Target, job Job, mock *omptest.Server, wantApprovals int, wantCalls int64, refused bool) Snapshot {
+type compactReceipt struct {
+	calls, unbilled int64
+	code            string
+}
+
+func checkCompactEdit(t *testing.T, ctx context.Context, target Target, job Job, mock *omptest.Server, wantApprovals int, want compactReceipt) Snapshot {
 	t.Helper()
 	s, approvals := turn(t, ctx, target, job, omp.Control{Kind: "compact", ID: "compact-after-edit"})
 	note, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
@@ -370,13 +420,17 @@ func checkCompactEdit(t *testing.T, ctx context.Context, target Target, job Job,
 	changed := current != s.Worktree.Base
 	u := s.Result.Usage
 	t.Logf("compact cap=%.6f calls=%d state=%s code=%s tokens=%d committed=%t tested=%t", job.TurnBudget, mock.Count(), s.State, s.Result.Code, u.Total, changed, s.Test != nil)
-	if approvals != wantApprovals || mock.Count() != wantCalls || string(note) != "approved edit\n" || u.Total != 15*mock.Count() ||
-		math.Abs(u.CostUSD-.00002*float64(mock.Count())) > 1e-12 {
+	billed := want.calls - want.unbilled
+	if approvals != wantApprovals || mock.Count() != want.calls || string(note) != "approved edit\n" || u.Total != 15*billed ||
+		math.Abs(u.CostUSD-.00002*float64(billed)) > 1e-12 {
 		t.Fatalf("unexpected approval, edit or usage=%+v error=%s", u, s.Error)
 	}
-	if refused {
-		if s.State != Failed || s.Result.Code != "cost_cap" || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
-			t.Fatal("a refused compact must leave the edit uncommitted")
+	if want.code != "" {
+		if s.State != Failed || s.Result.Code != want.code || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
+			t.Fatalf("refused compact mismatch: want %s, got %s, commit=%t, test=%t", want.code, s.Result.Code, changed, s.Test != nil)
+		}
+		if want.code == "cost_unconfirmed" && (u.CostKnown || !u.TokensMissing) {
+			t.Fatal("unresolved title must leave the measured total incomplete")
 		}
 	} else if !u.CostKnown || s.State != Succeeded || !changed || s.SHA != current || s.Test == nil || !s.Test.Passed {
 		t.Fatalf("expected a summary, commit and successful test, got %s", s.Error)

@@ -79,7 +79,10 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 	// A scoped extension refusal uses ctx.abort(). Keep cancellations from
 	// the caller and any unrelated storage or provider error intact.
-	if t.costRefused && (err == nil || err == errPromptAborted) {
+	if t.costUnconfirmed && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		t.result.Code, t.result.Retryable = CostUnconfirmedCode, false
+		err = errors.Join(errors.New("OMP did not confirm task label costs. Check provider usage and workspace before retrying"), err)
+	} else if t.costRefused && (err == nil || err == errPromptAborted) {
 		t.result.Code, t.result.Retryable = "cost_cap", false
 		err = errors.New("OMP cost limit prevented a model request. Check the budget and workspace before retrying")
 	}
@@ -104,11 +107,11 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 		}
 	}
 	err = t.result.finish(err, shutdownErr)
-	// A lost session lease can hide completed calls from both the final
-	// journal and the RPC window. Preserve measured charges, but do not
-	// certify the total. With no measurements the hub uses its ready event.
+	// A lost lease or a still-pending label can hide charges from both
+	// the final journal and the RPC window. Preserve measured charges.
+	// With no measurements the hub uses its ready event.
 	u := t.result.Usage
-	if t.result.HistoryUncertain() && !u.TokensMissing && (u.Total > 0 || u.CostUSD > 0) {
+	if (t.result.HistoryUncertain() || t.costUnconfirmed) && !u.TokensMissing && (u.Total > 0 || u.CostUSD > 0) {
 		if e := t.addUsage("", "", Usage{TokensMissing: true}); e != nil {
 			err = errors.Join(err, e)
 		}
@@ -221,7 +224,7 @@ type turn struct {
 	lastUpdate                     time.Time
 	acknowledged, yielded, settled bool
 	compactRequested, retryFailed  bool
-	costRefused                    bool
+	costRefused, costUnconfirmed   bool
 }
 
 func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error {
@@ -351,6 +354,9 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 			// The native gate can miss an already billed task label.
 			// Do not send a queued compact after a refusal or after the
 			// observed charges have exhausted this turn's allowance.
+			if t.costUnconfirmed {
+				return t.emit(Event{Kind: "error", Text: "OMP task label cost unconfirmed before manual compaction"})
+			}
 			if t.costRefused || t.exhausted(t.result.Usage.CostUSD) {
 				t.costRefused = true
 				return t.emit(Event{Kind: "error", Text: "OMP cost limit reached before manual compaction"})

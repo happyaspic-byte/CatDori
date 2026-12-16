@@ -222,9 +222,7 @@ func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 	case rpc.ExtensionUiRequest:
 		if n, ok := f.Value.(rpc.NotifyUiRequest); ok {
 			o := t.observe(n.Message)
-			if o.costRefusal() {
-				t.costRefused = true
-			}
+			t.costNotice(o)
 			if o.Key == "usage" {
 				return t.observedUsage(o)
 			}
