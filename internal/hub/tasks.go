@@ -10,6 +10,7 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 	"github.com/happyaspic-byte/CatDori/internal/routing"
+	"github.com/happyaspic-byte/CatDori/internal/worker"
 )
 
 func terminal(s string) bool { return s == Completed || s == Failed || s == Canceled }
@@ -77,6 +78,7 @@ func (q *transaction) create(in Input, source string) (Task, error) {
 	if err := q.plan(&t); err != nil {
 		return Task{}, err
 	}
+	q.put("policy", t.ID, t.ProjectID, policyHash(must[Project](q, "project", t.ProjectID)))
 	q.transition(&t, Queued, "")
 	return t, q.err
 }
@@ -181,6 +183,10 @@ func (q *transaction) control(attemptID string, c omp.Control) {
 	if c.ID == "" {
 		c.ID = key
 	}
+	if err := worker.ValidateControl(c); err != nil {
+		q.fail(invalid(err.Error()))
+		return
+	}
 	q.put("command", key, attemptID, command{key, attemptID, c})
 }
 func (q *transaction) interrupt(taskID string) {
@@ -203,8 +209,8 @@ func (q *transaction) action(t *Task, action string) error {
 			return conflict("action incompatible with task state")
 		}
 		if status == Review && action == "cancel" {
-			if e, _ := get[evidence](q, "evidence", t.ID); e.MergedSHA != "" || e.Merging {
-				return conflict("already merged")
+			if e, _ := get[evidence](q, "evidence", t.ID); e.MergedSHA != "" || e.Merging || e.Publishing {
+				return conflict("publication in progress or already merged")
 			}
 		}
 		next := Paused
@@ -221,6 +227,9 @@ func (q *transaction) action(t *Task, action string) error {
 		}
 		q.transition(t, next, "operator request")
 	case "resume", "retry":
+		if err := q.checkPolicy(*t, must[Project](q, "project", t.ProjectID)); err != nil {
+			return err
+		}
 		if (action == "resume" && status != Paused && status != Blocked) || (action == "retry" && status != Failed && status != Canceled) {
 			return conflict("action incompatible with task state")
 		}
@@ -245,13 +254,22 @@ func (q *transaction) action(t *Task, action string) error {
 			}
 			q.saveAgent(&a)
 		}
-		if !pending && ev.PushedSHA == "" {
-			return conflict("no remaining stage; submit a new task")
-		}
-		if pending {
-			q.transition(t, Queued, "")
+		if !pending {
+			if len(agents) == 0 {
+				return conflict("no remaining stage; submit a new task")
+			}
+			p := must[Project](q, "project", t.ProjectID)
+			if ev.PushedSHA != "" && (!ev.ready(*t, p) || ev.PushedSHA != t.Commit) {
+				return conflict("publication evidence invalidated; submit a new task")
+			}
+			if status == Failed {
+				return conflict("no failed stage to retry; submit a new task")
+			}
+			// A conclusive receipt can win a race with pause. Advance from
+			// the saved result without replaying an already completed writer.
+			q.advance(t, p)
 		} else {
-			q.transition(t, Review, "")
+			q.transition(t, Queued, "")
 		}
 	default:
 		return missing("action")
@@ -278,7 +296,7 @@ func (q *transaction) editTask(t *Task, in Input) error {
 		if in.Kind != t.Kind || in.Workflow != t.Workflow || in.AgentCount != t.AgentCount || in.Prompt != t.Prompt || !slices.Equal(in.Dependencies, t.Dependencies) {
 			return conflict("started tasks keep their prompt, plan and dependencies")
 		}
-		if in.Priority < 0 || in.Priority > 100 || len(in.Title) > 512 || in.MaxRetries < 0 || in.MaxRetries > 5 {
+		if in.Priority < 0 || in.Priority > 100 || len(in.Title) > 512 || in.MaxRetries < 0 || in.MaxRetries > 5 || in.EstimateUSD < 0 {
 			return invalid("invalid task settings")
 		}
 		if err := validateModel(in.Model, in.Thinking); err != nil {
@@ -294,6 +312,7 @@ func (q *transaction) editTask(t *Task, in Input) error {
 				}
 			}
 		}
+		in.Title = redact.Text(in.Title)
 		t.Input = in
 	}
 	q.transition(t, t.Status, t.Reason)
@@ -354,6 +373,9 @@ func (q *transaction) follow(sid, text string) error {
 			return q.err
 		}
 		if t.Status == Completed && t.AgentCount == 1 && t.Commit == "" && a.ReadOnly {
+			if err := q.checkPolicy(t, must[Project](q, "project", t.ProjectID)); err != nil {
+				return err
+			}
 			a.Prompt = text
 			a.Status = Queued
 			a.Progress = 0

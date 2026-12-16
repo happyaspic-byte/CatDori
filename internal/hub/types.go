@@ -210,22 +210,24 @@ type Settings struct {
 	TimeoutSec    int                     `json:"timeout_sec"`
 }
 type Snapshot struct {
-	User      User       `json:"user"`
-	Version   string     `json:"version"`
-	StartedAt string     `json:"started_at"`
-	Projects  []Project  `json:"projects"`
-	Tasks     []Task     `json:"tasks"`
-	Sessions  []Session  `json:"sessions"`
-	Agents    []Agent    `json:"agents"`
-	Workers   []Worker   `json:"workers"`
-	Models    []Model    `json:"models"`
-	Workflows []Workflow `json:"workflows"`
-	Approvals []Approval `json:"approvals"`
-	Pulls     []Pull     `json:"pulls"`
-	Schedules []Schedule `json:"schedules"`
-	Logs      []Log      `json:"logs"`
-	Usage     []Usage    `json:"usage"`
-	Settings  Settings   `json:"settings"`
+	Users          []User     `json:"users,omitempty"`
+	RestorePending bool       `json:"restore_pending"`
+	User           User       `json:"user"`
+	Version        string     `json:"version"`
+	StartedAt      string     `json:"started_at"`
+	Projects       []Project  `json:"projects"`
+	Tasks          []Task     `json:"tasks"`
+	Sessions       []Session  `json:"sessions"`
+	Agents         []Agent    `json:"agents"`
+	Workers        []Worker   `json:"workers"`
+	Models         []Model    `json:"models"`
+	Workflows      []Workflow `json:"workflows"`
+	Approvals      []Approval `json:"approvals"`
+	Pulls          []Pull     `json:"pulls"`
+	Schedules      []Schedule `json:"schedules"`
+	Logs           []Log      `json:"logs"`
+	Usage          []Usage    `json:"usage"`
+	Settings       Settings   `json:"settings"`
 }
 
 // The durable private records below are deliberately separate from the above DTOs.
@@ -266,18 +268,22 @@ type attempt struct {
 	Budget       float64
 }
 type evidence struct {
-	Merging   bool               `json:"merging"`
-	Uncertain bool               `json:"uncertain"`
-	Author    string             `json:"author"`
-	Reviewer  string             `json:"reviewer"`
-	TestSHA   string             `json:"test_sha"`
-	ReviewSHA string             `json:"review_sha"`
-	PushedSHA string             `json:"pushed_sha"`
-	MergedSHA string             `json:"merged_sha"`
-	Test      *gitops.TestResult `json:"test"`
-	PullID    string             `json:"pull_id"`
-	Next      time.Time          `json:"next_at"`
-	Retries   int                `json:"retries"`
+	Publishing bool               `json:"publishing"`
+	Unchanged  bool               `json:"unchanged"`
+	Regression *gitops.TestResult `json:"regression,omitempty"`
+	Revert     *gitops.TestResult `json:"revert,omitempty"`
+	Merging    bool               `json:"merging"`
+	Uncertain  bool               `json:"uncertain"`
+	Author     string             `json:"author"`
+	Reviewer   string             `json:"reviewer"`
+	TestSHA    string             `json:"test_sha"`
+	ReviewSHA  string             `json:"review_sha"`
+	PushedSHA  string             `json:"pushed_sha"`
+	MergedSHA  string             `json:"merged_sha"`
+	Test       *gitops.TestResult `json:"test"`
+	PullID     string             `json:"pull_id"`
+	Next       time.Time          `json:"next_at"`
+	Retries    int                `json:"retries"`
 }
 type dialog struct {
 	Approval

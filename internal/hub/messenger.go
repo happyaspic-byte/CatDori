@@ -24,7 +24,7 @@ func (h *Hub) handleMessenger(ctx context.Context, r messaging.Request) (messagi
 			out = cached
 			return nil
 		}
-		if r.Role != "operator" && r.Role != "admin" && r.Action != "status" && r.Action != "artifact" {
+		if r.Role != "operator" && r.Role != "admin" && r.Action != "status" {
 			return invalid("operator required")
 		}
 		p := must[Project](q, "project", r.ProjectID)
@@ -158,7 +158,9 @@ func (h *Hub) handleMessenger(ctx context.Context, r messaging.Request) (messagi
 		}
 		out.Text = redact.Text(out.Text)
 		q.log("info", "messenger."+r.Action, t.ID, ns)
-		q.put("bot_reply", key, r.ProjectID, out)
+		if r.Action != "status" && r.Action != "artifact" {
+			q.put("bot_reply", key, r.ProjectID, out)
+		}
 		return q.err
 	})
 	var p *problem

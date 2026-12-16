@@ -232,6 +232,7 @@ func (q *transaction) notify(t Task, kind, text string, d *dialog) {
 	n := messaging.Notice{Key: id(), ChatOrigin: strings.HasPrefix(t.Source, "messenger:"), TaskID: t.ID, ProjectID: t.ProjectID, Kind: kind, Text: short(redact.Text(text), 10000)}
 	if d != nil {
 		n.ApprovalID = d.ID
+		n.Incomplete = n.Text != d.Question
 		n.Options = d.Options
 	}
 	q.put("notice", n.Key, t.ProjectID, n)

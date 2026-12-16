@@ -29,7 +29,7 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 			return nil
 		}
 		r = a
-		commands = children[command](q, "command", key)
+		commands = list[command](q, "command", "AND parent=? ORDER BY CASE json_extract(data,'$.Control.kind') WHEN 'cancel' THEN 0 WHEN 'answer' THEN 1 ELSE 2 END, rowid LIMIT 32", key)
 		t := must[Task](q, "task", a.TaskID)
 		stop = t.Status == Paused || terminal(t.Status)
 		if !r.Sent && !r.Launching {
@@ -58,10 +58,26 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 			if stop && c.Control.Kind != "cancel" {
 				continue
 			}
-			if e := h.transport.control(ctx, r.Target, key, c.Control); e != nil {
+			failure := h.transport.control(ctx, r.Target, key, c.Control)
+			if failure != nil && !errors.Is(failure, worker.ErrRejected) {
+				// Ambiguous transport failures preserve the command ID for replay.
 				break
 			}
-			if e := h.run(ctx, func(q *transaction) error { q.remove("command", c.ID); return nil }); e != nil {
+			if e := h.run(ctx, func(q *transaction) error {
+				if failure != nil {
+					q.log("warn", "control.rejected", r.TaskID, c.Control.Kind+" · "+failure.Error())
+					if c.Control.Kind == "answer" {
+						for _, d := range children[dialog](q, "dialog", r.TaskID) {
+							if d.AttemptID == r.ID && d.RemoteID == c.Control.ID {
+								d.Status = "expired"
+								q.put("dialog", d.ID, d.TaskID, d)
+							}
+						}
+					}
+				}
+				q.remove("command", c.ID)
+				return nil
+			}); e != nil {
 				return e
 			}
 		}
@@ -174,7 +190,8 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, SHA: r.Job.SHA}
 	r.Error = short(redact.Text(snap.Error), 2048)
 	q.put("receipt", r.ID, t.ID, r)
-	if t.Status == Paused || terminal(t.Status) {
+	interrupted := t.Status == Paused || terminal(t.Status)
+	if interrupted && snap.State != worker.Succeeded {
 		a.Status = t.Status
 		q.saveAgent(&a)
 		q.put("task", t.ID, t.ProjectID, t)
@@ -184,20 +201,26 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		a.Status = Failed
 		q.saveAgent(&a)
 		q.log("warn", "git.cleanup.retained", t.ID, snap.Error)
-		q.transition(&t, Completed, "regression passed; worktree retained for manual cleanup")
+		q.transition(&t, Completed, "tests passed; worktree retained for manual cleanup")
 		return q.err
 	}
 	if snap.State != worker.Succeeded {
 		q.failure(&t, &a, snap)
 		return q.err
 	}
-	if err := routing.ValidateProof(a.Workflow, a.Evidence); err != nil {
-		q.stop(&t, &a, err.Error())
-		return q.err
-	}
 	p := must[Project](q, "project", t.ProjectID)
-	if err := q.verify(&t, &a, p, snap); err != nil {
-		q.stop(&t, &a, err.Error())
+	proofErr := routing.ValidateProof(a.Workflow, a.Evidence)
+	if proofErr == nil {
+		proofErr = q.verify(&t, &a, p, snap)
+	}
+	if proofErr != nil {
+		if interrupted {
+			a.Status = t.Status
+			q.saveAgent(&a)
+			q.log("warn", "receipt.invalid", t.ID, proofErr.Error())
+		} else {
+			q.stop(&t, &a, proofErr.Error())
+		}
 		return q.err
 	}
 	a.Progress = 100
@@ -207,7 +230,11 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	q.saveAgent(&a)
 	q.log("info", "agent.complete", t.ID, a.Role+" · "+r.ID)
-	q.advance(&t, p)
+	if interrupted {
+		q.put("task", t.ID, t.ProjectID, t)
+	} else {
+		q.advance(&t, p)
+	}
 	return q.err
 }
 
@@ -313,7 +340,7 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 		if t.Status == Paused || terminal(t.Status) {
 			return
 		}
-		d := dialog{Approval: Approval{ID: id(), TaskID: t.ID, SessionID: a.SessionID, Kind: v.Kind, Question: short(redact.Text(v.Text), 8192), Options: append([]string{}, v.Options...), Status: "pending", CreatedAt: stamp(q.now)}, AttemptID: r.ID, RemoteID: v.ID}
+		d := dialog{Approval: Approval{ID: id(), TaskID: t.ID, SessionID: a.SessionID, Kind: v.Kind, Question: redact.Text(v.Text), Options: append([]string{}, v.Options...), Status: "pending", CreatedAt: stamp(q.now)}, AttemptID: r.ID, RemoteID: v.ID}
 		q.put("dialog", d.ID, t.ID, d)
 		q.transition(t, Waiting, "operator response required")
 		q.notify(*t, v.Kind, d.Question, &d)
@@ -370,7 +397,9 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		a.Status = Queued
 		a.Progress = 0
 		q.saveAgent(a)
-		q.transition(t, Queued, "backoff: "+f.Class)
+		if t.Status != Waiting {
+			q.transition(t, Queued, "backoff: "+f.Class)
+		}
 		return
 	}
 	q.stop(t, a, reason)

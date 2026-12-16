@@ -270,21 +270,6 @@ func (q *transaction) remaining(s Settings) (float64, bool) {
 	}
 	return left, true
 }
-func projectDir(p Project, w node) string {
-	if w.Host == "" {
-		if !filepath.IsAbs(p.Path) {
-			return ""
-		}
-		return p.Path
-	}
-	if dir := p.Paths[w.ID]; dir != "" {
-		return dir
-	}
-	if filepath.IsAbs(p.Path) {
-		return filepath.Base(p.Path)
-	}
-	return p.Path
-}
 func (q *transaction) hold(t *Task, reason string) {
 	if t.Status != Blocked || t.Reason != reason {
 		q.transition(t, Blocked, reason)
@@ -350,6 +335,10 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 			continue
 		}
 		p := must[Project](q, "project", t.ProjectID)
+		if err := q.checkPolicy(t, p); err != nil {
+			q.hold(&t, err.Error())
+			continue
+		}
 		steps := children[planStep](q, "agent", t.ID)
 		stage := -1
 		running := false
@@ -483,6 +472,12 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 		}
 	case "verify":
 		j.Test = p.Test
+	case "cleanup":
+		e := must[evidence](q, "evidence", t.ID)
+		if e.Unchanged {
+			j.SHA = e.TestSHA
+			j.Repo = ""
+		}
 	case "regression", "rollback":
 		j.SHA = must[evidence](q, "evidence", t.ID).MergedSHA
 		j.Test = p.Test

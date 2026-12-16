@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/happyaspic-byte/CatDori/internal/gitops"
+	"github.com/happyaspic-byte/CatDori/internal/instance"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 	"github.com/happyaspic-byte/CatDori/internal/routing"
 	"github.com/happyaspic-byte/CatDori/internal/worker"
@@ -23,21 +24,37 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		if s.SHA == "" || s.Worktree.SHA != s.SHA || s.Worktree.Branch == "" {
 			return errors.New("worker did not return a verified worktree commit")
 		}
-		if s.Worktree.Base == s.SHA && p.AutoPR {
-			return errors.New("no commit to publish")
-		}
-		t.Commit = s.SHA
-		t.Branch = s.Worktree.Branch
 		e = evidence{Author: a.SessionID}
+		if s.Worktree.Base == s.SHA {
+			if t.Kind != "test" || len(p.Test) == 0 {
+				return errors.New("no changed commit to verify; inspect the worktree and task request")
+			}
+			e.Unchanged = true
+		}
 		if len(p.Test) > 0 {
-			if !testPassed(s.Test, s.SHA) {
+			if !testPassed(s.Test, s.SHA, p.Test) {
 				return errors.New("missing or stale build and test evidence")
 			}
 			e.TestSHA = s.SHA
 			e.Test = s.Test
 			q.log("info", "git.test", t.ID, s.SHA+" · "+s.Test.OutputSHA256)
 		}
-		q.log("info", "git.commit", t.ID, t.Commit)
+		if e.Unchanged {
+			// A test-only request may have no diff. No review is claimed and
+			// no branch may be published for a verification of the base.
+			for _, next := range children[planStep](q, "agent", t.ID) {
+				if next.Mode == "review" && next.AttemptID == "" && next.Tries == 0 {
+					q.remove("agent", next.ID)
+					q.remove("session", next.SessionID)
+					t.AgentCount--
+				}
+			}
+			q.log("info", "git.no_change", t.ID, "Verified unchanged base "+s.SHA)
+		} else {
+			t.Commit = s.SHA
+			t.Branch = s.Worktree.Branch
+			q.log("info", "git.commit", t.ID, t.Commit)
+		}
 	case "review":
 		if a.Role != "reviewer" || s.SHA != t.Commit || t.Commit == "" || a.SessionID == e.Author || e.Author == "" {
 			return errors.New("independent review does not cover this commit")
@@ -56,22 +73,27 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		e.PushedSHA = s.SHA
 		e.Next = time.Time{}
 	case "regression":
-		if !testPassed(s.Test, e.MergedSHA) {
+		if !testPassed(s.Test, e.MergedSHA, p.Test) {
 			return errors.New("post-merge regression did not pass")
 		}
+		e.Regression = s.Test
 		q.log("info", "git.regression", t.ID, e.MergedSHA+" · "+s.Test.OutputSHA256)
 	case "rollback":
-		if !testPassed(s.Test, s.SHA) {
+		if !testPassed(s.Test, s.SHA, p.Test) {
 			return errors.New("rollback tests did not pass")
 		}
+		e.Revert = s.Test
 		t.Result = "Verified revert prepared locally on " + s.Worktree.Branch + " at " + s.SHA + ". Publish only after independent review."
 		q.log("warn", "git.revert.prepared", t.ID, t.Result)
 	}
 	q.put("evidence", t.ID, t.ProjectID, e)
 	return q.err
 }
-func testPassed(t *gitops.TestResult, sha string) bool {
-	return sha != "" && t != nil && t.SHA == sha && t.Passed && t.ExitCode == 0 && t.OutputSHA256 != "" && t.CommandSHA256 != ""
+func testPassed(t *gitops.TestResult, sha string, argv []string) bool {
+	return sha != "" && t != nil && t.SHA == sha && t.Passed && t.ExitCode == 0 && t.OutputSHA256 != "" && len(argv) > 0 && t.CommandSHA256 == instance.Digest(strings.Join(argv, "\x00"))
+}
+func (e evidence) ready(t Task, p Project) bool {
+	return e.Author != "" && e.Reviewer != "" && e.Author != e.Reviewer && e.TestSHA == t.Commit && e.ReviewSHA == t.Commit && testPassed(e.Test, t.Commit, p.Test)
 }
 func (q *transaction) advance(t *Task, p Project) {
 	q.progress(t)
@@ -83,12 +105,16 @@ func (q *transaction) advance(t *Task, p Project) {
 			return
 		}
 	}
+	e, _ := get[evidence](q, "evidence", t.ID)
+	if e.Unchanged && len(steps) > 0 && steps[len(steps)-1].Mode != "cleanup" {
+		q.systemStep(t, "cleanup", last+1)
+		return
+	}
 	if !p.AutoPR || t.Commit == "" {
 		q.transition(t, Completed, "")
 		return
 	}
-	e := must[evidence](q, "evidence", t.ID)
-	if e.TestSHA != t.Commit || e.ReviewSHA != t.Commit || !testPassed(e.Test, t.Commit) {
+	if !e.ready(*t, p) {
 		q.transition(t, Failed, "exact commit requires successful verification and independent review")
 		return
 	}
@@ -108,6 +134,9 @@ func (q *transaction) systemStep(t *Task, mode string, stage int) {
 	q.transition(t, Queued, mode)
 }
 func (q *transaction) rollback(t *Task) error {
+	if err := q.checkPolicy(*t, must[Project](q, "project", t.ProjectID)); err != nil {
+		return err
+	}
 	e := must[evidence](q, "evidence", t.ID)
 	if e.MergedSHA == "" || !terminal(t.Status) || len(children[attempt](q, "active", t.ID)) != 0 {
 		return conflict("rollback requires a confirmed merge and idle worker")
@@ -141,8 +170,19 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 		}
 		e = must[evidence](q, "evidence", taskID)
 		p = must[Project](q, "project", t.ProjectID)
+		if err := q.checkPolicy(t, p); err != nil {
+			return err
+		}
+		if !e.ready(t, p) || e.PushedSHA != t.Commit {
+			return conflict("publication evidence invalidated")
+		}
 		if e.PullID != "" {
 			pr = must[Pull](q, "pull", e.PullID)
+		} else {
+			// EnsurePR reconciles by branch before a write, even after a crash.
+			// Do not accept a competing cancellation until this request settles.
+			e.Publishing = true
+			q.put("evidence", t.ID, t.ProjectID, e)
 		}
 		return q.err
 	}); err != nil || t.Status != Review {
@@ -166,6 +206,7 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			return nil
 		}
 		e = must[evidence](q, "evidence", taskID)
+		e.Publishing = false
 		if e.PullID == "" {
 			e.PullID = id()
 		}
@@ -233,6 +274,14 @@ func (h *Hub) deferPull(ctx context.Context, taskID string, problem error) error
 			return nil
 		}
 		e := must[evidence](q, "evidence", taskID)
+		e.Publishing = false
+		if errors.Is(problem, gitops.ErrRevisionChanged) {
+			e.Merging = false
+			e.TestSHA, e.ReviewSHA = "", ""
+			q.put("evidence", t.ID, t.ProjectID, e)
+			q.transition(&t, Failed, "Remote branch changed. Submit a new task for verification.")
+			return q.err
+		}
 		delay := time.Minute << min(e.Retries, 6)
 		var api *gitops.APIError
 		if errors.As(problem, &api) {

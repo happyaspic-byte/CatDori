@@ -179,13 +179,18 @@ func (q *transaction) project(o operation, home string) (any, error) {
 	if o.method == "PATCH" && o.key != "" {
 		p = must[Project](q, "project", o.key)
 		for _, t := range children[Task](q, "task", p.ID) {
-			if !terminal(t.Status) {
+			if !terminal(t.Status) || len(children[attempt](q, "active", t.ID)) > 0 {
 				return nil, conflict("project has unfinished work")
 			}
 		}
-		p.Paths = nil
-		if !bytes.Contains(o.body, []byte(`"paths"`)) {
-			p.Paths = must[Project](q, "project", o.key).Paths
+		var changes map[string]json.RawMessage
+		if err := o.decode(&changes); err != nil {
+			return nil, err
+		}
+		for k := range changes {
+			if strings.EqualFold(k, "paths") {
+				p.Paths = nil
+			}
 		}
 	} else if o.method != "POST" || o.key != "" {
 		return nil, missing("route")
@@ -200,16 +205,14 @@ func (q *transaction) project(o operation, home string) (any, error) {
 	if p.Name == "" || len(p.Name) > 128 || p.Path == "" || strings.ContainsRune(p.Path, 0) || filepath.Dir(p.Path) == p.Path {
 		return nil, invalid("provide a project name and a dedicated project directory")
 	}
-	p.Path = filepath.Clean(p.Path)
-	if !filepath.IsAbs(p.Path) && !filepath.IsLocal(p.Path) {
-		return nil, invalid("relative SSH project path must be below the worker root")
-	}
 	if filepath.IsAbs(p.Path) {
-		for _, pair := range [][2]string{{p.Path, home}, {home, p.Path}} {
-			if rel, e := filepath.Rel(pair[0], pair[1]); e == nil && filepath.IsLocal(rel) {
-				return nil, invalid("project overlaps private hub data")
-			}
+		canonical, err := localPath(p.Path, home)
+		if err != nil {
+			return nil, err
 		}
+		p.Path = canonical
+	} else if !remotePath(p.Path) {
+		return nil, invalid("relative SSH project path must be below the worker root")
 	}
 	if p.Paths == nil {
 		p.Paths = map[string]string{}
@@ -220,8 +223,8 @@ func (q *transaction) project(o operation, home string) (any, error) {
 	if p.RequiredChecks == nil {
 		p.RequiredChecks = []string{}
 	}
-	for _, path := range p.Paths {
-		if !filepath.IsLocal(path) {
+	for key, path := range p.Paths {
+		if key == "local" || !remotePath(path) {
 			return nil, invalid("worker paths must be relative to the configured root")
 		}
 	}
@@ -255,7 +258,20 @@ func (q *transaction) project(o operation, home string) (any, error) {
 			return nil, conflict("project name or path already registered")
 		}
 	}
+	if prev, ok := get[Project](q, "project", p.ID); ok && policyHash(prev) != policyHash(p) {
+		for _, schedule := range children[Schedule](q, "schedule", p.ID) {
+			if schedule.Enabled {
+				return nil, conflict("disable active schedules before changing project policy")
+			}
+		}
+	}
 	q.put("project", p.ID, "", p)
+	projects := all[Project](q, "project")
+	for _, w := range all[node](q, "worker") {
+		if err := checkDistinct(w, projects); err != nil {
+			return nil, err
+		}
+	}
 	return p, q.err
 }
 func (q *transaction) worker(o operation) (any, error) {
@@ -344,6 +360,9 @@ func (q *transaction) worker(o operation) (any, error) {
 	for _, k := range n.Projects {
 		must[Project](q, "project", k)
 	}
+	if err := checkDistinct(n, all[Project](q, "project")); err != nil {
+		return nil, err
+	}
 	q.put("worker", n.ID, "", n)
 	return n.Worker, q.err
 }
@@ -360,7 +379,9 @@ func (q *transaction) task(o operation) (any, error) {
 				if cached[0] != hash {
 					return nil, conflict("idempotency key already used with another payload")
 				}
-				return must[Task](q, "task", cached[1]), q.err
+				existing := must[Task](q, "task", cached[1])
+				existing.Prompt = redact.Text(existing.Prompt)
+				return existing, q.err
 			}
 		}
 		t, err := q.create(in, "api:"+o.user.Name)

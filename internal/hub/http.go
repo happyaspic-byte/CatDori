@@ -108,7 +108,11 @@ func (a *api) allow(key string, maxCount int) bool {
 	return b.count <= maxCount
 }
 func (a *api) authenticate(r *http.Request) (User, bool) {
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		token, bearer := strings.CutPrefix(auth, "Bearer ")
+		if !bearer {
+			return User{}, false
+		}
 		u, ok := a.hub.config.Authenticate(token)
 		return User{u.Name, u.Role}, ok
 	}
@@ -209,7 +213,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.events(w, r)
 		return
 	case route == "shutdown" && r.Method == "POST":
-		if user.Role != "admin" || r.Header.Get("Authorization") == "" || a.shutdown == nil {
+		if user.Role != "admin" || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || a.shutdown == nil {
 			reject(w, 403, "admin bearer required")
 			return
 		}

@@ -11,7 +11,7 @@ import (
 )
 
 func (h *Hub) snapshot(q *transaction, user User) Snapshot {
-	s := Snapshot{User: user, Version: instance.Version, StartedAt: stamp(h.started),
+	s := Snapshot{RestorePending: h.frozen, User: user, Version: instance.Version, StartedAt: stamp(h.started),
 		Projects: all[Project](q, "project"), Tasks: list[Task](q, "task", "ORDER BY rowid DESC"),
 		Sessions: list[Session](q, "session", "ORDER BY rowid DESC"), Agents: all[Agent](q, "agent"),
 		Workers: []Worker{}, Models: []Model{}, Workflows: []Workflow{},
@@ -19,6 +19,11 @@ func (h *Hub) snapshot(q *transaction, user User) Snapshot {
 		Schedules: all[Schedule](q, "schedule"), Logs: list[Log](q, "log", "ORDER BY rowid DESC LIMIT 500"),
 		Usage:    list[Usage](q, "usage", "ORDER BY rowid DESC"),
 		Settings: must[Settings](q, "settings", "global"),
+	}
+	if user.Role == "admin" {
+		for _, account := range h.config.Users {
+			s.Users = append(s.Users, User{Name: account.Name, Role: account.Role})
+		}
 	}
 	for i := range s.Tasks {
 		s.Tasks[i].Prompt = redact.Text(s.Tasks[i].Prompt)
