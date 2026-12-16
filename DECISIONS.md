@@ -15,3 +15,20 @@
    reuse; no Dori source, prompts, tests or assets are incorporated.
 6. Use an initial housekeeping commit for this originally empty GitHub remote.
    All product changes go through a separate development branch and review.
+7. The dashboard listens on a numeric loopback address. A second ephemeral
+   loopback listener authenticates the service to the local CLI using a
+   per-start certificate in private state. It does not inherit HTTP proxy
+   settings or follow redirects. The CLI never probes a dashboard port
+   with an administrator credential.
+8. A project change cannot retarget previously queued work or reuse test
+   evidence. Pin execution settings at task creation and bind the exact test
+   command, source commit and reviewer session in the receipt. For remote
+   projects use explicit relative directories below the worker root.
+9. Preserve user changes over aggressive cleanup. A published result requires
+   a clean Git tree, verified tests, independent approval, and applicable CI.
+   A rollback produces a tested local revert. It cannot silently reset shared
+   history or merge itself.
+10. The reference deployment runs one user service on Linux. The portable
+    binary also supports foreground use on macOS and Windows. A cross build
+    is recorded separately from native execution. A fresh restore is frozen
+    until explicitly activated to avoid replaying old external effects.

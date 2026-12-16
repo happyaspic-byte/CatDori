@@ -1,0 +1,74 @@
+# Execution and recovery
+
+The scheduler runs a short duty cycle once per second, also waking on state
+changes. Hourly housekeeping records activity, rotates old telemetry and
+sends an operations summary for projects with open jobs. No model is called
+for heartbeats, idle checks, scheduling, metrics, budget checks or Git polling.
+
+| State | Entry | Exit |
+|---|---|---|
+| queued | Created, scheduled, resumed, retry or next Git stage | Reserve, block, pause or cancel |
+| blocked | Dependency incomplete, budget exhausted, unavailable resource or missing capability | Reassess automatically on duty cycles, reprioritize or cancel |
+| running | Immutable attempt owned by a worker | Events and terminal receipt, pause, cancel or dialog |
+| waiting | Pending question or authorization | Admin answer, OMP dismissal, cancellation or end of attempt |
+| paused | Operator interrupted an attempt or suspended a queue entry | Resume after old receipt is reconciled |
+| review | Pushed task awaiting GitHub evidence or merge | Merge triggers regression, closure or stale SHA fails |
+| completed | Accepted final result, required Git gates and any post-merge checks | A single read-only chat may receive another turn |
+| failed | Nonretryable error, exhausted retries, missing evidence or uncertain effects | Investigate, then explicitly retry when safe |
+| canceled | Cancellation requested | Wait for any outstanding receipt before retry |
+
+## Identities and retention
+
+A project declares the allowed local path and relative remote overrides.
+A worker identity is created in its private ledger. Reusing a hostname with a
+different ledger cannot retrieve an earlier receipt. In-flight SSH calls use
+the stored target. New dispatch is distinct from retransmission, even after a
+hub crash. A unique attempt digest, a worker session constraint and an execution
+lease prevent replay. Worker deletion is denied while it owns outstanding work.
+Do not reset the worker ledger as a way of clearing an incident.
+
+Each ORM-free hub transaction handles a bounded group of reads and writes.
+The records table contains project, worker, task, session, agent, active,
+command, dialog, message, usage, evidence, pull, schedule, log and recovery
+documents. Typed decoding is internal to the binary. Use API version 1 for
+integration instead of writing SQL. The latest 500 logs are shown in snapshots.
+Keep backups, monitor disk occupancy and archive retired projects. Sessions,
+tasks and usage retained for audit can grow over time.
+
+## Budget and routing
+
+The hub tracks per-turn input/output and cache reads/writes, the actual model,
+worker, session, task, project, attempt, provider and timestamp. USD values are
+reported estimates from OMP. A missing price or insufficient token evidence is
+marked unknown. Provider invoices, OMP capability probes, external tools and
+third-party charges can differ from these figures. The cost limits are admission
+and OMP session controls, never hard guarantees on an upstream account.
+
+Daily and monthly windows reset at UTC boundaries. Zero disables a bound.
+Positive estimates reserve that amount per turn. With a limit enabled but no
+estimate, a turn conservatively reserves the remaining balance. Accepted
+deltas replace reservations and settlement releases unused capacity. The
+OMP session cap includes known earlier spend on that session. Do not interpret
+missing prices as a promise that usage is free. Use provider-side quotas too.
+
+User, cron and messenger sources are recorded separately. Cron expressions use
+five UTC fields. A late restart coalesces missed ticks for a schedule. Each
+enqueued task and next timestamp are committed atomically. Schedules never
+inherit approval from the text of earlier jobs.
+
+## Evidence boundaries
+
+- Workflow activation comes from current-turn extension or RPC signals.
+- Done claims are candidate outputs. A failed worker, unobserved workflow or
+  missing required Git evidence cannot be promoted by model prose.
+- The configured project command is a single argv vector. Operators should use
+  a trusted script that builds and tests the relevant target and fails on
+  empty test selections. The hub persists exit code, duration, SHA, command
+  digest and output digest. It cannot infer test coverage from exit code alone.
+- A publication gate uses the same exact commit for build/test, independent
+  review, remote branch and checks. Recheck on GitHub before merge. Changed
+  revisions invalidate evidence. Never apply approvals from a previous head.
+- Independent model review is an additional signal. Maintain required human
+  reviewers and protected branches for sensitive releases.
+- Backup restores suspend dispatch, bot queues, merges and schedules until a
+  trusted operator reviews the state and reactivates offline.
