@@ -16,9 +16,9 @@ function Chat({ session }: { session: Session }) {
   const { t, date, term } = useLocale();
   const task = tasks.get(session.task_id);
   const agent = all.agents.find(a => a.session_id === session.id);
-  const sendable = canRun && agent?.role !== "reviewer" && !!task && (
+  const sendable = canRun && !!agent && !!task && (agent.role !== "reviewer" || task.kind === "review") && (
     task.status === "running" && session.status === "running" ||
-    task.status === "completed" && task.agent_count === 1 && !task.commit && agent?.read_only
+    task.status === "completed" && task.agent_count === 1 && !task.commit && agent.read_only
   );
   const { items, error, reload } = useList<Message>(
     resource("sessions", session.id, "messages"),

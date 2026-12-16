@@ -465,3 +465,30 @@ test("masked test argv survives project edits and requires deliberate replacemen
   expect(seen[1].body).toEqual({ test: ["make", "test"] });
   expect(errors).toEqual([]);
 });
+
+test("standalone reviews accept follow-ups while independent verdicts stay isolated", async ({ page }) => {
+  const { button, seen, errors, state, invalidate } = await open(page, "sessions/s1");
+  const input = page.getByLabel("Message", { exact: true });
+  await expect(input).toBeVisible();
+  state.sessions[0].role = "reviewer";
+  state.agents[0].role = "reviewer";
+  state.agents[0].read_only = true;
+  invalidate();
+  await expect(page.locator(".chat-hint")).toBeVisible();
+  await expect(input).toHaveCount(0);
+  state.tasks[0].kind = "review";
+  state.tasks[0].agent_count = 1;
+  invalidate();
+  await expect(input).toBeVisible();
+  state.tasks[0].status = "completed";
+  state.sessions[0].status = "completed";
+  state.agents[0].status = "completed";
+  invalidate();
+  await expect(button("Request state")).toHaveCount(0);
+  await expect(page.locator(".chat-hint")).toHaveCount(0);
+  await input.fill("Which tests cover the change?");
+  await button("Send").click();
+  await expect(input).toHaveValue("");
+  expect(seen.map(x => x.path)).toEqual(["sessions/s1/message"]);
+  expect(errors).toEqual([]);
+});
