@@ -68,3 +68,10 @@
     unsuccessful native retry can accompany a completed prompt. Without
     a subsequent recovery, surface the failure before any worker commit.
     Preserve explicit provider errors and their retry policy.
+18. Keep OMP's `--no-tools` restrictions for questions and review. These
+    sessions cannot load an extension. Check the append cursor with the
+    official RPC before input, then read new auxiliary charges at compaction
+    end. A durable entry ID can reduce the initial response size. When the
+    serial command queue stops mid-summary, read only a bounded tail of
+    the same worker session after process exit. Require the recorded cursor
+    and retain uncertainty. Never alter the native journal.

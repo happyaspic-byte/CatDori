@@ -105,6 +105,25 @@ that sees OMP's separate journal entries. Four empty replies in a row
 must fail. After a tool writes a file, that failure must leave the change
 available for inspection, the Git head unchanged and the test command unrun.
 
+### Check read-only compaction
+
+```sh
+go test -mod=readonly -race -v -count=1 \
+  -run '^Test(CompactionCursor|CompactionInterruptedBatch|CompactionIncomplete|InterruptedCompactionJournal)$' ./internal/omp
+CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
+  go test -mod=readonly -race -v -count=1 -p 1 \
+  -run '^Test(RealOMP(ReadOnly|Compaction|ReadOnlyCompaction|InterruptedCompaction)|CompiledReadOnlyCompactionBudget)$' \
+  ./internal/omp ./tests/e2e
+```
+
+Use a fresh build. A question can use only `read`, `grep` and `glob`.
+Check that a profile extension never runs. Compare normal compaction with
+a retry followed by compaction. Each model charge must count once, and a
+later turn must report only its own costs. Cancel during the second summary.
+The first summary and the reply should survive with the total marked unknown.
+The compiled test holds the follow-up reply until `session compact` is queued,
+then restarts the hub and checks that an unaffordable job makes no model call.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -198,6 +217,12 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 예상 비용 0.00092달러인 작업을 한 번 실행합니다. 파일을 쓴 뒤 빈 응답이
 네 번 이어지면 작업은 실패하고, 워커의 커밋과 후속 테스트는 실행되지
 않아야 합니다. 파일은 직접 확인할 수 있도록 작업 경로에 남습니다.
+
+[읽기 전용 압축 검사](#check-read-only-compaction)는 읽기 도구와 확장 제한을
+확인하고, 일반 대화와 빈 응답 재시도 후의 압축 비용을 대조합니다. 두 번째
+요약 중에 중단하면 첫 요약과 답변의 사용량이 보존되고 총액은 미확인으로
+남아야 합니다. 실제 CLI에서 압축을 요청하고 허브를 재시작한 뒤 남은 예산을
+초과하는 후속 요청이 모델을 호출하기 전에 보류되는지도 확인합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

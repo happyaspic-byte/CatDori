@@ -158,3 +158,17 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
 - REVIEW · Check the new PR revision independently. Repeat the release
   checks on its integrated commit. See the release verification report
   for the final commits and results.
+
+## Read-only compaction and interrupted summaries
+
+- DONE · Reviewers withheld `6701dc7` after reproducing missing summary
+  costs in questions and reviews. The previous writable case passed.
+  An older `f048de0` soak also timed out awaiting worker admission while
+  several checks shared the host. See [the observations](docs/testing/results.ko.md#읽기-전용-대화의-압축).
+- VERIFIED · At `0316c3d` both OMP distributions reported 45 fixture tokens
+  after compaction and 75 with two empty replies. The compiled hub retained
+  five charges after restart and held the next over-budget estimate.
+  An interrupted summary preserved reported charges with the total marked
+  incomplete. [Reproduction](docs/testing/e2e.md#check-read-only-compaction).
+- REVIEW · Repeat on the final PR and main commits. Use the GitHub release
+  record to identify the reviewed revision, approvals and packaged binaries.

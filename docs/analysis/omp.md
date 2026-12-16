@@ -85,3 +85,24 @@
   복구 성공이나 새 최종 답변을 받지 못한 채 완료 신호만 오면 워커가
   커밋 전에 멈춘다. [회귀 시험](../testing/e2e.md#check-empty-responses)과
   [측정 결과](../testing/results.ko.md#빈-응답과-예산)를 함께 확인한다.
+
+## 읽기 전용 압축 비용
+
+- `main.ts`에서 `--no-tools`는 지정한 도구만 허용하고 확장 탐색을 끈다.
+  `cli/args.ts`는 이 옵션과 `--trusted-extension`의 조합도 거절한다.
+  읽기 전용 질문과 검토에 기존 관찰 확장을 추가할 수 없는 이유다.
+- `modes/rpc/rpc-compat.ts`의 `selectRpcEntries`와 저장소 루트의
+  `sdk/go/omp-rpc/wire.go`에서 `get_entries`의 순서와 `since`를 확인했다.
+  편집 중인 분기의 끝인 `leafId`와 마지막으로 추가된 항목의 ID가 다를
+  수 있다. 입력 전에 마지막 항목을 확인하고 수동 또는 자동 압축 종료
+  신호를 받으면 그 뒤에 기록된 보조 호출의 사용량을 읽는다.
+- `session/session-stats.ts`의 `forEachActiveModelUsage`는 최신 압축과
+  초기화 경계의 영향을 받는다. 변경 전 읽기 전용 경로에서는 이전 대화가
+  제외되면서 이번 요약의 비용 일부가 통계 차이에서 사라졌다.
+- `modes/rpc/rpc-mode.ts`의 입력 처리기는 수동 압축과 기록 조회를
+  직렬로 실행한다. 두 번째 요약 도중 프로세스가 종료되면 첫 요약 비용은
+  저장돼 있어도 RPC로 회수하지 못할 수 있다. CatDori는 이때만 종료된
+  워커의 같은 세션에서 확정된 기준 항목 뒤의 기록을 복구한다. 세션
+  저장소 형식은 `session/session-manager.ts`와 `session/session-entries.ts`를
+  대조했다. [실측 및 한계](../testing/results.ko.md#읽기-전용-대화의-압축)를
+  참조한다.

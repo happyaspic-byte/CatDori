@@ -134,3 +134,14 @@ against the binary from the revision under review. Use an edit for the
 budget test. Read-only questions do not load the observer. Check that
 `retry_exhausted` leaves a prior write uncommitted. Inspect the session,
 working tree and charges before manually repeating any tool action.
+
+## Read-only compaction
+
+From `0316c3d`, [check summary costs](docs/testing/e2e.md#check-read-only-compaction)
+with the restricted tool set. A normal edit and the read-only case take
+different observation paths. Confirm both the next budget hold and the
+ability to run a smaller task after a successful retry. Keep separate
+one-hour runs for the exact proposed and integrated revisions. A queue
+waiting for host capacity can outlast the fixture's three-minute timeout.
+Preserve host admission limits and avoid saturating this shared host during
+the sustained run. Refer to the release report for later verification.

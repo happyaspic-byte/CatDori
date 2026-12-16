@@ -186,6 +186,15 @@ catdori usage
   gateway model. These can incur charges beyond session statistics. The OMP
   cost limit stops subsequent calls once the session cap is reached. A single
   request can exceed the remaining budget. Reconcile charges with the provider.
+- Read-only questions and reviews keep their restricted tools during
+  compaction. CatDori reads summary charges with OMP's `get_entries`.
+  For a resumed session it can use an ID from the last 64 KiB of the
+  worker's private file. OMP confirms the starting point before input.
+  If compaction is interrupted, the worker can recover complete charges
+  after that ID from the final 8 MiB of the same file after OMP exits.
+  A lost cursor, a response beyond the 64 MiB RPC limit or an incomplete
+  summary can leave the total uncertain. Check provider usage before
+  allocating the remaining budget. The worker never edits that file.
 - On cancellation, the worker still collects usage reported during OMP
   shutdown. Late answers, tool events and workflow notices are ignored.
   The hub compares its journal with the final total before adding missing
@@ -347,6 +356,14 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
   상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
   초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+- 읽기 전용 질문과 검토는 압축 중에도 도구 제한을 유지한다. OMP의
+  `get_entries`로 요약 비용을 조회한다. 재개 시에는 워커 전용 세션
+  파일의 마지막 64 KiB에서 가져온 ID를 활용할 수 있다. 입력 전에 OMP와
+  기준 위치를 대조한다. 압축이 중단되면 OMP 종료 후 같은 파일의 마지막
+  8 MiB에서 기준 항목 뒤에 저장된 비용만 복구할 수 있다. 기준 항목이
+  사라지거나 RPC 응답이 64 MiB를 넘거나 요약이 끝나지 않으면 총액이
+  미확인으로 남을 수 있다. 남은 예산을 배정하기 전에 공급자 사용량과
+  대조한다. 워커는 OMP 기록 파일을 편집하지 않는다.
 - 취소 후에도 OMP가 종료 중에 보낸 사용량은 기록한다. 늦게 도착한 답변,
   도구 이벤트, 워크플로 공지는 반영하지 않는다. 허브는 이미 기록한 사용량과
   최종 합계를 대조한다. 종료 영수증에는 모델 식별자가 512바이트 이하인
