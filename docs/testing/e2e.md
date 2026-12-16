@@ -86,6 +86,25 @@ test uses a scripted peer. Its statistics include both messages before the
 second model's usage arrives at EOF. Expect two 2-token rows, a total of
 $0.50 after replay, and no additional work admitted under a $0.50 daily limit.
 
+### Check empty responses
+
+```sh
+go test -mod=readonly -race -count=1 -v \
+  -run '^Test(FailedNativeRetryOutcome|ExhaustedRetryKeepsCharges)$' ./internal/omp ./internal/hub
+CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
+  go test -mod=readonly -race -p 1 -count=1 -v \
+  -run '^Test(RealOMPEmptyRetries|RealWorkerExhaustedRetry|CompiledEmptyRetryBudget)$' \
+  ./internal/omp ./internal/worker ./tests/e2e
+```
+
+Use the binary built above. The local provider returns two empty replies
+and a successful one. Expect 45 tokens across three calls and 15 new tokens
+on the next turn. After a hub restart, a $0.00092 estimate fits within a
+$0.001 daily budget with $0.00006 spent. The edit task loads the observer
+that sees OMP's separate journal entries. Four empty replies in a row
+must fail. After a tool writes a file, that failure must leave the change
+available for inspection, the Git head unchanged and the test command unrun.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -172,6 +191,13 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 모의 워커 검사에서는 세션 통계에 이미 포함된 두 번째 모델의 응답을 늦게
 전달합니다. 두 모델의 기록이 각각 한 건이어야 하며 결과를 다시 전송해도
 사용량과 예산 계산이 유지돼야 합니다.
+
+[빈 응답 검사](#check-empty-responses)에서는 OMP 기록을 관찰하는 편집 작업을
+사용합니다. 모의 공급자가 빈 응답 두 개와 정상 응답 하나를 보낼 때 허브를
+재시작해도 45토큰과 0.00006달러를 유지해야 합니다. 일일 한도 0.001달러에서
+예상 비용 0.00092달러인 작업을 한 번 실행합니다. 파일을 쓴 뒤 빈 응답이
+네 번 이어지면 작업은 실패하고, 워커의 커밋과 후속 테스트는 실행되지
+않아야 합니다. 파일은 직접 확인할 수 있도록 작업 경로에 남습니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

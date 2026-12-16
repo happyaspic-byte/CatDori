@@ -145,3 +145,16 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   See [reproduction and scope](docs/testing/results.ko.md#취소-직전의-사용량).
 - REVIEW · Bind new reviews, build and full tests to the updated head.
   Repeat on the integrated default branch before publishing.
+
+## Empty responses and budget recovery
+
+- DONE · [CI](https://github.com/happyaspic-byte/CatDori/actions/runs/49818939964)
+  passed at `f048de0`. Independent review then found duplicate metering and
+  a successful exit after OMP exhausted retries. We withheld that revision.
+- VERIFIED · `3a26207` passed the [focused checks](docs/testing/e2e.md#check-empty-responses)
+  with real OMP and a loopback provider. Three calls produced three charges
+  after a hub restart. A failed response after a file write left the file
+  uncommitted. See the [observations](docs/testing/results.ko.md#빈-응답과-예산).
+- REVIEW · Check the new PR revision independently. Repeat the release
+  checks on its integrated commit. See the release verification report
+  for the final commits and results.

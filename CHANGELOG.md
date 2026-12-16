@@ -30,6 +30,9 @@
   metering gaps without charging the same interval twice. Pending replies
   at cancellation count toward model usage and the next budget decision.
   Late text, approvals and workflow notices cannot change the closed turn.
+- Count each billed empty reply once across native retries. If OMP
+  exhausts recovery, the worker retains any edits for inspection and stops
+  before committing or starting the project's tests.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

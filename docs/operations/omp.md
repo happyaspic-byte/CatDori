@@ -194,6 +194,13 @@ catdori usage
   the hub attributes only the remaining total to the session's final model.
   In that case model-level attribution may be approximate. A process killed
   before it reports usage may leave additional charges with the provider.
+- Empty responses can consume budget. OMP may retry within a single
+  worker attempt. CatDori counts each reported call once, even if OMP
+  moves it to a `discarded-turn` journal entry. On `retry_exhausted`, the
+  worker stops before committing or running project tests. An earlier
+  tool action can still have changed files. Check the session, review
+  `git status` and the changes in the worker's working tree, and compare
+  provider usage before deciding whether to run `catdori task retry ID`.
 - Hub retries count worker attempts. OMP can also retry a turn and its
   provider transport can retry individual requests. In local tests of OMP
   19.7.0's OpenAI-compatible chat transport, a persistent HTTP 429 or 503
@@ -347,6 +354,12 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   남은 차액만 세션의 마지막 모델에 반영하므로 모델별 금액은 근사치일 수
   있다. 사용량을 보고하기 전에 프로세스가 강제 종료되면 공급자에만
   추가 비용이 기록될 수 있다.
+- 빈 응답에도 비용이 들 수 있다. 워커가 한 번 실행되는 동안 OMP가 여러 번
+  요청할 수 있다. OMP가 응답 기록을 `discarded-turn`으로 옮겨도 보고된
+  호출당 한 번만 집계한다. `retry_exhausted`가 발생하면 워커는 커밋과
+  프로젝트 테스트 전에 멈춘다. 앞서 도구가 파일을 변경했을 수 있으므로
+  세션과 워커 작업 경로의 `git status` 및 변경 내용을 점검하고 공급자
+  사용량을 대조한 뒤 `catdori task retry ID` 실행 여부를 결정한다.
 - 허브는 워커 실행 단위로 재시도 횟수를 센다. OMP는 턴을, 공급자 전송
   계층은 개별 요청을 추가로 재시도할 수 있다. OMP 19.7.0의 OpenAI 호환
   채팅 전송을 로컬에서 시험했을 때 `retry.enabled`를 `false`로 설정해도

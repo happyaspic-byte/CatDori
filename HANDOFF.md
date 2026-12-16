@@ -124,3 +124,13 @@ reported costs without projecting late content. Reconcile session statistics
 after reading the remaining frames. Verify that two models each contribute a
 single charge and the same terminal receipt cannot consume more budget.
 Use the final release record for approvals and tests after this checkpoint.
+
+## Empty replies
+
+The next review of PR #3 at `f048de0` found that the native journal can
+represent a previously billed reply as `discarded-turn`. From `3a26207`,
+run [the empty response checks](docs/testing/e2e.md#check-empty-responses)
+against the binary from the revision under review. Use an edit for the
+budget test. Read-only questions do not load the observer. Check that
+`retry_exhausted` leaves a prior write uncommitted. Inspect the session,
+working tree and charges before manually repeating any tool action.

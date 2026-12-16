@@ -68,3 +68,20 @@
   `disposeAndExit`는 종료 시점에도 저장 오류를 통지한다. CatDori는 입력을
   닫은 뒤에도 SDK가 전달하는 프레임과 종료 결과를 확인한다. 저장 실패는
   제공자의 일시 오류와 겹쳐도 자동 재호출하지 않는다.
+
+## 빈 응답을 복구할 때의 사용량과 완료 상태
+
+- `session/turn-recovery.ts`의 `#handleEmptyAssistantStop`과
+  `#dropAssistantTurnDurably`는 비어 있는 응답을 대화에서 제거하고 복구를
+  시도한다. `session/session-manager.ts`의 `discardEntryDurably`는 해당
+  호출의 사용량을 `purpose=discarded-turn`인 `model_usage` 항목에 보존한다.
+  앞서 받은 `message_end`와 이 항목의 ID와 시각은 다를 수 있다.
+- `modes/rpc/rpc-prompt-results.ts`의 `runOutcome`은 마지막 응답의
+  종료 사유가 `stop`이면 완료를 보고할 수 있다. 실제 OMP 19.7.0에서
+  `auto_retry_end`의 `success=false` 이후 `prompt_result`가
+  `completed`인 순서를 확인했다.
+- CatDori는 원래 응답의 사용량을 보존하고, 기록을 옮긴 항목만 제외한다.
+  같은 금액의 다른 호출과 압축 비용은 각각 집계한다. 재시도가 실패한 뒤
+  복구 성공이나 새 최종 답변을 받지 못한 채 완료 신호만 오면 워커가
+  커밋 전에 멈춘다. [회귀 시험](../testing/e2e.md#check-empty-responses)과
+  [측정 결과](../testing/results.ko.md#빈-응답과-예산)를 함께 확인한다.

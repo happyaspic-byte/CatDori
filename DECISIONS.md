@@ -62,3 +62,9 @@
     identities during shutdown. The hub restores model detail only when
     journaled and pending charges sum to the worker's terminal totals.
     This covers a lost journal acknowledgement and keeps replay idempotent.
+17. Count the original RPC usage for a discarded assistant reply. OMP
+    journals that same call again under `discarded-turn`. Keep distinct
+    charges with equal values, including actual compaction calls. An
+    unsuccessful native retry can accompany a completed prompt. Without
+    a subsequent recovery, surface the failure before any worker commit.
+    Preserve explicit provider errors and their retry policy.
