@@ -134,16 +134,22 @@ func (t *turn) compactionUsage(entries rpc.SessionEntries, err error) error {
 	return first
 }
 
+type chargeKey struct{ session, id string }
+
 // One native entry can arrive via the observer, get_entries and the
-// local session after exit. Only the ID is unique within this session.
+// local session after exit. The ID is unique only within one session.
 func (t *turn) addJournalCharge(id string, charge ModelUsage) error {
+	return t.addSessionCharge(chargeKey{id: id}, charge)
+}
+
+func (t *turn) addSessionCharge(key chargeKey, charge ModelUsage) error {
 	if t.charges == nil {
-		t.charges = make(map[string]struct{})
+		t.charges = make(map[chargeKey]struct{})
 	}
-	if _, seen := t.charges[id]; seen {
+	if _, seen := t.charges[key]; seen {
 		return nil
 	}
-	t.charges[id] = struct{}{}
+	t.charges[key] = struct{}{}
 	return t.addUsage(charge.Model, "", charge.Usage)
 }
 

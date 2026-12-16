@@ -3,63 +3,87 @@ package omp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// Read only a bounded tail of the worker's regular session file. Validate
-// both its location and the native header before examining any entry.
-func scanJournal(r Request, s State, limit int, fromStart bool, visit func(id, kind string, line []byte) bool) (complete bool) {
-	if s.SessionID != sessionID(r.SessionID) ||
-		filepath.Dir(s.SessionFile) != filepath.Clean(r.SessionDir) ||
-		!strings.HasSuffix(s.SessionFile, "_"+s.SessionID+".jsonl") {
-		return
-	}
-	root, err := os.OpenRoot(r.SessionDir)
-	if err != nil {
-		return
-	}
-	defer root.Close()
-	name := filepath.Base(s.SessionFile)
+func ownSession(r Request, s State) bool {
+	return s.SessionID == sessionID(r.SessionID) &&
+		filepath.Dir(s.SessionFile) == filepath.Clean(r.SessionDir) &&
+		strings.HasSuffix(s.SessionFile, "_"+s.SessionID+".jsonl")
+}
+
+func openRegular(root *os.Root, name string) (*os.File, os.FileInfo) {
 	info, err := root.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return
+		return nil, nil
 	}
 	file, err := root.Open(name)
 	if err != nil {
-		return
+		return nil, nil
 	}
-	defer file.Close()
 	st, err := file.Stat()
 	if err != nil || !os.SameFile(info, st) {
-		return
+		file.Close()
+		return nil, nil
 	}
+	return file, st
+}
 
+type journalHeader struct{ Type, ID, ParentSession, ForkTrigger string }
+
+func sessionHeader(file *os.File) journalHeader {
 	// Current OMP files may have a title record before the session header.
-	var header struct{ Type, ID string }
-	decoder := json.NewDecoder(io.LimitReader(file, 64<<10))
+	var header journalHeader
+	decoder := json.NewDecoder(io.NewSectionReader(file, 0, 64<<10))
 	if decoder.Decode(&header) != nil {
-		return
+		return journalHeader{}
 	}
 	if header.Type == "title" {
-		header.ID = ""
+		header = journalHeader{}
 		if decoder.Decode(&header) != nil {
-			return
+			return journalHeader{}
 		}
 	}
-	if header.Type != "session" || header.ID != s.SessionID {
-		return
+	if header.Type != "session" {
+		return journalHeader{}
 	}
+	return header
+}
 
+// Read only a bounded tail of the worker's regular session file. Validate
+// both its location and the native header before examining any entry.
+func scanJournal(r Request, s State, limit int, fromStart bool, visit func(id, kind string, line []byte) bool) bool {
+	if !ownSession(r, s) {
+		return false
+	}
+	root, err := os.OpenRoot(r.SessionDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	file, st := openRegular(root, filepath.Base(s.SessionFile))
+	if file == nil {
+		return false
+	}
+	defer file.Close()
+	if sessionHeader(file).ID != s.SessionID {
+		return false
+	}
 	start := max(int64(0), st.Size()-int64(limit))
 	if fromStart && start != 0 {
 		return false
 	}
-	rows := bufio.NewScanner(io.NewSectionReader(file, start, int64(limit)))
+	return scanEntries(io.NewSectionReader(file, start, int64(limit)), limit, start != 0, visit)
+}
+
+func scanEntries(r io.Reader, limit int, skipFirst bool, visit func(id, kind string, line []byte) bool) (complete bool) {
+	rows := bufio.NewScanner(r)
 	rows.Buffer(make([]byte, 64<<10), limit)
-	if start != 0 {
+	if skipFirst {
 		// The section may start inside a record.
 		rows.Scan()
 	}
@@ -102,7 +126,7 @@ func (t *turn) finishJournal(r Request, interrupted bool) error {
 		return nil
 	}
 	before := len(t.charges)
-	err := t.recoverCompaction(r)
+	err := errors.Join(t.recoverCompaction(r), t.settleChildren(r))
 	// Completed auxiliary calls cannot tell us the cost of an interrupted
 	// foreground request. Already accounted, completed batches stay final.
 	auxiliaryOnly := len(t.charges) > 0 && !t.mainMetered
@@ -133,15 +157,7 @@ func (t *turn) recoverCompaction(r Request) error {
 		if kind != "model_usage" {
 			return true
 		}
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(line, &fields) != nil {
-			return false
-		}
-		if charge, ok := journalCharge(fields); !ok {
-			c.pending = true
-		} else if charge.Model != "" {
-			failure = t.addJournalCharge(id, charge)
-		}
+		failure = t.savedCharge(chargeKey{id: id}, line)
 		return failure == nil
 	}
 	// Most turns fit within the short tail. Expand only if the confirmed
@@ -157,4 +173,21 @@ func (t *turn) recoverCompaction(r Request) error {
 		c.pending = true
 	}
 	return failure
+}
+
+func (t *turn) savedCharge(key chargeKey, line []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(line, &fields) != nil {
+		t.journal.pending = true
+		return nil
+	}
+	charge, ok := journalCharge(fields)
+	if !ok {
+		t.journal.pending = true
+		return nil
+	}
+	if charge.Model == "" {
+		return nil
+	}
+	return t.addSessionCharge(key, charge)
 }

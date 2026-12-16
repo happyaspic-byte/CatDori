@@ -78,6 +78,7 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		}
 		return t.emit(Event{Kind: "tool_end", ID: f.ToolCallID, Tool: f.ToolName, Text: status})
 	case rpc.SubagentLifecycleEvent:
+		t.followChild(f.Payload)
 		return t.emit(Event{Kind: "agent", ID: f.Payload.ID, Agent: f.Payload.Agent, Text: string(f.Payload.Status)})
 	case rpc.SubagentEvent:
 		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
@@ -179,6 +180,8 @@ func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 	case rpc.MessageEndEvent:
 		_, err := t.meterMessage(f, "")
 		return err
+	case rpc.SubagentLifecycleEvent:
+		t.followChild(f.Payload)
 	case rpc.SubagentEvent:
 		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
 			_, err := t.meterMessage(m, f.Payload.ID)

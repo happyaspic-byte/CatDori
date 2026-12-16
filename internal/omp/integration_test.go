@@ -390,6 +390,83 @@ func TestRealOMPSubagent(t *testing.T) {
 	}
 }
 
+func TestRealOMPChildSummaries(t *testing.T) {
+	requireRealOMP(t)
+	for _, mode := range []string{"nested", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r := realOMP(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			r.Prompt, r.MaxAgents, r.ApprovalMode = "Delegate one research task.", 3, "always-ask"
+			depth := 2
+			var pending func() omptest.Reply
+			if mode == "cancel" {
+				depth = 1
+				pending = func() omptest.Reply {
+					// Interrupt only after OMP has committed both summaries.
+					tick := time.NewTicker(25 * time.Millisecond)
+					defer tick.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return omptest.Reply{Status: 400}
+						case <-tick.C:
+							files, _ := filepath.Glob(filepath.Join(r.SessionDir, "*", "leaf.jsonl"))
+							if len(files) == 1 {
+								data, _ := os.ReadFile(files[0])
+								if bytes.Count(data, []byte(`"purpose":"compaction:soft"`)) == 2 {
+									cancel()
+									return omptest.Reply{Text: "never sent", Delay: time.Minute}
+								}
+							}
+						}
+					}
+				}
+			}
+			mock := omptest.ChildSummaries(t, r.Dir, depth, pending)
+			inbox := make(chan Control, 8)
+			var streamed int64
+			var late, starts int
+			res, err := Run(ctx, r, func(e Event) error {
+				if ctx.Err() != nil {
+					late++
+				}
+				switch e.Kind {
+				case "approval":
+					inbox <- Control{Kind: "answer", ID: e.ID, Approved: true}
+				case "agent":
+					if e.Text == "started" {
+						starts++
+					}
+				case "usage":
+					streamed += e.Usage.Total
+				}
+				return nil
+			}, inbox)
+			complete := mock.Count()
+			interrupted := mode == "cancel"
+			if interrupted {
+				complete--
+			}
+			u := res.Usage
+			// On cancellation even a completed child reply can still be
+			// queued for terminal delivery alongside the two summaries.
+			var terminal int64
+			for _, charge := range res.Unstreamed {
+				if charge.Model == omptest.Model {
+					terminal += charge.Usage.Total
+				}
+			}
+			t.Logf("depth=%d calls=%d streamed=%d confirmed=%d cost=%.5f known=%t late=%d", depth, mock.Count(), streamed, u.Total, u.CostUSD, u.CostKnown, late)
+			if starts != depth || late != 0 || interrupted && !errors.Is(err, context.Canceled) || !interrupted && err != nil ||
+				u.Total != complete*15 || terminal < 30 || u.Total != streamed+terminal || u.CostKnown == interrupted || u.TokensMissing != interrupted ||
+				math.Abs(u.CostUSD-float64(complete)*.00002) > 1e-12 {
+				t.Fatalf("unexpected charge, starts=%d usage=%+v err=%v", starts, u, err)
+			}
+		})
+	}
+}
+
 func TestRealOMPLiveModel(t *testing.T) {
 	ctx, r := realOMP(t)
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {

@@ -87,11 +87,15 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 	if t.journal != nil && t.journal.pending && !t.result.Usage.TokensMissing {
 		// No trustworthy final boundary for this compaction. Retain
 		// measured amounts while marking the final cost incomplete.
-		err = errors.Join(err, t.addUsage("", "", Usage{TokensMissing: true}))
+		if e := t.addUsage("", "", Usage{TokensMissing: true}); e != nil {
+			err = errors.Join(err, e)
+		}
 	}
 	if t.window != nil {
 		// Only supplement what is still missing after the final frames.
-		err = errors.Join(err, t.reconcileUsage(t.window.before, t.window.after))
+		if e := t.reconcileUsage(t.window.before, t.window.after); e != nil {
+			err = errors.Join(err, e)
+		}
 	}
 	err = t.result.finish(err, shutdownErr)
 	return t.result, err
@@ -191,7 +195,8 @@ type turn struct {
 	inbox                          <-chan Control
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
-	charges                        map[string]struct{}
+	charges                        map[chargeKey]struct{}
+	children                       *childJournals
 	mainMetered                    bool
 	window                         *usageWindow
 	journal                        *compactionCursor
@@ -264,6 +269,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if err = t.snapshot(ctx, "ready"); err != nil {
 		return err
+	}
+	if !r.ReadOnly {
+		t.children = childBaseline(r, t.result.State)
 	}
 	if err = ctx.Err(); err != nil {
 		return err

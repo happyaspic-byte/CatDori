@@ -142,6 +142,31 @@ func TestCompiledBackgroundBudget(t *testing.T) {
 	s.checkSummaryBudget("background", provider, p.ID, task.ID, done.Sessions[0].ID, done)
 }
 
+func TestCompiledChildBudget(t *testing.T) {
+	bin, dir := binary(t), temp(t)
+	provider := omptest.ChildSummaries(t, dir, 1, nil)
+	s := launch(t, bin)
+	var p hub.Project
+	s.call("POST", "projects", map[string]any{"name": "child", "path": dir}, &p, "")
+	s.call("PATCH", "settings", map[string]any{"approval_mode": "always-ask", "max_agents": 2}, nil, "")
+	var task hub.Task
+	s.call("POST", "tasks", request(p.ID, "edit", "Delegate one task using a native subagent."), &task, "")
+	approved := map[string]bool{}
+	done := s.await("native task and its summaries", func(v hub.Snapshot) bool {
+		for _, a := range v.Approvals {
+			if a.TaskID == task.ID && a.Kind == "approval" && a.Status == "pending" && !approved[a.ID] {
+				approved[a.ID] = true
+				s.call("POST", "approvals/"+a.ID+"/approve", nil, nil, "")
+			}
+		}
+		return len(v.Tasks) == 1 && v.Tasks[0].Status == hub.Completed
+	})
+	if len(done.Sessions) != 1 || len(approved) == 0 || done.Tasks[0].Attempts != 1 || provider.Count() < 6 {
+		t.Fatalf("unexpected native task result, approvals=%d calls=%d", len(approved), provider.Count())
+	}
+	s.checkSummaryBudget("child", provider, p.ID, task.ID, done.Sessions[0].ID, done)
+}
+
 func (s *service) checkSummaryBudget(label string, provider *omptest.Server, projectID, taskID, sid string, done hub.Snapshot) {
 	t := s.t
 	t.Helper()
