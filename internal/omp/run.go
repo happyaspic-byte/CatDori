@@ -75,7 +75,7 @@ func prompt(r Request) (rpc.PromptCommand, error) {
 		return cmd, errors.New("invalid OMP resource limits")
 	}
 	switch r.ApprovalMode {
-	case "", "write", "always-ask", "always-ask-cached", "yolo":
+	case "", "write", "always-ask":
 	default:
 		return cmd, errors.New("invalid OMP approval mode")
 	}
@@ -157,7 +157,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 		return errors.New("OMP session still has work in flight")
 	}
 	if state.Model == nil {
-		return errors.New("no OMP model available, check the worker's provider configuration")
+		return ErrNoModel
 	}
 	actual := state.Model.Provider + "/" + state.Model.ID
 	if strings.Contains(r.Model, "/") && actual != r.Model {
@@ -323,9 +323,49 @@ func (t *turn) snapshot(ctx context.Context, kind string) error {
 	return t.emit(Event{Kind: kind, PID: t.pid, Model: next.Model, State: &next})
 }
 
+// Validate performs the same syntactic checks at dispatch and at runtime.
+// The live OMP session owns model availability and pending dialog identities.
+func (c Control) Validate() error {
+	switch c.Kind {
+	case "state", "compact", "cancel":
+	case "answer":
+		if strings.TrimSpace(c.ID) == "" {
+			return errors.New("answer requires dialog ID")
+		}
+		if len(c.Text) > 64<<10 {
+			return errors.New("dialog answer exceeds 64 KiB")
+		}
+	case "model":
+		if !validThinking(c.Thinking) || !validModel(c.Model) {
+			return errors.New("invalid model or thinking selector")
+		}
+		if c.Model == "" && c.Thinking == "" {
+			return errors.New("missing model or thinking selector")
+		}
+		if c.Model != "" {
+			provider, id, ok := strings.Cut(c.Model, "/")
+			if !ok || provider == "" || id == "" || strings.HasPrefix(provider, "@") {
+				return errors.New("live OMP model changes require provider/id")
+			}
+		}
+	case "steer":
+		if !ordinaryInput(c.Text) {
+			return errors.New("invalid steering message")
+		}
+	default:
+		return errors.New("unsupported control")
+	}
+	return nil
+}
+
 func (t *turn) control(ctx context.Context, c Control) error {
+	if err := c.Validate(); err != nil {
+		return t.emit(Event{Kind: "error", Text: "OMP control rejected: " + err.Error()})
+	}
 	var err error
 	switch c.Kind {
+	case "cancel":
+		return context.Canceled
 	case "answer":
 		return t.respond(c)
 	case "state":
@@ -333,19 +373,13 @@ func (t *turn) control(ctx context.Context, c Control) error {
 	case "model":
 		err = t.setModel(ctx, c.Model, c.Thinking)
 	case "steer":
-		if !ordinaryInput(c.Text) {
-			err = errors.New("invalid steering message")
-		} else {
-			err = t.Steer(ctx, rpc.SteerCommand{Message: c.Text})
-		}
+		err = t.Steer(ctx, rpc.SteerCommand{Message: c.Text})
 	case "compact":
 		if !t.compactRequested {
 			t.compactRequested = true
 			return t.emit(Event{Kind: "notice", Text: "OMP compact queued for end of turn"})
 		}
 		return nil
-	default:
-		err = errors.New("unsupported control")
 	}
 	if err != nil {
 		return t.emit(Event{Kind: "error", Text: redact.Text("OMP control rejected: " + err.Error())})
@@ -354,23 +388,14 @@ func (t *turn) control(ctx context.Context, c Control) error {
 }
 
 func (t *turn) setModel(ctx context.Context, model, thinking string) error {
-	if !validThinking(thinking) || !validModel(model) {
-		return errors.New("invalid model or thinking selector")
-	}
 	if model != "" {
-		provider, id, ok := strings.Cut(model, "/")
-		if !ok || provider == "" || id == "" {
-			return errors.New("live OMP model changes require provider/id")
-		}
+		provider, id, _ := strings.Cut(model, "/")
 		cmd := rpc.SetModelCommand{Provider: provider, ModelID: id}
 		if thinking != "" {
 			cmd.ThinkingLevel = rpc.Ptr(rpc.ConfiguredThinkingLevel(thinking))
 		}
 		_, err := t.SetModel(ctx, cmd)
 		return err
-	}
-	if thinking == "" {
-		return errors.New("missing model or thinking selector")
 	}
 	return t.SetThinkingLevel(ctx, rpc.SetThinkingLevelCommand{Level: rpc.ConfiguredThinkingLevel(thinking)})
 }

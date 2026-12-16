@@ -334,22 +334,22 @@ func (b *Bridge) Notify(ctx context.Context, n Notice) error {
 	if n.Key == "" {
 		n.Key = digest(n.TaskID, n.ApprovalID, n.Text)
 	}
-	n.Text = b.clean(n.Text)
-	if n.Kind != "question" {
-		n.Options = nil
-	}
-	// Rewriting a choice could select a different operation. Keep sensitive
-	// choices off the wire instead of changing the submitted answer.
-	for _, o := range n.Options {
-		if o == "" || len(o) > 1024 || b.clean(o) != o {
-			n.Options = nil
-			n.Text += "\n" + b.local("Review choices in the dashboard.", "대시보드에서 선택지를 확인하세요.")
-			break
+	if n.Kind == "approval" || n.Kind == "question" {
+		// Discard incomplete content before encoding. A large prompt or
+		// choice set must not block the outbox with an oversized payload.
+		if !visibleDialog(n) || b.clean(n.Text) != n.Text {
+			n.Incomplete, n.Text, n.Options = true, "", nil
+		} else {
+			for _, option := range n.Options {
+				if b.clean(option) != option {
+					n.Incomplete, n.Text, n.Options = true, "", nil
+					break
+				}
+			}
 		}
-	}
-	if len(n.Options) > 20 {
+	} else {
+		n.Text = b.clean(n.Text)
 		n.Options = nil
-		n.Text += "\n" + b.local("Review choices in the dashboard.", "대시보드에서 선택지를 확인하세요.")
 	}
 	key := n.Key
 	n.Key = ""

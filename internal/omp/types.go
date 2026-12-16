@@ -105,7 +105,7 @@ type Event struct {
 // Control is submitted on the running process's inbox. For dialogs, use
 // kind=answer with Event.ID, Approved and optionally Text (exact select value
 // or free-form answer). A missing answer never consents. Other kinds are
-// steer (Text), model (provider/id and/or Thinking), state, compact.
+// steer (Text), model (provider/id and/or Thinking), state, compact, cancel.
 type Control struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id,omitempty"`

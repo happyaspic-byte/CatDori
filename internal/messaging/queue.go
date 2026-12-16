@@ -15,6 +15,8 @@ const (
 	maxTries   = 6
 )
 
+var errQueueFull = errors.New("messaging: delivery queue full")
+
 // The inbox and outbox journal provider IDs, not API requests. Terminal records
 // retain only deduplication metadata, never a credential, prompt or file.
 const schema = `
@@ -42,6 +44,9 @@ CREATE TABLE IF NOT EXISTS msg_choices (
 );
 CREATE TABLE IF NOT EXISTS msg_cursor (
  scope TEXT PRIMARY KEY, seq INTEGER NOT NULL, changed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS msg_cooldown (
+ account TEXT PRIMARY KEY, until_ms INTEGER NOT NULL
 );
 `
 
@@ -93,6 +98,9 @@ func (b *Bridge) prune(ctx context.Context) error {
 			return err
 		}
 	}
+	if _, err := b.db.ExecContext(ctx, "DELETE FROM msg_cooldown WHERE until_ms<=?", now.UnixMilli()); err != nil {
+		return err
+	}
 	_, err := b.db.ExecContext(ctx, "DELETE FROM msg_choices WHERE expires<=?", now.UnixMilli())
 	return err
 }
@@ -137,7 +145,7 @@ func (c *client) enqueue(ctx context.Context, exec executor, scope, key string, 
 			return err
 		}
 		if exists == 0 {
-			return errors.New("messaging: delivery queue full")
+			return errQueueFull
 		}
 	}
 	return nil
@@ -264,11 +272,22 @@ func (c *client) finish(ctx context.Context, s scope, p incoming, reply Reply) e
 		}
 	}
 	if result.Text != "" || len(file) > 0 {
-		raw, err := json.Marshal(result)
-		if err != nil {
-			return err
+		enqueueReply := func() error {
+			raw, err := json.Marshal(result)
+			if err != nil {
+				return err
+			}
+			return c.enqueue(ctx, tx, s.key, digest("receipt", p.Key), raw, file)
 		}
-		if err = c.enqueue(ctx, tx, s.key, digest("receipt", p.Key), raw, file); err != nil {
+		err = enqueueReply()
+		if errors.Is(err, errQueueFull) && len(file) > 0 {
+			// The text receipt fits in its reserved slot even if the file
+			// budget is exhausted. Finish this command without a stuck claim.
+			file, result.FileName = nil, ""
+			result.Text = c.local("File queue full. Request the artifact later.", "파일 전송 대기열이 가득 찼습니다. 잠시 후 결과물을 다시 요청하세요.")
+			err = enqueueReply()
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -284,21 +303,23 @@ func (c *client) transmit(ctx context.Context) (time.Duration, error) {
 	var tries int
 	var next int64
 	// One sender per provider keeps order across retries and rate limits.
-	err := c.db.QueryRowContext(ctx, `SELECT key,scope,body,file,tries,next_ms FROM msg_tx
-		WHERE service=? AND state='pending' ORDER BY rowid LIMIT 1`, c.service).Scan(&key, &scope, &raw, &file, &tries, &next)
+	account := digest(c.service, c.token)
+	err := c.db.QueryRowContext(ctx, `SELECT key,scope,body,file,tries,
+		max(next_ms,coalesce((SELECT until_ms FROM msg_cooldown WHERE account=?),0))
+		FROM msg_tx WHERE service=? AND state='pending' ORDER BY rowid LIMIT 1`, account, c.service).Scan(&key, &scope, &raw, &file, &tries, &next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return -1, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	if delay := time.Until(time.UnixMilli(next)); delay > 0 {
-		return delay, nil
-	}
 	var m outgoing
 	s, ok := c.scopes[scope]
 	if !ok || json.Unmarshal(raw, &m) != nil {
 		return 0, c.closeDelivery(ctx, key, "dropped")
+	}
+	if delay := time.Until(time.UnixMilli(next)); delay > 0 {
+		return delay, nil
 	}
 	claim, err := c.db.ExecContext(ctx, `UPDATE msg_tx SET state='active',tries=tries+1
 		WHERE key=? AND state='pending'`, key)
@@ -309,8 +330,20 @@ func (c *client) transmit(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	failure := c.deliver(ctx, s, key, m, file)
+	if failure == suppressed {
+		return 0, c.closeDelivery(ctx, key, "suppressed")
+	}
 	if failure != nil {
 		c.deliveryError(failure.Error())
+		if failure.after > 0 {
+			// A provider's delay still applies to the next item when this
+			// delivery has exhausted its retries, including across restarts.
+			if _, err := c.db.ExecContext(ctx, `INSERT INTO msg_cooldown (account,until_ms)
+				VALUES (?,?) ON CONFLICT(account) DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)`,
+				account, time.Now().Add(failure.after).UnixMilli()); err != nil {
+				return 0, err
+			}
+		}
 		if failure.retry && tries+1 < maxTries {
 			delay := max(failure.after, backoff(tries))
 			_, err = c.db.ExecContext(ctx, `UPDATE msg_tx SET state='pending',next_ms=? WHERE key=?`,

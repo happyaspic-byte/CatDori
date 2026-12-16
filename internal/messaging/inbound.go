@@ -28,6 +28,7 @@ type destination struct {
 type incoming struct {
 	Request
 	destination
+	ControlExpires int64 `json:",omitempty"`
 }
 
 func split(text string) (string, string) {
@@ -162,8 +163,12 @@ func (c *client) admit(ctx context.Context, e event) error {
 		// Never apply a backlogged stop or model change to a later run.
 		switch p.Action {
 		case "pause", "resume", "retry", "cancel", "model":
-			if !e.sent.IsZero() && time.Since(e.sent) > 5*time.Minute {
-				return nil
+			if !e.sent.IsZero() {
+				deadline := e.sent.Add(5 * time.Minute)
+				if !time.Now().Before(deadline) {
+					return nil
+				}
+				p.ControlExpires = deadline.UnixMilli()
 			}
 		}
 	} else if role != "admin" {
@@ -249,6 +254,11 @@ func readChoice(ctx context.Context, tx *sql.Tx, key, button string, p *incoming
 		} else if idx == 1 {
 			p.Action = "reject"
 		}
+	case "reject":
+		if idx != 0 || len(card.Values) != 1 {
+			return nil
+		}
+		p.Action = "reject"
 	case "question":
 		p.Action, p.Text = "answer", card.Values[idx]
 	default:
@@ -265,7 +275,10 @@ func (c *client) handle(ctx context.Context, s scope, p incoming, arrived int64)
 	}
 	switch p.Action {
 	case "pause", "resume", "retry", "cancel", "model":
-		if time.Since(time.UnixMilli(arrived)) > 5*time.Minute {
+		// Bound both time in the provider and time in our queue. A command
+		// that arrived just before expiry must not get five more minutes.
+		if time.Since(time.UnixMilli(arrived)) >= 5*time.Minute ||
+			(p.ControlExpires != 0 && time.Now().UnixMilli() >= p.ControlExpires) {
 			return Reply{Text: c.local("Command expired. Check the task before retrying.", "명령이 만료됐습니다. 작업 상태를 먼저 확인하세요.")}, nil
 		}
 	}

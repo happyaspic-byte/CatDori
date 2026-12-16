@@ -35,7 +35,9 @@ func TestProofIsolation(t *testing.T) {
 	}
 	message(marker, "")
 	message(marker, "")
-	message(rpc.CustomMessage{CustomType: "omp-super:directive", Content: rpc.MessageContent{String: rpc.Ptr("<omp-super-plan-pointer>ok</omp-super-plan-pointer>")}}, "")
+	message(rpc.CustomMessage{CustomType: "omp-super:directive",
+		Content: rpc.MessageContent{String: rpc.Ptr("<omp-super-plan-pointer>ok</omp-super-plan-pointer>")},
+	}, "")
 	if err := tr.dialog(rpc.NotifyUiRequest{Message: tr.prefix + body}); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,9 @@ func TestAssistantProjection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(*events) != 4 || len(tr.result.Workflows) != 0 || tr.result.Text != "visible workflowz api_key=[redacted]" || tr.result.Usage.Total != 30 || tr.result.Usage.Reasoning != 8 || !tr.result.Usage.CostKnown {
+	if len(*events) != 4 || len(tr.result.Workflows) != 0 ||
+		tr.result.Text != "visible workflowz api_key=[redacted]" || tr.result.Usage.Total != 30 ||
+		tr.result.Usage.Reasoning != 8 || !tr.result.Usage.CostKnown {
 		t.Fatalf("unexpected accepted events %#v", tr.result)
 	}
 	data, err := json.Marshal(*events)
@@ -87,7 +91,8 @@ func TestUsageWindow(t *testing.T) {
 	after.Tokens.Total += 5
 	after.Tokens.Output += 5
 	after.Cost += 0.005
-	if err := tr.reconcileUsage(before, after); err != nil || len(*events) != 2 || tr.result.Usage.Total != 17 || tr.result.Usage.Output != 7 || math.Abs(tr.result.Usage.CostUSD-0.015) > 1e-12 {
+	if err := tr.reconcileUsage(before, after); err != nil || len(*events) != 2 ||
+		tr.result.Usage.Total != 17 || tr.result.Usage.Output != 7 || math.Abs(tr.result.Usage.CostUSD-0.015) > 1e-12 {
 		t.Fatalf("usage gap: %#v %v", tr.result.Usage, err)
 	}
 	after.SessionID = "other"

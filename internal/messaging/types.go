@@ -63,6 +63,7 @@ type File struct {
 // so a replay can be recognized even after a restart.
 type Notice struct {
 	ChatOrigin        bool // never broadcast a chat task without its saved source
+	Incomplete        bool // shortened or withheld dialog, no approval in chat
 	Key               string
 	ProjectID, TaskID string
 	Kind              string // progress, result, alert, ops, approval, question

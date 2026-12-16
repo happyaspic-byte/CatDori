@@ -164,10 +164,10 @@ func (c *client) slackMessage(ctx context.Context, p post) (string, *failure) {
 		}
 		var buttons []object
 		for _, b := range p.buttons {
-			buttons = append(buttons, object{"type": "button", "text": object{"type": "plain_text", "text": b.label}, "value": b.value, "action_id": b.value})
+			buttons = append(buttons, object{"type": "button", "text": object{"type": "plain_text", "text": slackEscape.Replace(b.label)}, "value": b.value, "action_id": b.value})
 		}
 		body["blocks"] = []object{
-			{"type": "section", "text": object{"type": "plain_text", "text": text}},
+			{"type": "section", "expand": true, "text": object{"type": "plain_text", "text": text}},
 			{"type": "actions", "elements": buttons},
 		}
 	}

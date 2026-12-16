@@ -213,7 +213,7 @@ func TestBoundButtonConcurrentReplay(t *testing.T) {
 	var got []Request
 	c := testBridge(t, telegram, func(_ context.Context, r Request) (Reply, error) { got = append(got, r); return Reply{}, nil })
 	p := post{destination: destination{Room: "10"}}
-	m := outgoing{Notice: Notice{TaskID: "task", Kind: "approval", ApprovalID: "dialog"}}
+	m := outgoing{Notice: Notice{TaskID: "task", Kind: "approval", ApprovalID: "dialog", Text: "Proceed?"}}
 	must(t, c.card(ctx, c.rooms["10"], "first", m, &p))
 	if len(p.buttons) != 2 {
 		t.Fatal("missing buttons")
@@ -273,7 +273,7 @@ func TestRateLimitAndAmbiguousWrite(t *testing.T) {
 	if delay := process(t, c, false); delay <= 0 {
 		t.Fatal("backoff skipped")
 	}
-	_, err := c.db.Exec("UPDATE msg_tx SET next_ms=0")
+	_, err := c.db.Exec("UPDATE msg_tx SET next_ms=0; DELETE FROM msg_cooldown")
 	must(t, err)
 	process(t, c, false)
 	if process(t, c, false) != -1 || posts != 2 {
@@ -316,5 +316,116 @@ func TestRedactionAndArtifacts(t *testing.T) {
 	}
 	if prefix("한글😸", 3) != "한글" {
 		t.Fatal("split surrogate")
+	}
+}
+
+func TestChatOriginRouting(t *testing.T) {
+	ctx, db := t.Context(), testDB(t)
+	cfg := testConfig(discord)
+	cfg.Telegram = testConfig(telegram).Telegram
+	b, err := New(db, cfg, func(context.Context, Request) (Reply, error) {
+		return Reply{TaskID: "chat"}, nil
+	}, nil)
+	must(t, err)
+	d, tg := b.bots[0], b.bots[1]
+	n := Notice{ProjectID: "project", TaskID: "chat", Kind: "result", ChatOrigin: true, Text: "private"}
+	must(t, b.Notify(ctx, n))
+	for _, c := range b.bots {
+		c.http.Transport = rejectNetwork{t}
+		if process(t, c, false) != 0 {
+			t.Fatal("unbound chat produced a delivery")
+		}
+	}
+	var nSuppressed int
+	must(t, db.QueryRow("SELECT count(*) FROM msg_tx WHERE state='suppressed' AND body IS NULL").Scan(&nSuppressed))
+	if nSuppressed != 2 {
+		t.Fatal("missing suppression receipts")
+	}
+	must(t, d.admit(ctx, event{id: "111", user: "101", room: "10", text: "question"}))
+	process(t, d, true)
+	for _, tc := range []struct {
+		client *client
+		notice Notice
+		room   string
+	}{
+		{d, n, "10"},
+		{tg, n, ""},
+		{d, Notice{Kind: "ops"}, "30"},
+		{d, Notice{Kind: "alert"}, "40"},
+	} {
+		dst, err := tc.client.target(ctx, tc.client.rooms["10"], outgoing{Notice: tc.notice})
+		must(t, err)
+		if dst.Room != tc.room {
+			t.Fatalf("%s %s destination = %q, want %q", tc.client.service, tc.notice.Kind, dst.Room, tc.room)
+		}
+	}
+}
+
+func TestFileBudgetStillCompletesCommand(t *testing.T) {
+	c := testBridge(t, discord, func(context.Context, Request) (Reply, error) {
+		return Reply{File: &File{Name: "output.txt", Data: []byte("result")}}, nil
+	})
+	_, err := c.db.Exec("INSERT INTO msg_tx(key,service,scope,arrived,file) VALUES('full',?,?,0,zeroblob(?))",
+		c.service, c.rooms["10"].key, 32<<20)
+	must(t, err)
+	must(t, c.admit(t.Context(), event{id: "1", room: "10", user: "101", text: "!artifact task"}))
+	process(t, c, true)
+	var state string
+	var raw []byte
+	must(t, c.db.QueryRow("SELECT state FROM msg_rx").Scan(&state))
+	must(t, c.db.QueryRow("SELECT body FROM msg_tx WHERE file IS NULL").Scan(&raw))
+	var result outgoing
+	must(t, json.Unmarshal(raw, &result))
+	if state != "done" || result.FileName != "" || !strings.Contains(result.Text, "queue full") {
+		t.Fatal("file limit left an uncompleted artifact request")
+	}
+}
+
+func TestProviderAndQueueAgeShareControlDeadline(t *testing.T) {
+	c := testBridge(t, telegram, func(context.Context, Request) (Reply, error) {
+		t.Fatal("expired command ran")
+		return Reply{}, nil
+	})
+	sent := time.Now().Add(-4 * time.Minute)
+	must(t, c.admit(t.Context(), event{id: "1", room: "10", user: "101", text: "!pause task", sent: sent}))
+	var deadline int64
+	must(t, c.db.QueryRow("SELECT json_extract(body,'$.ControlExpires') FROM msg_rx").Scan(&deadline))
+	if deadline != sent.Add(5*time.Minute).UnixMilli() {
+		t.Fatal("provider age did not count toward deadline")
+	}
+	_, err := c.db.Exec("UPDATE msg_rx SET body=json_set(body,'$.ControlExpires',1)")
+	must(t, err)
+	process(t, c, true)
+	var raw []byte
+	must(t, c.db.QueryRow("SELECT body FROM msg_tx").Scan(&raw))
+	if !bytes.Contains(raw, []byte("expired")) {
+		t.Fatal("missing command expiration message")
+	}
+}
+
+func TestPerActorIntakeLimit(t *testing.T) {
+	c := testBridge(t, telegram, emptyHandler)
+	for i := range 31 {
+		must(t, c.admit(t.Context(), event{id: fmt.Sprint(i), room: "10", user: "101", text: "!status"}))
+	}
+	must(t, c.admit(t.Context(), event{id: "other", room: "10", user: "102", text: "!status"}))
+	var total, first int
+	must(t, c.db.QueryRow("SELECT count(*),sum(actor='101') FROM msg_rx").Scan(&total, &first))
+	if total != 31 || first != 30 {
+		t.Fatalf("queued total=%d, actor=%d", total, first)
+	}
+}
+
+func TestProviderRetryAfterHTTPDate(t *testing.T) {
+	c := testBridge(t, telegram, emptyHandler)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", time.Now().Add(48*time.Hour).UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c.api = srv.URL
+	f := c.call(t.Context(), "POST", "/sendMessage", object{}, nil, true)
+	if f == nil || !f.retry || f.after < 47*time.Hour {
+		t.Fatal("HTTP-date retry delay ignored")
 	}
 }

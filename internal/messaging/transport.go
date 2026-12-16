@@ -47,7 +47,11 @@ func backoff(attempt int) time.Duration {
 
 func (c *client) listen(ctx context.Context) {
 	var session discordSession
-	defer c.connection(false, "")
+	defer func() {
+		if ctx.Err() != nil {
+			c.connection(false, "")
+		}
+	}()
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		started := time.Now()
 		var f *failure
@@ -169,10 +173,12 @@ func encode(service string, payload any) ([]byte, string, error) {
 }
 
 func retrySeconds(seconds float64) time.Duration {
-	if seconds <= 0 || seconds > 86400 || math.IsNaN(seconds) {
+	if seconds <= 0 || math.IsNaN(seconds) {
 		return 0
 	}
-	return time.Duration(math.Ceil(seconds*1000)) * time.Millisecond
+	// Never turn a large provider delay into an immediate retry. Receipts
+	// themselves expire after seven days.
+	return time.Duration(math.Ceil(min(seconds, 7*86400)*1000)) * time.Millisecond
 }
 
 // Do not retry a write after losing its response. A 429 is a provider's
@@ -212,7 +218,14 @@ func (c *client) exchange(ctx context.Context, method, target, auth, contentType
 		return nil, temporary("unreadable response")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		wait, _ := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64)
+		header := resp.Header.Get("Retry-After")
+		wait, err := strconv.ParseFloat(header, 64)
+		if err != nil || math.IsNaN(wait) {
+			wait = 0
+			if at, err := http.ParseTime(header); err == nil {
+				wait = time.Until(at).Seconds()
+			}
+		}
 		var detail struct {
 			Delay      float64 `json:"retry_after"`
 			Parameters struct {
@@ -221,7 +234,7 @@ func (c *client) exchange(ctx context.Context, method, target, auth, contentType
 		}
 		_ = json.Unmarshal(raw, &detail)
 		f := temporary("rate limited")
-		f.after = retrySeconds(max(wait, detail.Delay, detail.Parameters.Delay))
+		f.after = retrySeconds(max(1, wait, detail.Delay, detail.Parameters.Delay))
 		return nil, f
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
