@@ -19,7 +19,7 @@ import (
 func (h *Hub) reconcile(ctx context.Context, key string) error {
 	var r attempt
 	var commands []command
-	var stop bool
+	var stop, previousLaunch bool
 	err := h.run(ctx, func(q *transaction) error {
 		a, ok := get[attempt](q, "active", key)
 		if !ok {
@@ -29,6 +29,7 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 			return nil
 		}
 		r = a
+		previousLaunch = r.Launching
 		commands = list[command](q, "command", "AND parent=? ORDER BY CASE json_extract(data,'$.Control.kind') WHEN 'cancel' THEN 0 WHEN 'answer' THEN 1 ELSE 2 END, rowid LIMIT 32", key)
 		t := must[Task](q, "task", a.TaskID)
 		stop = t.Status == Paused || terminal(t.Status)
@@ -46,14 +47,28 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 		return err
 	}
 	var snap worker.Snapshot
-	if !r.Sent && !stop {
+	if !r.Sent && !stop && !r.Fencing {
 		snap, err = h.transport.start(ctx, r.Target, r.Job)
 		if errors.Is(err, worker.ErrRejected) {
-			return h.run(ctx, func(q *transaction) error {
-				return q.receipt(r, worker.Snapshot{ID: key, Identity: r.Target.Identity, State: worker.Failed, Error: err.Error()}, false)
-			})
+			if !previousLaunch {
+				return h.run(ctx, func(q *transaction) error {
+					return q.receipt(r, worker.Snapshot{ID: key, Identity: r.Target.Identity, State: worker.Failed, Error: err.Error()}, false)
+				})
+			}
+			// The first Start may still be in transit. A later rejection cannot
+			// prove its outcome. Persist the fence before any further network I/O.
+			if e := h.run(ctx, func(q *transaction) error {
+				a := must[attempt](q, "active", key)
+				a.Fencing = true
+				q.put("active", key, a.TaskID, a)
+				q.log("warn", "worker.start.uncertain", a.TaskID, "Reconciling earlier dispatch before retry: "+key)
+				return q.err
+			}); e != nil {
+				return e
+			}
+			r.Fencing = true
 		}
-	} else {
+	} else if !r.Fencing {
 		for _, c := range commands {
 			if stop && c.Control.Kind != "cancel" {
 				continue
@@ -65,7 +80,12 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 			}
 			if e := h.run(ctx, func(q *transaction) error {
 				if failure != nil {
-					q.log("warn", "control.rejected", r.TaskID, c.Control.Kind+" · "+failure.Error())
+					msg := "Worker rejected " + c.Control.Kind + " · " + short(redact.Text(failure.Error()), 512)
+					q.log("warn", "control.rejected", r.TaskID, msg)
+					if r.Job.Session != "" {
+						q.message(r.Job.Session, "system", msg)
+					}
+					q.notify(must[Task](q, "task", r.TaskID), "alert", msg, nil)
 					if c.Control.Kind == "answer" {
 						for _, d := range children[dialog](q, "dialog", r.TaskID) {
 							if d.AttemptID == r.ID && d.RemoteID == c.Control.ID {
@@ -82,6 +102,14 @@ func (h *Hub) reconcile(ctx context.Context, key string) error {
 			}
 		}
 		snap, err = h.transport.poll(ctx, r.Target, key, r.Cursor)
+	}
+	if r.Fencing {
+		// Acknowledge a cancellation tombstone or collect a prior completed
+		// result. Keep the original owner when either exchange is interrupted.
+		err = h.transport.control(ctx, r.Target, key, omp.Control{ID: r.ID, Kind: "cancel"})
+		if err == nil {
+			snap, err = h.transport.poll(ctx, r.Target, key, r.Cursor)
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -128,6 +156,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		q.log("info", "worker.recovered", t.ID, "Reconnected to original attempt "+r.ID)
 	}
 	r.Sent = true
+	r.Fencing = false
 	r.Error = ""
 	r.Misses = 0
 	r.NextPoll = time.Time{}
@@ -203,12 +232,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	if a.SessionID != "" {
 		q.state(a.SessionID, snap.Result.State)
-		if !r.Measured {
-			u := snap.Result.Usage
-			if u.Total != 0 || u.Input+u.Output != 0 || u.CostKnown || snap.State == worker.Succeeded {
-				q.recordUsage(&t, &r, a.SessionID, snap.Result.State.Model, u, q.now)
-			}
-		}
+		q.settleUsage(&t, &r, a.SessionID, snap)
 	}
 	a.AttemptID = ""
 	a.Result = short(redact.Text(snap.Result.Text), 64000)
@@ -342,6 +366,34 @@ func (q *transaction) state(sid string, state omp.State) {
 	s.UpdatedAt = stamp(q.now)
 	q.put("session", sid, s.TaskID, s)
 }
+
+// settleUsage compares this attempt's final totals to its durable stream.
+// Cancellation can interrupt the journal after OMP counted a final message.
+// Never charge a previously delivered event again or subtract a partial total.
+func (q *transaction) settleUsage(t *Task, r *attempt, sid string, snap worker.Snapshot) {
+	u := snap.Result.Usage
+	prior := r.Metered
+	if !r.Measured {
+		if u.Total != 0 || u.Input+u.Output+u.CacheRead+u.CacheWrite != 0 || u.CostUSD != 0 || u.CostKnown || u.TokensMissing || snap.State == worker.Succeeded {
+			q.recordUsage(t, r, sid, snap.Result.State.Model, u, q.now)
+		}
+	} else {
+		delta := omp.Usage{
+			Input: max(0, u.Input-prior.Input), Output: max(0, u.Output-prior.Output),
+			CacheRead: max(0, u.CacheRead-prior.CacheRead), CacheWrite: max(0, u.CacheWrite-prior.CacheWrite),
+			Total: max(0, u.Total-prior.Total), Reasoning: max(0, u.Reasoning-prior.Reasoning),
+			CostUSD: max(0, u.CostUSD-prior.CostUSD), CostKnown: u.CostKnown, TokensMissing: u.TokensMissing && !prior.TokensMissing,
+		}
+		if delta.Total > 0 || delta.CostUSD > 0 || delta.Input+delta.Output+delta.CacheRead+delta.CacheWrite > 0 || delta.Reasoning > 0 || delta.TokensMissing {
+			q.recordUsage(t, r, sid, snap.Result.State.Model, delta, q.now)
+			q.log("info", "usage.reconciled", t.ID, r.ID)
+		}
+	}
+	if snap.State == worker.Lost && (r.Measured || r.Cursor > 0 || r.Stage == "omp" || r.Stage == "tool" || r.Stage == "approval") {
+		q.recordUsage(t, r, sid, r.ObservedModel, omp.Usage{TokensMissing: true}, q.now)
+	}
+}
+
 func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.Usage, when time.Time) {
 	s := must[Session](q, "session", sid)
 	if model == "" {
@@ -354,13 +406,15 @@ func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.
 	if when.IsZero() || when.After(q.now.Add(5*time.Minute)) {
 		when = q.now
 	}
-	if u.CostUSD < 0 || u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 || u.Reasoning < 0 || u.Total < 0 {
-		q.fail(errors.New("negative usage delta"))
-		return
-	}
 	total := u.Total
 	if total == 0 {
 		total = u.Input + u.Output + u.CacheRead + u.CacheWrite
+	}
+	normalized := u
+	normalized.Total = total
+	if err := r.Metered.Add(normalized); err != nil {
+		q.fail(err)
+		return
 	}
 	item := Usage{ID: id(), TaskID: t.ID, SessionID: sid, ProjectID: t.ProjectID, WorkerID: r.WorkerID, AttemptID: r.ID, AttemptNumber: r.Number, Model: model, Provider: provider, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Cost: u.CostUSD, CostKnown: u.CostKnown && !u.TokensMissing, CreatedAt: stamp(when), Total: total, TokensMissing: u.TokensMissing || u.Total == 0, Reasoning: u.Reasoning}
 	q.put("usage", item.ID, t.ID, item)

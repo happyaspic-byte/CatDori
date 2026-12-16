@@ -40,6 +40,12 @@ is excluded from child-process environment variables.
 
 ## Evidence and recovery
 
+A workspace task outside a managed Git worktree can also include an
+independent reviewer. This reviewer inspects the current files in a separate
+session, without the writer's handoff or user steering. The final line must
+be `CATDORI_APPROVE <taskID>` for that task to pass. The hub records both
+session IDs. This verdict supplies no commit evidence or publication rights.
+
 - Each managed writer gets a `catdori/<taskID>` branch. A private registration
   in the linked checkout's Git metadata pins its original base. When a worker
   restarts, it reopens the same branch and retains interrupted edits. Missing
@@ -58,7 +64,8 @@ is excluded from child-process environment variables.
   set needs manual inspection or a smaller task. The worker checks the tree
   again after review. Approval must name the current SHA. Push sends that
   object ID and checks the remote branch after a non-forced push.
-- PR creation reconciles an existing submission before writing. The hub
+- PR creation checks the task branch across all target branches before
+  writing. A retargeted PR must be inspected before resubmission. The hub
   reads the PR before and after checks, combined statuses and reviews.
   A change to the head SHA, source branch name or target branch name
   invalidates test and review approval immediately, even during the final
@@ -87,7 +94,10 @@ is excluded from child-process environment variables.
   operator-controlled merge path. If a write response is lost, inspect the
   PR and its merge SHA before taking any further action.
 - The worker confirms the actual merge on the target branch and runs the
-  configured regression command using a separate checkout. Cleanup preserves
+  configured regression command using a separate checkout. A mismatch
+  between the merge response and the observed merge commit stops the task.
+  After regression the hub reads the PR and CI results again before allowing
+  cleanup or releasing dependent tasks. Cleanup preserves
   dirty or ignored files, unpublished commits, and local task branches.
   Inspect retained files with `git worktree list --porcelain` and
   `git status --ignored --short` in the affected checkout.
@@ -127,6 +137,12 @@ Git 설정과 객체를 공유하며 저장소 훅과 테스트는 워커 권한
 검증해야 합니다. 독립 검수에 사용할 수 없는 이진 파일, UTF-8 오류, 빈 변경 또는
 인코딩 후 96 KiB 초과 변경은 수동 검토하거나 작업을 분할하세요.
 
+관리형 Git 워크트리 없이 작업하는 경우에도 독립 검수를 배정할 수 있습니다.
+검수자는 작성자의 인계문이나 사용자 지시를 추가로 받지 않고 별도 세션에서 파일을
+확인합니다. 마지막 줄이 `CATDORI_APPROVE <작업 ID>`와 일치해야 하며 두 세션 ID가
+기록됩니다. 이 결과만으로 커밋을 승인하거나 게시할 수 없습니다.
+
+PR 생성 전에는 대상 브랜치와 관계없이 같은 작업 브랜치의 기존 PR을 조회합니다.
 병합 직전까지 PR의 소스 커밋 SHA, 소스 브랜치 이름 또는 대상 브랜치 이름이
 바뀌면 기존 테스트와 리뷰 승인은 즉시 무효가 됩니다. PR을 확인한 뒤 새 작업으로
 다시 검증하세요. 조회 도중 같은 대상 브랜치에 커밋이 추가되면 해당 조회 결과를
@@ -137,7 +153,8 @@ GitHub 병합 요청은 소스 SHA만 고정하므로 대상 브랜치 보호 �
 응답이 끊기면 PR 및 병합 SHA를 먼저 대조하세요. squash, rebase 또는 병합 대기열만
 허용한 저장소에서는 기존 수동 절차를 사용합니다.
 
-병합 후 별도 워크트리에서 실제 병합 커밋으로 회귀 테스트를 실행합니다.
+병합 응답과 후속 조회의 병합 SHA가 다르면 작업을 중단합니다. 별도 워크트리에서
+실제 병합 커밋으로 회귀 테스트를 실행한 뒤 PR과 CI를 다시 조회합니다.
 수동으로 병합하고 `required_checks`가 비어 있어도 원래 PR 소스 SHA에서 CI가
 최소 하나 성공해야 합니다. 대기·실패 중인 검사가 없어야 하며 필수 검사가
 모두 성공해야 합니다. 건너뛴 검사와 중립 결과는 성공으로 인정하지 않습니다.

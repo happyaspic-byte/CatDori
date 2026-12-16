@@ -79,6 +79,13 @@ checks activation, tests and review before accepting a task. Inspect
 by `cost_known: false`, incomplete token reporting by `tokens_missing: true`.
 Do not bill from unconfirmed values.
 
+In task evidence, `author` and `reviewer` identify distinct sessions when a
+writer and reviewer were assigned. Only a nonempty `review_sha` attests to a
+Git revision. `merge_receipt_sha` is the commit in a successful merge reply.
+The hub checks it against `merged_sha` from the pull request. A true
+`needs_ci_refresh` indicates that regression completed and a subsequent PR
+and CI observation is required before cleanup.
+
 ## Write resources
 
 Use `POST tasks` with a unique `Idempotency-Key` of up to 256 bytes. On a
@@ -113,7 +120,7 @@ idempotency guarantee. Read the resulting state before retrying.
 | `POST sessions/{id}/state`, `POST sessions/{id}/compact` | Request live OMP state or context compaction while running |
 | `POST approvals/{id}/approve`, `POST approvals/{id}/reject` | `answer` when needed. For choices submit the exact option text. A settled or expired dialog cannot be answered again |
 | `POST pulls/{id}/refresh` | Schedule another GitHub state check. Merge remains subject to policy |
-| `POST schedules`, `PATCH schedules/{id}`, `DELETE schedules/{id}` | `project_id`, `name`, `prompt`, five-field UTC `cron`, optional `enabled`. Missed ticks coalesce into one run |
+| `POST schedules`, `PATCH schedules/{id}`, `DELETE schedules/{id}` | `project_id`, `name`, `prompt`, five-field UTC `cron`, optional `enabled` (false by default). Missed ticks coalesce into one run |
 | `PATCH settings` | USD `daily_budget` and `monthly_budget` (zero disables), `max_agents` (1–32), `timeout_sec` (30–604800), `approval_mode` (`write` or `always-ask`), `superkit`, `roles` |
 | `POST shutdown` | Graceful hub shutdown with an admin bearer token. Prefer `catdori stop` for managed services |
 

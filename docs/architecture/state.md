@@ -25,7 +25,11 @@ different ledger cannot retrieve an earlier receipt. In-flight SSH calls use
 the stored target. New dispatch is distinct from retransmission, even after a
 hub crash. A unique attempt digest, a worker session constraint and an execution
 lease prevent replay. Worker deletion is denied while it owns outstanding work.
-Do not reset the worker ledger as a way of clearing an incident.
+An explicit admission rejection is recorded before the worker replies. When
+a previous start may still be in flight, a rejected replay makes the hub
+request cancellation of the original ID and poll for its definitive receipt.
+A prior success still wins. Neither a timeout nor a missing reply permits a
+new dispatch. Do not reset the worker ledger as a way of clearing an incident.
 
 Each ORM-free hub transaction handles a bounded group of reads and writes.
 The records table contains project, worker, task, session, agent, active,
@@ -44,6 +48,10 @@ marked unknown. Provider invoices, OMP capability probes, external tools and
 third-party charges can differ from these figures. The cost limits are admission
 and OMP session controls, never hard guarantees on an upstream account.
 
+The hub reconciles received deltas against the final receipt of each attempt.
+Only positive missing differences are added. If an executor disappears during
+inference, a separate unknown record flags incomplete accounting.
+
 Daily and monthly windows reset at UTC boundaries. Zero disables a bound.
 Positive estimates reserve that amount per turn. With a limit enabled but no
 estimate, a turn conservatively reserves the remaining balance. Accepted
@@ -52,7 +60,7 @@ OMP session cap includes known earlier spend on that session. Do not interpret
 missing prices as a promise that usage is free. Use provider-side quotas too.
 
 User, cron and messenger sources are recorded separately. Cron expressions use
-five UTC fields. A late restart coalesces missed ticks for a schedule. Each
+five UTC fields. Schedules default to disabled. A late restart coalesces missed ticks for a schedule. Each
 enqueued task and next timestamp are committed atomically. Schedules never
 inherit approval from the text of earlier jobs.
 

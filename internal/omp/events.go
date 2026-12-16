@@ -181,7 +181,15 @@ func usage(raw rpc.Usage) Usage {
 }
 
 func (t *turn) addUsage(model, agent string, delta Usage) error {
-	u := &t.result.Usage
+	if err := t.result.Usage.Add(delta); err != nil {
+		return err
+	}
+	return t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &delta})
+}
+
+// Add accumulates one attempt in stream order. The worker and hub use
+// identical arithmetic to reconcile an interrupted final event.
+func (u *Usage) Add(delta Usage) error {
 	for _, pair := range [][2]int64{
 		{u.Input, delta.Input}, {u.Output, delta.Output}, {u.CacheRead, delta.CacheRead},
 		{u.CacheWrite, delta.CacheWrite}, {u.Total, delta.Total}, {u.Reasoning, delta.Reasoning},
@@ -203,7 +211,7 @@ func (t *turn) addUsage(model, agent string, delta Usage) error {
 	u.TokensMissing = u.TokensMissing || delta.TokensMissing
 	u.CostUSD += delta.CostUSD
 	u.CostKnown = (first || u.CostKnown) && delta.CostKnown
-	return t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &delta})
+	return nil
 }
 
 // The OMP stats window can shrink on compaction. Do not subtract streamed

@@ -285,26 +285,30 @@ type attempt struct {
 	LastProgress  time.Time
 	NudgeStage    int
 	Measured      bool
+	Metered       omp.Usage
+	Fencing       bool
 	Budget        float64
 }
 type evidence struct {
-	BaseSHA    string             `json:"base_sha,omitempty"`
-	Publishing bool               `json:"publishing"`
-	Unchanged  bool               `json:"unchanged"`
-	Regression *gitops.TestResult `json:"regression,omitempty"`
-	Revert     *gitops.TestResult `json:"revert,omitempty"`
-	Merging    bool               `json:"merging"`
-	Uncertain  bool               `json:"uncertain"`
-	Author     string             `json:"author"`
-	Reviewer   string             `json:"reviewer"`
-	TestSHA    string             `json:"test_sha"`
-	ReviewSHA  string             `json:"review_sha"`
-	PushedSHA  string             `json:"pushed_sha"`
-	MergedSHA  string             `json:"merged_sha"`
-	Test       *gitops.TestResult `json:"test"`
-	PullID     string             `json:"pull_id"`
-	Next       time.Time          `json:"next_at"`
-	Retries    int                `json:"retries"`
+	MergeReceiptSHA string             `json:"merge_receipt_sha,omitempty"`
+	NeedsCIRefresh  bool               `json:"needs_ci_refresh,omitempty"`
+	BaseSHA         string             `json:"base_sha,omitempty"`
+	Publishing      bool               `json:"publishing"`
+	Unchanged       bool               `json:"unchanged"`
+	Regression      *gitops.TestResult `json:"regression,omitempty"`
+	Revert          *gitops.TestResult `json:"revert,omitempty"`
+	Merging         bool               `json:"merging"`
+	Uncertain       bool               `json:"uncertain"`
+	Author          string             `json:"author"`
+	Reviewer        string             `json:"reviewer"`
+	TestSHA         string             `json:"test_sha"`
+	ReviewSHA       string             `json:"review_sha"`
+	PushedSHA       string             `json:"pushed_sha"`
+	MergedSHA       string             `json:"merged_sha"`
+	Test            *gitops.TestResult `json:"test"`
+	PullID          string             `json:"pull_id"`
+	Next            time.Time          `json:"next_at"`
+	Retries         int                `json:"retries"`
 }
 type dialog struct {
 	Approval

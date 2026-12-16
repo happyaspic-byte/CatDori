@@ -71,6 +71,7 @@ func TestQAResumePostmergeThroughCompletion(t *testing.T) {
 	h.job(t, "regression", worker.Snapshot{State: worker.Canceled})
 	check(t, h.change(t, "POST", "tasks", task.ID, "resume", nil))
 	h.job(t, "regression", worker.Snapshot{SHA: g.merge, Test: proof(g.merge)})
+	check(t, h.syncPull(t.Context(), task.ID))
 	h.job(t, "cleanup", worker.Snapshot{SHA: g.head})
 	if h.view(t).Tasks[0].Status != Completed || g.merges != 1 {
 		t.Fatal("post-merge resume failed")

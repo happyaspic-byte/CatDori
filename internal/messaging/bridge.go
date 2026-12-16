@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -234,7 +235,7 @@ func New(db *sql.DB, cfg Config, handler Handler, log func(string)) (*Bridge, er
 		for _, r := range bot.Routes {
 			// A changed destination or token must never inherit the old
 			// queue. A role change is checked again before handling.
-			key := digest(service, c.token, r.ProjectID, r.Main, r.Work, r.Ops, r.Alerts, fmt.Sprint(r.Topics))
+			key := digest(service, c.token, c.appToken, r.ProjectID, r.Main, r.Work, r.Ops, r.Alerts, fmt.Sprint(r.Topics))
 			r.Users = cloneUsers(r.Users)
 			r.ForumTags = append([]string(nil), r.ForumTags...)
 			s := scope{Route: r, key: key}
@@ -313,10 +314,37 @@ func wait(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+// BoundNotice captures authorized destinations in the hub's transaction.
+// The keys are private, contain no plaintext credentials and are never
+// inferred from a message or filled in after a restart.
+type BoundNotice struct {
+	Notice
+	Routes []string
+}
+
+func (b *Bridge) Bind(n Notice) BoundNotice {
+	out := BoundNotice{Notice: n}
+	for _, c := range b.bots {
+		for key, s := range c.scopes {
+			if s.ProjectID == n.ProjectID {
+				out.Routes = append(out.Routes, key)
+			}
+		}
+	}
+	return out
+}
+
 // Notify journals one project-scoped notification without waiting on a bot.
 // Reusing a key for a project and kind is idempotent during retention.
 func (b *Bridge) Notify(ctx context.Context, n Notice) error {
-	if len(b.bots) == 0 {
+	return b.Deliver(ctx, b.Bind(n))
+}
+
+// Deliver intersects the original and current routes. A legacy unbound
+// outbox entry cannot be forwarded to a newly configured room.
+func (b *Bridge) Deliver(ctx context.Context, pending BoundNotice) error {
+	n := pending.Notice
+	if len(b.bots) == 0 || len(pending.Routes) == 0 {
 		return nil
 	}
 	switch n.Kind {
@@ -360,7 +388,7 @@ func (b *Bridge) Notify(ctx context.Context, n Notice) error {
 	}
 	for _, c := range b.bots {
 		for _, s := range c.scopes {
-			if s.ProjectID != n.ProjectID {
+			if s.ProjectID != n.ProjectID || !slices.Contains(pending.Routes, s.key) {
 				continue
 			}
 			if err := c.enqueue(ctx, b.db, s.key, digest("event", s.key, n.Kind, key), body, nil); err != nil {

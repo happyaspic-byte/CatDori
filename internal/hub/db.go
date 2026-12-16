@@ -96,10 +96,10 @@ func parse(s string) time.Time { t, _ := time.Parse(time.RFC3339Nano, s); return
 
 type transaction struct {
 	*sql.Tx
-	now           time.Time
-	err           error
-	changed       bool
-	notifications bool
+	now     time.Time
+	err     error
+	changed bool
+	bridge  *messaging.Bridge
 }
 
 // run serializes short local state changes. Network, processes, and even other
@@ -110,7 +110,7 @@ func (h *Hub) run(ctx context.Context, fn func(*transaction) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	q := &transaction{Tx: tx, now: h.clock().UTC(), notifications: h.bridge != nil}
+	q := &transaction{Tx: tx, now: h.clock().UTC(), bridge: h.bridge}
 	err = fn(q)
 	if q.err != nil {
 		return q.err
@@ -226,7 +226,7 @@ func (q *transaction) message(session, kind, text string) {
 	q.put("message", m.ID, session, m)
 }
 func (q *transaction) notify(t Task, kind, text string, d *dialog) {
-	if !q.notifications {
+	if q.bridge == nil {
 		return
 	}
 	n := messaging.Notice{Key: id(), ChatOrigin: strings.HasPrefix(t.Source, "messenger:"), TaskID: t.ID, ProjectID: t.ProjectID, Kind: kind, Text: short(redact.Text(text), 10000)}
@@ -235,7 +235,9 @@ func (q *transaction) notify(t Task, kind, text string, d *dialog) {
 		n.Incomplete = n.Text != d.Question
 		n.Options = d.Options
 	}
-	q.put("notice", n.Key, t.ProjectID, n)
+	if pending := q.bridge.Bind(n); len(pending.Routes) > 0 {
+		q.put("notice", n.Key, t.ProjectID, pending)
+	}
 }
 func short(s string, limit int) string {
 	if len(s) <= limit {

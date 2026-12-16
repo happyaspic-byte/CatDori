@@ -266,6 +266,10 @@ func (q *transaction) project(o operation, home string) (any, error) {
 		}
 	}
 	if prev, ok := get[Project](q, "project", p.ID); ok && policyHash(prev) != policyHash(p) {
+		// After a path or execution policy change, the next main-channel
+		// message must open a fresh session under the new policy. Existing
+		// conversations keep their history and cannot be resumed across scopes.
+		q.exec("DELETE FROM records WHERE kind='conversation' AND parent=?", p.ID)
 		for _, schedule := range children[Schedule](q, "schedule", p.ID) {
 			if schedule.Enabled {
 				return nil, conflict("disable active schedules before changing project policy")
@@ -453,7 +457,7 @@ func (q *transaction) session(o operation) (any, error) {
 	return must[Session](q, "session", s.ID), q.err
 }
 func (q *transaction) schedule(o operation) (any, error) {
-	s := Schedule{ID: id(), Enabled: true}
+	s := Schedule{ID: id()}
 	if o.action != "" {
 		return nil, missing("route")
 	}

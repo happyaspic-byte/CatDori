@@ -14,6 +14,11 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/worker"
 )
 
+func approved(text, reference string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	return reference != "" && strings.TrimSpace(lines[len(lines)-1]) == "CATDORI_APPROVE "+reference
+}
+
 func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot) error {
 	e, _ := get[evidence](q, "evidence", t.ID)
 	switch a.Mode {
@@ -22,7 +27,18 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 			if strings.TrimSpace(s.Result.Text) == "" {
 				return errors.New("no final result was delivered")
 			}
-			return nil
+			if a.independent(*t) {
+				if p.Worktree || e.Author == "" || a.SessionID == "" || a.SessionID == e.Author || !approved(s.Result.Text, t.ID) {
+					return errors.New("independent reviewer did not approve this workspace task; inspect the review transcript")
+				}
+				e.Reviewer = a.SessionID
+				q.put("evidence", t.ID, t.ProjectID, e)
+				q.log("info", "task.review", t.ID, a.SessionID)
+			} else if !a.ReadOnly {
+				e.Author = a.SessionID
+				q.put("evidence", t.ID, t.ProjectID, e)
+			}
+			return q.err
 		}
 		if s.SHA == "" || s.Worktree.SHA != s.SHA || s.Worktree.Branch == "" {
 			return errors.New("worker did not return a verified worktree commit")
@@ -66,8 +82,7 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		if a.Role != "reviewer" || s.SHA != t.Commit || t.Commit == "" || a.SessionID == e.Author || e.Author == "" {
 			return errors.New("independent review does not cover this commit")
 		}
-		lines := strings.Split(strings.TrimSpace(s.Result.Text), "\n")
-		if strings.TrimSpace(lines[len(lines)-1]) != "CATDORI_APPROVE "+t.Commit {
+		if !approved(s.Result.Text, t.Commit) {
 			return errors.New("independent reviewer did not approve this commit; inspect review transcript")
 		}
 		e.Reviewer = a.SessionID
@@ -84,6 +99,10 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 			return errors.New("post-merge regression did not pass")
 		}
 		e.Regression = s.Test
+		// A build can outlast the GitHub observation which admitted it. Always
+		// refresh the PR and head checks before allowing cleanup and dependants.
+		e.NeedsCIRefresh = true
+		e.Next = q.now
 		q.log("info", "git.regression", t.ID, e.MergedSHA+" · "+s.Test.OutputSHA256)
 	case "rollback":
 		if !testPassed(s.Test, s.SHA, p.Test) {
@@ -136,6 +155,10 @@ func (q *transaction) advance(t *Task, p Project) {
 	case !testPassed(e.Regression, e.MergedSHA, p.Test):
 		q.transition(t, Failed, "post-merge regression evidence missing")
 	case len(steps) > 0 && steps[len(steps)-1].Mode == "regression":
+		if e.NeedsCIRefresh {
+			q.transition(t, Review, "regression passed, refreshing GitHub status before cleanup")
+			return
+		}
 		pr := must[Pull](q, "pull", e.PullID)
 		if !pr.Merged || pr.MergeSHA != e.MergedSHA || pr.SHA != t.Commit {
 			q.transition(t, Failed, "post-merge pull request evidence changed")
@@ -240,7 +263,10 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			q.invalidatePull(&current, &e)
 		} else if live.Merged && live.MergeSHA != "" {
 			e.Merging = false
-			if e.MergedSHA == "" {
+			if e.MergeReceiptSHA != "" && e.MergeReceiptSHA != live.MergeSHA {
+				e.Uncertain = true
+				q.transition(&current, Failed, "GitHub merge SHA contradicts the confirmed merge receipt, inspect GitHub")
+			} else if e.MergedSHA == "" {
 				e.MergedSHA = live.MergeSHA
 				q.log("info", "git.merged", t.ID, live.MergeSHA)
 				q.systemStep(&current, "regression", len(children[planStep](q, "agent", t.ID))+1)
@@ -249,6 +275,8 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			} else {
 				// Required CI may settle after an external merge. Preserve the
 				// completed regression and never enqueue a second merge.
+				e.NeedsCIRefresh = false
+				q.put("evidence", t.ID, t.ProjectID, e)
 				q.advance(&current, p)
 			}
 		} else if live.State == "closed" {
@@ -305,6 +333,7 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 		if sha == "" || !e.Merging {
 			return errors.New("unconfirmed merge outcome")
 		}
+		e.MergeReceiptSHA = sha
 		e.Next = q.now
 		q.put("evidence", t.ID, t.ProjectID, e)
 		return q.err

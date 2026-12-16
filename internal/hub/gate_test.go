@@ -172,6 +172,8 @@ func TestPublicationPipeline(t *testing.T) {
 				revert := strings.Repeat("5", 40)
 				h.job(t, "rollback", worker.Snapshot{SHA: revert, Test: proof(revert), Worktree: gitops.Worktree{Branch: "catdori/revert"}})
 			} else {
+				want(Review)
+				check(t, h.syncPull(t.Context(), task.ID))
 				h.job(t, "cleanup", worker.Snapshot{SHA: g.head})
 			}
 			if scenario == "regressionFailed" {

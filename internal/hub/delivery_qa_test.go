@@ -134,6 +134,7 @@ func TestDeliveryLostWriteAcknowledgement(t *testing.T) {
 				return
 			}
 			h2.job(t, "regression", worker.Snapshot{SHA: f.merge, Test: proof(f.merge)})
+			check(t, h2.syncPull(t.Context(), task.ID))
 			h2.job(t, "cleanup", worker.Snapshot{SHA: f.head})
 			if current := h2.view(t).Tasks[0]; current.Status != Completed {
 				t.Fatal(current.Status, current.Reason)

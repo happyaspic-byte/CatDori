@@ -195,6 +195,13 @@ func (q *transaction) saveAgent(a *planStep) {
 	}
 }
 func (q *transaction) control(attemptID string, c omp.Control) {
+	if c.Kind != "cancel" {
+		r := must[attempt](q, "active", attemptID)
+		if r.Fencing || r.Stage == "commit" || r.Stage == "verify" {
+			q.fail(conflict("agent turn is no longer accepting input"))
+			return
+		}
+	}
 	key := id()
 	if c.ID == "" {
 		c.ID = key
@@ -393,6 +400,13 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 	q.log("info", "model.change", s.TaskID, model+" "+thinking)
 	return q.err
 }
+
+// A standalone review request is conversational. A reviewer assigned
+// after a writer instead supplies an independent completion verdict.
+func (a planStep) independent(t Task) bool {
+	return a.Mode == "review" || (a.Role == "reviewer" && t.Kind != "review")
+}
+
 func (q *transaction) follow(sid, text string) error {
 	if strings.TrimSpace(text) == "" || len(text) > 64000 {
 		return invalid("message must be 1–64000 bytes")
@@ -406,7 +420,7 @@ func (q *transaction) follow(sid, text string) error {
 		if a.SessionID != sid {
 			continue
 		}
-		if a.Mode != "run" {
+		if a.Mode != "run" || a.independent(t) {
 			return conflict("independent review sessions cannot be steered")
 		}
 		if a.AttemptID != "" && t.Status == Running {
