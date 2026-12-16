@@ -47,6 +47,13 @@ launches for up to 30 seconds. A turn stops counting as soon as OMP is ready
 or the worker stops responding. A continuous stream of new tasks cannot extend
 the same delay. Resource checks for workers with current catalogs continue.
 
+If you use the npm build, leave enough CPU for its daemon to start.
+On the local worker, run `catdori doctor --json` from a trusted directory
+after setup, before submitting work. Check that `models` is positive and
+that there is no `omp_error`. This exercises RPC and model discovery.
+A successful probe cannot guarantee the next session's write lease.
+See the [single-core trials](../testing/results.ko.md#하위-작업-이름과-분할-압축).
+
 If OMP reports a session storage error or exits abnormally during shutdown,
 CatDori records the failure, keeps measured charges and marks the total
 as incomplete. The hub stops automatic
@@ -208,11 +215,23 @@ catdori usage
   tests and approval policy. Subagents still run concurrently but share
   the main OMP thread so they can check task-label charges. The worker
   does not edit the profile. See the [source analysis](../analysis/omp.md).
+- For a cost-limited turn with tools, CatDori sets OMP's
+  `retry.modelFallback` to `false`. An empty task label can otherwise
+  trigger another paid role. The setting also affects foreground calls.
+  The hub's own retry and failover rules still apply. The worker keeps
+  the configured roles and the `models.offline` provider restriction.
 - OMP can send a separate request to label a delegated task even with
-  `--no-title`. CatDori checks completed charges before delegation, on
-  later model turns and before a queued compact. A label and an answer
-  can already be in flight together. Use account quotas for strict limits,
-  especially with paid title models or independent extension calls.
+  `--no-title`. CatDori checks completed charges before delegation and
+  subsequent calls. It deducts label charges from OMP's in-memory limit.
+  A title can retry a transient error on the same model. When funds run
+  out with a title pending, CatDori cancels the running `task` jobs of
+  that session. This can interrupt child work. Inspect any pending edits.
+- OMP can admit two parts of a summary together. Even a provider queue
+  with one slot can deliver both. A later optional display summary is
+  skipped when the balance runs out. If the requested compact succeeded,
+  the worker may still commit the edit and run the project test. The hub
+  checks funds before the next stage. Use provider quotas for strict
+  limits, especially with concurrent and independently billed calls.
 - If OMP or the worker refuses a follow-up call or manual compaction
   because of the budget, the worker
   reports `cost_cap`. It leaves approved edits in the worktree without
@@ -299,6 +318,12 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 새 목록 조회를 최대 30초 미뤄 작업을 우선한다. OMP가 준비되거나 워커가 응답하지
 않으면 해당 작업은 제한에서 빠진다. 새 작업이 계속 들어와도 같은 대기 시간을
 연장하지 않는다. 목록이 최신인 워커의 자원 점검은 계속한다.
+
+npm판은 데몬을 시작할 CPU 여유를 확보한다. 초기 설정을 마친 로컬 워커에서
+첫 작업을 제출하기 전에 신뢰하는 경로에서 `catdori doctor --json`을 실행한다.
+`models`가 양수이고 `omp_error`가 없는지 확인한다. 이 명령은 RPC 연결과
+모델 조회를 확인한다. 점검에 성공해도 다음 세션의 쓰기 권한 확보까지 보장되지는
+않는다. [단일 코어 시험 결과](../testing/results.ko.md#하위-작업-이름과-분할-압축)를 참고한다.
 
 OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
 실패와 측정된 사용량을 기록하고 총액을 미확인으로 표시한다.
@@ -422,10 +447,22 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   프로젝트 시험으로 강제한다. 하위 작업은 동시에 실행할 수 있으며 이름 생성
   비용을 함께 확인하도록 OMP의 주 스레드를 공유한다. 워커 프로필은 수정하지
   않는다. [소스 분석](../analysis/omp.md)에 동작 근거가 있다.
+- 한도가 있고 도구를 사용하는 턴에는 OMP의 `retry.modelFallback`을
+  `false`로 설정한다. 이름 생성 결과가 비었을 때 다른 역할로 유료 요청이
+  이어지는 것을 막는다. 이 설정은 주 모델 호출에도 적용된다. 허브의 재시도와
+  모델 전환 정책은 계속 적용하며, 프로필의 모델 역할과 `models.offline`의
+  공급자 제한은 유지한다.
 - OMP는 `--no-title`을 사용해도 위임한 작업의 이름을 별도 요청으로 생성할 수
-  있다. 위임 전, 후속 모델 호출과 대기 중인 압축 전에 완료된 비용을 확인한다.
-  이름 생성과 답변 요청은 동시에 진행될 수 있다. 유료 이름 생성 모델이나
-  자체 호출을 하는 확장을 쓰는 경우에는 공급자 계정의 한도도 설정한다.
+  있다. 워커는 위임과 후속 호출 전에 비용을 확인하고 이름 생성 비용을 OMP의
+  실행 중 한도에서 차감한다. 일시적 오류가 나면 같은 모델로 이름 생성을
+  재시도할 수 있다. 이름 생성이 진행 중일 때 예산이 소진되면 해당 세션에서
+  실행 중인 `task` 작업을 취소한다. 하위 작업이 중단될 수 있으므로 남은
+  편집 내용을 확인한다.
+- OMP가 두 부분의 요약을 함께 승인하면 공급자의 동시 요청 수를 1개로
+  제한해도 둘 다 전송될 수 있다. 잔액이 소진되면 이어지는 표시용 요약은
+  생략한다. 요청한 압축이 성공하면 워커는 편집을 커밋하고 프로젝트 시험을
+  실행할 수 있다. 허브는 다음 단계 전에 잔액을 확인한다. 동시 요청이나 별도
+  과금 호출이 있을 때 지출을 엄격히 제한하려면 공급자 한도도 설정한다.
 - 예산 때문에 후속 호출이나 수동 압축을 거부하면 워커는 `cost_cap`을
   보고한다. 승인한 파일 변경은 작업 경로에 남고 커밋과 프로젝트 시험은
   실행하지 않는다. 재시도 전에 변경 파일, 시도 내역과 남은 예산을 확인한다.

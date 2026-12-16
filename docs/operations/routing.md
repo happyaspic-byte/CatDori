@@ -20,6 +20,7 @@ catdori session inspect "$SESSION"
 - 모델과 Thinking은 각각 태스크의 명시 값, 역할별 설정, 기본값 순서로 결정한다. 지정 모델이 없으면 OMP의 현재 설정을 사용한다. 9router-go 등 기존 OMP 모델과 역할을 그대로 지정할 수 있다. 설정한 역할의 `failover` 목록에서 기본 모델, 빈 값과 중복을 제외하고 순서를 보존한다. 작업 시작 후 `catdori model set "$SESSION" "$MODEL" --thinking medium`으로 세션별 변경이 가능하다.
 - 기본 추론 수준은 질문·간단한 수정·예산 압박 시 `low`, 일반 작업과 사전 조사는 `medium`, 무거운 작업과 검토는 `high`다. `ultrathink`와 `super-plan`에는 `auto`를 요청한다. 모델 및 OMP가 실제 적용 수준을 결정하므로 세션 상태로 확인한다.
 - [비용 한도가 적용된 턴](omp.md)에서는 OMP의 구체적인 추론 수준을 고정해 별도의 유료 분류를 건너뛴다. 이 경우 `ultrathink` 활성화 증거만으로 최고 추론 수준이 적용됐다고 판단할 수 없다.
+- 도구를 사용하는 비용 제한 턴에서는 빈 작업 이름에 대한 추가 청구를 막기 위해 OMP 내부의 모델 전환을 끈다. 허브에서 지정한 역할별 `failover` 정책은 재시도 가능한 실패에 계속 적용한다.
 - `--estimate`는 한 번의 시도에 드는 예상 USD다. 양수 추정값과 남은 예산이 모두 있으면 단계 수를 줄일 수 있다. 두 번의 예상 비용도 남지 않으면 자동 워크플로를 생략한다. 0은 추정치가 없음을 뜻한다. Hub가 실제 승인 시 잔여 예산과 이미 예약한 비용을 확인한다.
 
 ## 종류와 역할 · Task kinds and roles
@@ -87,6 +88,7 @@ Use the commands above with real IDs from the project, model and task listings. 
 - The task's explicit model and thinking choices each take precedence over the role setting. Otherwise OMP selects its configured model, including custom providers such as 9router-go. The role's ordered `failover` list excludes empty entries, duplicates and the selected model. Use `catdori model set "$SESSION" "$MODEL" --thinking medium` to change one session.
 - Default effort is `low` for questions, simple edits and constrained budgets, `medium` for normal work and preflight research, and `high` for heavy work or review. The planner requests `auto` for `ultrathink` and `super-plan`. Inspect the session for the effective effort supported by OMP and the model.
 - A [turn with a cost limit](omp.md) pins OMP's concrete effort and skips the paid classifier. An `ultrathink` notice alone cannot establish that the model used its highest effort.
+- Limited turns with tools disable OMP model fallback to prevent a paid fallback after an empty task label. The hub still applies the role's `failover` policy on eligible retries.
 - `--estimate` is expected USD per attempt. Zero means unknown. Positive estimates and remaining budgets can reduce the session count. When less than twice the estimate remains, automatic workflow selection is skipped. The Hub checks actual remaining budget and active reservations at dispatch.
 - An omitted workflow or `auto` recognizes a lowercase first token, optionally with a leading slash. Heavy writable work prefers available `superstack`, then `orchestrate` if at least two sessions are permitted and `task` is available, then plain OMP. `none` prevents CatDori from adding a keyword. OMP can still interpret the original text or run globally configured extensions.
 - Questions and reviews allow only `ultrathink`. Read-only sessions restrict OMP to `read`, `grep` and `glob`. Explicit tools or extensions can require a writable analysis session. Both `super-research` and `super-graph` can create files in the project. For a read-only analysis, use `--kind analysis --workflow none`.

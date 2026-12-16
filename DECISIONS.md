@@ -112,3 +112,11 @@
     to check task-label charges at delegation and subsequent requests.
     Keep automatic compaction asynchronous. Check the remaining allowance
     before manual compaction and honor cost refusals through shutdown.
+
+24. Use OMP's session-scoped setting to debit new task-label charges from
+    the running limit. Keep the operator's roles and offline policy. On
+    limited turns with tools, disable native model fallback and interrupt
+    running tasks in sessions with a pending title when funds run out.
+    Preserve concurrent work admitted within the allowance, including
+    two summary parts queued for a single provider slot. Verify the
+    optional display summary independently from those two requests.

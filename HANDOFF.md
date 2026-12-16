@@ -184,3 +184,13 @@ thinking levels, the native task journals and a billed label. Verify Git
 HEAD, working changes and test execution after a queued compact succeeds
 or reaches the limit. Check the npm package under single-core load for
 session lease errors. Keep earlier failures in the verification history.
+
+Both reviewers held `d0139c1`. Reproduce the [paid label and summary
+sequence](docs/testing/results.ko.md#하위-작업-이름과-분할-압축) against
+`6d5fba7` and later revisions. Confirm both earlier summaries appear
+in the optional display request only with funds left. Check the OMP
+provider slot wait if HTTP delivery was serialized. Verify a blank
+title and a transient error under a cost limit with and without offline
+mode. Inspect the committed branch and persisted charges through a hub
+restart. A single-core npm cold start can lose a session lease. Preserve
+the failure and compare against the standalone build before retrying.

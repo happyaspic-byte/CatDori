@@ -238,3 +238,22 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   and 36 targeted cases repeated 100 times each.
 - REVIEW · Run 52 opt-in tests, CI, independent reviews and deployment
   checks on the candidate. Revalidate the integrated revision.
+
+### Task labels, retries and split compaction
+
+- BLOCKED · Both reviewers held `d0139c1` after CI passed. A short
+  display summary could start after two paid summaries exhausted the
+  remaining balance. A blank label or HTTP 503 could trigger a new call.
+- VERIFIED · At `6d5fba7` both OMP distributions passed 19 focused
+  scenarios each. The 217 default Go tests ran under the race detector
+  and 36 checks passed 100 times each. With a paid label, the split
+  compact cases made 6, 8, 8 and 9 calls. Only the last one sent the
+  display request. A further 31 checks included two hub restarts and
+  provider slot timing. The worker kept a refused edit uncommitted.
+- VERIFIED · On a single core, a fresh npm run reported five session
+  storage failures in six selected cases. All six passed separately
+  with the standalone executable and on npm after a catalog probe.
+- REVIEW · Run all 54 opt-in tests, check cold starts and reported
+  persistence errors on constrained workers, and bind CI, deployment
+  checks and both reviews to the current candidate. Repeat the full
+  verification on the integrated revision before publishing.

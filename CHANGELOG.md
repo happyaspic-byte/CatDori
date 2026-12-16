@@ -17,6 +17,10 @@
 
 ### Reliability checks
 
+- Counted paid task labels toward OMP's compaction limit. Disabled model
+  fallback on turns with tools and a cost limit. Cancelled pending label
+  retries at exhaustion and verified when OMP skips the display summary.
+
 - Skipped separate thinking and stop classifiers on turns with a cost
   limit, checked native task-label charges and prevented automatic commits
   after a manual compaction was refused for lack of funds.

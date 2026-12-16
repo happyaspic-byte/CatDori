@@ -219,6 +219,26 @@ CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
 상위 도구 결과에 복사된 비용과 하위 세션의 과거 이력은 중복 계산하지
 않는다. 이미 시작한 호출의 최종 금액은 응답이 끝나야 알 수 있다.
 
+`tiny/online-candidates.ts`는 `retry.modelFallback`이 꺼지면 첫 번째로
+선택 가능한 역할을 쓴다. `models.offline`에서는 이름 생성 역할이 없어도
+현재 공급자의 모델을 쓸 수 있다. `packages/ai/src/oneshot-retry.ts`의
+동일 모델 재시도는 별도 경로다. `task/executor.ts`는 이름 생성과 하위
+작업에 같은 중단 신호를 전달한다. 확장은 `assistant_message`에서 저장
+직전의 응답 비용을 포함하고 `turn_end`에서 기록된 비용을 확인한다.
+잔액이 없고 이름을 기다리는 세션은 `getAsyncJobSnapshot`과
+`cancelAsyncJob`으로 실행 중인 `task`를 취소한다. 도구 설정과 이벤트
+형식은 `extensibility/extensions/types.ts`에서 확인했다.
+
+`session/cost-gate.ts`의 `check`는 요청을 허용할 때마다 루트 설정을
+다시 읽는다. 확장은 `config/settings.ts`의 `findScopedSettings`로
+세션의 한도를 확인한 뒤 새 이름 생성 비용만큼 `session/settings.ts`의
+`cfgSessionMaxCost.override`로 메모리 한도를 낮춘다. 프로필 파일은
+그대로 둔다. `packages/agent/src/compaction/compaction.ts`는 분할 요약
+두 개를 동시에 시작하고 그 결과를 받은 뒤 `generateShortSummary`를
+호출한다. `sdk.ts`의 비용 검사가 `packages/ai/src/stream.ts`의
+`acquireProviderSlot`보다 먼저 실행되므로 동시 전송을 제한해도 허용된
+요약이 대기열에 남을 수 있다. 뒤따르는 표시용 요약은 별도로 검사한다.
+
 `session/session-maintenance.ts`의 `#emitManualCompactionEnd`와 RPC의
 `compact` 실패 응답에는 `session/cost-gate.ts`의 거절 문구만 들어가고
 오류 코드가 없을 수 있다. 워커는 대기 중인 수동 압축을 보내기 전에 잔액을

@@ -190,7 +190,7 @@ to check that the measured amount remains and the total is uncertain.
 ```sh
 go test -race -count=100 -run '^Test(BudgetedConfig|DelegatedCostRefusal|CompactRefusal|QueuedCompactionBudget)$' ./internal/omp
 CATDORI_OMP_TEST=1 go test -race -count=1 -p 1 -timeout=10m -v \
-  -run '^Test(RealOMP(BudgetedThinking|BudgetedChildThinking|LiveModel)|RealWorkerBudgetedCompact)$' \
+  -run '^Test(RealOMP(BudgetedThinking|BudgetedChildThinking|LiveModel|LabelRetryBudget)|RealWorker(BudgetedCompact|LabelCompactionBudget))$' \
   ./internal/omp ./internal/worker
 ```
 
@@ -202,6 +202,12 @@ while an OMP question is pending. The limited session must still show a
 concrete effort. Enable a paid `tiny` model and verify delegation stops
 before an unaffordable label or follow-up. Queue a compact at the edit
 approval. Check the worktree, HEAD and test receipt on refusal and success.
+Return a blank title with a second paid role configured. Return HTTP 503
+and spend the remaining allowance while the title is backing off. Check
+that the title is attempted only once, also in offline mode. After a
+successful paid title, test a queued split compact at $0.000119, $0.000159,
+$0.000160 and $0.000161. Expect 6, 8, 8 and 9 calls. Only the last case
+should send a display request containing both previous summaries.
 
 ## Executed paths and pass criteria
 
@@ -337,6 +343,11 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 모델을 바꾸고 적용 수준과 프로필을 확인합니다. 유료 이름 생성 모델을
 등록한 뒤 위임과 후속 호출의 차단 시점도 확인합니다. 파일 승인 시점에
 압축을 요청하고 거절과 성공에 따른 커밋과 프로젝트 시험 결과를 비교합니다.
+이름이 비었을 때의 다른 모델 전환과 HTTP 503 이후 같은 모델의 재시도를
+각각 검사합니다. 오프라인 모드에서도 예산을 소진한 뒤 재시도가 없어야 합니다.
+유료 이름 생성에 이어 분할 압축을 요청한 경우 0.000119, 0.000159,
+0.000160, 0.000161달러 한도에서 호출 수는 6, 8, 8, 9회입니다. 마지막
+경우에만 앞선 요약 두 개를 포함한 표시용 요청이 전송됩니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

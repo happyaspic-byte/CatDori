@@ -86,7 +86,16 @@ limits other background judgments. See [the operator settings](../operations/omp
 OMP can still generate a paid label for a delegated task. The extension
 checks the native usage statistics across the live sessions, keeping the
 final contributions from closed sessions. It excludes inherited child
-history and usage copied into the parent's task result. Only the root
+history and usage copied into the parent's task result. It deducts new
+label charges once from the native in-memory threshold. The gate then
+sees the same balance for each compaction request. Two summaries may be
+admitted together before they queue for a single provider slot. A short
+display summary that needs their outputs gets a separate check.
+
+An empty label cannot switch to a fallback model on a limited turn with
+tools. A transient error can retry on the same model. At exhaustion, a
+session with a pending label cancels its running task jobs using OMP's
+async job API. The title and the task share a signal. Only the root
 reports a refusal, scoped to the turn. The adapter handles late reports
 while draining messages and rechecks the measured balance before manual
 compaction. The hub still settles actual usage from the normal receipts.
