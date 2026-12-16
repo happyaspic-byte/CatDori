@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 	_ "modernc.org/sqlite"
@@ -133,6 +134,22 @@ func (l *ledger) init(ctx context.Context) error {
 	var version int
 	if err := l.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
+	}
+	if version == 0 {
+		// Simultaneous journal mode upgrades can fail immediately with
+		// SQLITE_BUSY, bypassing busy_timeout. Serialize only first use,
+		// including across SSH processes. A crashed owner releases the lock.
+		lock := flock.New(filepath.Join(l.dir, "initialize.lock"), flock.SetPermissions(0600))
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := lock.TryLockContext(wait, 5*time.Millisecond); err != nil {
+			return fmt.Errorf("waiting for worker ledger initialization: %w", err)
+		}
+		defer lock.Unlock()
+		// Another connection may already have committed the entire schema.
+		if err := l.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
 	}
 	if version == 0 {
 		var mode string

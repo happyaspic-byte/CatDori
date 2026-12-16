@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/happyaspic-byte/CatDori/internal/gitops"
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 )
@@ -206,8 +207,10 @@ func TestConcurrentFirstConnection(t *testing.T) {
 	target := local(t)
 	errs := make(chan error, 16)
 	ids := make(chan string, 16)
+	start := make(chan struct{})
 	for range cap(ids) {
 		go func() {
+			<-start
 			conf, err := defaults(target)
 			if err != nil {
 				errs <- err
@@ -222,6 +225,7 @@ func TestConcurrentFirstConnection(t *testing.T) {
 			errs <- l.db.Close()
 		}()
 	}
+	close(start)
 	for range cap(ids) {
 		if err := <-errs; err != nil {
 			t.Error(err)
@@ -234,6 +238,30 @@ func TestConcurrentFirstConnection(t *testing.T) {
 			t.Fatal("worker identity did not persist")
 		}
 		id = next
+	}
+}
+
+func TestLedgerInitializationWait(t *testing.T) {
+	conf, err := defaults(local(t))
+	must(t, err)
+	lock := flock.New(filepath.Join(conf.StateDir, "initialize.lock"), flock.SetPermissions(0600))
+	must(t, lock.Lock())
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if l, err := openLedger(ctx, conf.StateDir); !errors.Is(err, context.DeadlineExceeded) {
+		if l != nil {
+			l.db.Close()
+		}
+		t.Fatalf("open did not respect the waiting caller's deadline: %v", err)
+	}
+	must(t, lock.Unlock())
+	first := open(t, conf)
+	// Regular reads must not queue behind an initializer.
+	must(t, lock.Lock())
+	again := open(t, conf)
+	if again.identity == "" || again.identity != first.identity {
+		t.Fatal("worker identity changed after interrupted first use")
 	}
 }
 
