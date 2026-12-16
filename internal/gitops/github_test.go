@@ -462,3 +462,33 @@ func TestPaginatedChecks(t *testing.T) {
 		t.Fatal("empty CI counted as success")
 	}
 }
+
+func TestMergeReplyIsJournaledBeforeConfirmation(t *testing.T) {
+	s := repoFixture{created: true}
+	g := s.client(t)
+	before := 0
+	marker := errors.New("receipt store unavailable")
+	sha, err := g.MergeWithIntent(t.Context(), sampleRepo, 7, gate(), func() error {
+		before = s.pulls
+		return nil
+	}, func(received string) error {
+		if received != mergedSHA || s.puts != 1 || !s.merged || s.pulls != before {
+			t.Fatalf("unexpected write order: receipt=%s requests=%d reads=%d", received, s.puts, s.pulls)
+		}
+		return marker
+	})
+	if sha != "" || !errors.Is(err, marker) || s.pulls != before || s.puts != 1 {
+		t.Fatalf("an acknowledgement failure must stop confirmation: %s %v", sha, err)
+	}
+	// A previous receipt must block even an otherwise valid second write.
+	acknowledged := gate()
+	acknowledged.ExpectedMerge = mergedSHA
+	if _, err := g.Merge(t.Context(), sampleRepo, 7, acknowledged); err == nil || s.puts != 1 || s.pulls != before {
+		t.Fatal("accepted a second submission for a recorded merge")
+	}
+	acknowledged.ExpectedMerge = baseSHA
+	s.change = "bad run"
+	if _, err := g.StatusFor(t.Context(), sampleRepo, 7, &acknowledged); !errors.Is(err, ErrMergeConflict) || s.pulls != before+1 {
+		t.Fatalf("an inconsistent merge must be surfaced before CI: %v", err)
+	}
+}

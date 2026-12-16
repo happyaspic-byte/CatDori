@@ -14,6 +14,20 @@ import (
 // temporary read failure must not be confused with observing a different head.
 var ErrRevisionChanged = errors.New("remote revision changed; invalidate earlier evidence")
 
+// ErrMergeConflict records a contradictory observation even when a later
+// check or review request would fail before the end of the read.
+var ErrMergeConflict = errors.New("GitHub merge SHA contradicts the merge receipt, inspect GitHub")
+
+func (gate Gate) checkIdentity(p Pull) error {
+	if !gate.matches(p) {
+		return ErrRevisionChanged
+	}
+	if gate.ExpectedMerge != "" && p.Merged && p.MergeSHA != gate.ExpectedMerge {
+		return ErrMergeConflict
+	}
+	return nil
+}
+
 type pullRef struct {
 	SHA  string `json:"sha"`
 	Ref  string `json:"ref"`
@@ -90,8 +104,10 @@ func (g GitHub) StatusFor(ctx context.Context, repo string, number int, expected
 	if err != nil {
 		return Pull{}, err
 	}
-	if expected != nil && !expected.matches(first) {
-		return Pull{}, ErrRevisionChanged
+	if expected != nil {
+		if err := expected.checkIdentity(first); err != nil {
+			return Pull{}, err
+		}
 	}
 	checks, err := g.checks(ctx, repo, first.SHA)
 	if err != nil {
@@ -104,6 +120,11 @@ func (g GitHub) StatusFor(ctx context.Context, repo string, number int, expected
 	p, err := g.pull(ctx, repo, number)
 	if err != nil {
 		return Pull{}, err
+	}
+	if expected != nil {
+		if err := expected.checkIdentity(p); err != nil {
+			return Pull{}, err
+		}
 	}
 	if err := p.compareRevision(first); err != nil {
 		return Pull{}, err

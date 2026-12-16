@@ -236,6 +236,10 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 	var live gitops.Pull
 	var err error
 	gate := gitops.Gate{Enabled: p.AutoMerge, Base: p.Base, Branch: t.Branch, SHA: t.Commit, TestSHA: e.TestSHA, ReviewSHA: e.ReviewSHA, Author: e.Author, Reviewer: e.Reviewer, RequiredChecks: p.RequiredChecks}
+	gate.ExpectedMerge = e.MergeReceiptSHA
+	if gate.ExpectedMerge == "" {
+		gate.ExpectedMerge = e.MergedSHA
+	}
 	if pr.Number == 0 {
 		live, err = h.github.EnsurePR(ctx, p.Repo, p.Base, t.Branch, t.Commit, "CatDori task "+t.ID, "Automated submission. Independent review and configured tests cover commit "+t.Commit+".")
 	} else {
@@ -306,7 +310,7 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 	if err != nil || !merge {
 		return err
 	}
-	sha, err := h.github.MergeWithIntent(ctx, p.Repo, live.Number, gate, func() error {
+	_, err = h.github.MergeWithIntent(ctx, p.Repo, live.Number, gate, func() error {
 		return h.run(ctx, func(q *transaction) error {
 			current := must[Task](q, "task", taskID)
 			proj := must[Project](q, "project", t.ProjectID)
@@ -324,20 +328,27 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			q.log("info", "git.merge.request", taskID, t.Commit)
 			return q.err
 		})
+	}, func(sha string) error {
+		// The external write has already completed. Persist its response
+		// even if the poll timeout expires while reading the last bytes.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return h.run(saveCtx, func(q *transaction) error {
+			e := must[evidence](q, "evidence", taskID)
+			if sha == "" || !e.Merging || e.PullID != pr.ID || e.PushedSHA != t.Commit {
+				return errors.New("unconfirmed merge outcome")
+			}
+			e.MergeReceiptSHA = sha
+			e.Next = q.now
+			q.put("evidence", t.ID, t.ProjectID, e)
+			q.log("info", "git.merge.receipt", taskID, sha)
+			return q.err
+		})
 	})
 	if err != nil {
 		return h.deferPull(ctx, t.ID, err)
 	}
-	return h.run(ctx, func(q *transaction) error {
-		e := must[evidence](q, "evidence", taskID)
-		if sha == "" || !e.Merging {
-			return errors.New("unconfirmed merge outcome")
-		}
-		e.MergeReceiptSHA = sha
-		e.Next = q.now
-		q.put("evidence", t.ID, t.ProjectID, e)
-		return q.err
-	})
+	return nil
 }
 
 func (q *transaction) invalidatePull(t *Task, e *evidence) {
@@ -359,6 +370,13 @@ func (h *Hub) deferPull(ctx context.Context, taskID string, problem error) error
 		}
 		e := must[evidence](q, "evidence", taskID)
 		e.Publishing = false
+		if errors.Is(problem, gitops.ErrMergeConflict) {
+			e.Merging = false
+			e.Uncertain = true
+			q.transition(&t, Failed, gitops.ErrMergeConflict.Error())
+			q.put("evidence", t.ID, t.ProjectID, e)
+			return q.err
+		}
 		if errors.Is(problem, gitops.ErrRevisionChanged) {
 			q.invalidatePull(&t, &e)
 			q.put("evidence", t.ID, t.ProjectID, e)

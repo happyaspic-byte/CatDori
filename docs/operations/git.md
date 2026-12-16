@@ -96,6 +96,8 @@ session IDs. This verdict supplies no commit evidence or publication rights.
 - The worker confirms the actual merge on the target branch and runs the
   configured regression command using a separate checkout. A mismatch
   between the merge response and the observed merge commit stops the task.
+  The hub saves a valid response before its first confirming read. If that
+  read fails, it can accept the same SHA after restart without resubmitting.
   After regression the hub reads the PR and CI results again before allowing
   cleanup or releasing dependent tasks. Cleanup preserves
   dirty or ignored files, unpublished commits, and local task branches.
@@ -153,7 +155,9 @@ GitHub 병합 요청은 소스 SHA만 고정하므로 대상 브랜치 보호 �
 응답이 끊기면 PR 및 병합 SHA를 먼저 대조하세요. squash, rebase 또는 병합 대기열만
 허용한 저장소에서는 기존 수동 절차를 사용합니다.
 
-병합 응답과 후속 조회의 병합 SHA가 다르면 작업을 중단합니다. 별도 워크트리에서
+허브는 첫 확인 조회 전에 병합 응답의 SHA를 저장합니다. 확인 조회가 끊겨도
+재시작 후 동일한 SHA를 확인하면 중복 병합 없이 진행합니다. 다른 SHA가 관측되면
+작업을 중단합니다. 별도 워크트리에서
 실제 병합 커밋으로 회귀 테스트를 실행한 뒤 PR과 CI를 다시 조회합니다.
 수동으로 병합하고 `required_checks`가 비어 있어도 원래 PR 소스 SHA에서 CI가
 최소 하나 성공해야 합니다. 대기·실패 중인 검사가 없어야 하며 필수 검사가

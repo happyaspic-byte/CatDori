@@ -79,4 +79,5 @@ type Gate struct {
 	Author         string   `json:"author"`
 	Reviewer       string   `json:"reviewer"`
 	RequiredChecks []string `json:"required_checks,omitempty"`
+	ExpectedMerge  string   `json:"expected_merge,omitempty"`
 }

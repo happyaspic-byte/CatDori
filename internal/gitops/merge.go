@@ -11,6 +11,8 @@ import (
 func (gate Gate) evidence() error {
 	author, reviewer := strings.TrimSpace(gate.Author), strings.TrimSpace(gate.Reviewer)
 	switch {
+	case gate.ExpectedMerge != "":
+		return errors.New("merge already acknowledged, reconcile the existing receipt")
 	case !gate.Enabled:
 		return errors.New("automatic merge is disabled")
 	case !validSHA(gate.SHA) || !managedBranch(gate.Branch):
@@ -75,12 +77,13 @@ func (gate Gate) CheckCI(p Pull) error {
 // It never modifies repository rules, retries a write, or requests a bypass.
 // The caller can distinguish an ambiguous result by reconciling with Status.
 func (g GitHub) Merge(ctx context.Context, repo string, number int, gate Gate) (string, error) {
-	return g.MergeWithIntent(ctx, repo, number, gate, nil)
+	return g.MergeWithIntent(ctx, repo, number, gate, nil, nil)
 }
 
-// MergeWithIntent calls record after the final read-only checks and before
-// issuing the single merge request. A failed intent write aborts the merge.
-func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, gate Gate, record func() error) (string, error) {
+// MergeWithIntent records intent before the single merge request and the
+// successful reply before any confirming read. A failed intent aborts the
+// write. A lost confirmation cannot discard a recorded receipt.
+func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, gate Gate, record func() error, receipt func(string) error) (string, error) {
 	if err := gate.evidence(); err != nil {
 		return "", err
 	}
@@ -139,12 +142,21 @@ func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, ga
 	if !answer.Merged || !validSHA(answer.SHA) {
 		return "", errors.New("GitHub did not confirm merge")
 	}
-	confirmed, err := g.pull(ctx, repo, number)
-	if err == nil && !gate.matches(confirmed) {
-		return "", ErrRevisionChanged
+	if receipt != nil {
+		if err := receipt(answer.SHA); err != nil {
+			return "", err
+		}
 	}
-	if err != nil || !confirmed.Merged || confirmed.MergeSHA != answer.SHA {
-		return "", errors.New("merge outcome uncertain; reconcile pull request before proceeding")
+	gate.ExpectedMerge = answer.SHA
+	confirmed, err := g.pull(ctx, repo, number)
+	if err != nil {
+		return "", err
+	}
+	if err := gate.checkIdentity(confirmed); err != nil {
+		return "", err
+	}
+	if !confirmed.Merged {
+		return "", errors.New("merge outcome uncertain, reconcile pull request before proceeding")
 	}
 	return answer.SHA, nil
 }
