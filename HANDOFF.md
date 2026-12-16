@@ -74,3 +74,10 @@ The subsequent fixes are `978c054`, `ee7a776`, `71f6afc` and `1bd2c87`. Check
 `TestRealSSHOMP` for the actual remote executable path in each installation
 mode. Require four attempts, four model requests and four usage rows after
 recovery in `TestCompiledConcurrentSSHRecovery`.
+
+At `a1d28c0` the locked npm process suite caught a Bun placeholder in the
+SSH test path. `7888308` fixes the fixture. Check all three runtime paths
+from `TestRealSSHOMP`. Run `scripts/verify-integrations.sh` from a clean
+checkout as well as the standalone distribution. Keep npm lifecycle scripts
+disabled. The npm check must resolve Bun inside the pinned platform package.
+See [the failure and retest record](docs/testing/results.ko.md).

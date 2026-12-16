@@ -82,3 +82,15 @@ only initial conversion, `ee7a776` checks remote executable selection and
 daemon warm. A follow-up test at one CPU exposed a session lease timeout
 under competing load. In `1bd2c87`, new turns take bounded priority over
 background catalog work. See [the reproduction commands](docs/testing/results.ko.md).
+
+- The PR checks and independent reviews at `a1d28c0` passed, but a clean
+  lockfile installation exposed a second SSH fixture path-order problem.
+  The npm OMP directory contained an uninitialized Bun shim. `7888308`
+  preserves the caller's tool order, checks Bun and Node over SSH, and
+  adds a regression for both shadowing directions. The two OMP distributions
+  and the three-worker recovery scenario passed targeted retests. Repeat
+  the complete gates on the new commit before integrating.
+- A network-isolated Ubuntu 24.04.5 VM ran the managed installation, timer,
+  upgrade, rollback and process restart under a real systemd user manager.
+  The first reboot log was incomplete. Require a separate post-reboot trace
+  before recording startup before login in the release verification report.
