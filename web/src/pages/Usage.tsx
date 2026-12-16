@@ -87,7 +87,7 @@ export function Usage() {
     </div>
     <Panel>
       {!entries.length ? <Empty icon={ChartNoAxesCombined} title={t("해당 기간에 기록된 사용량이 없습니다", "No usage reported in this period")} /> :
-        !items.length ? <NoResults /> : <Paged items={items}>{rows => <div className="data-table">
+        !items.length ? <NoResults /> : <Paged items={items}>{rows => <div className="data-table" tabIndex={0} role="region" aria-label={term("usage")}>
           <table><thead><tr><th>{term(group)}</th><th>{t("입력", "Input")}</th><th>{t("출력", "Output")}</th>
             <th>{t("캐시 읽기 / 쓰기", "Cache read / write")}</th><th>{t("총 토큰", "Tokens")}</th><th>USD</th></tr></thead>
             <tbody>{rows.map(item => <tr key={item.key}>

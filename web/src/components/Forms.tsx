@@ -9,7 +9,7 @@ import { useAction } from "../live.ts";
 import { useLocale } from "../locale.tsx";
 import { taskKinds, thinkingLevels } from "../types.ts";
 import type { Policy, Project, Task, Worker } from "../types.ts";
-import { CheckField, Field, FormFooter, IconButton, Modal, SearchBox } from "./UI.tsx";
+import { CheckField, Field, FormFooter, IconButton, Modal, Paged, SearchBox } from "./UI.tsx";
 
 type Editor = Exclude<Overlay, { kind: "search" | "navigation" }>;
 
@@ -31,7 +31,7 @@ function EditorDialog({ title, submit, save, children, disabled, danger, compact
         notify(message ?? t("저장했습니다.", "Changes saved."));
       });
     }}>
-      <div className="form-body">{children}</div>
+      <div className="form-body" tabIndex={compact ? 0 : undefined}>{children}</div>
       <FormFooter label={submit} onClose={close} error={connection === "offline" ? t("허브 연결이 끊겼습니다.", "Hub disconnected.") : error}
         pending={pending} disabled={disabled || connection === "offline"} danger={danger} />
     </form>
@@ -128,7 +128,7 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
       <Field label={t("우선순위", "Priority")} hint={t("0–100, 높을수록 먼저 처리", "0–100, higher runs first")}>
         <input type="number" min={0} max={100} required value={priority} onChange={e => setPriority(e.target.value)} />
       </Field>
-      <Field label={t("제목 (선택)", "Title (optional)")} wide>
+      <Field label={started ? t("제목", "Title") : t("제목 (선택)", "Title (optional)")} wide>
         <input data-focus placeholder={t("작업을 한 줄로 요약하세요", "Summarize the task")} value={title} onChange={e => setTitle(e.target.value)} />
       </Field>
       {issue && <p className="notice wide"><CircleAlert size={16} />
@@ -171,13 +171,14 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
       <div className="stack small">
         <SearchBox value={termSearch} set={setTerm} label={t("선행 작업 검색", "Search dependencies")} />
         <div className="choice-list">
-          {options.map(item => <CheckField key={item.id} label={item.title}
+          {!!options.length && <Paged items={options} size={40}>{rows => rows.map(item => <CheckField key={item.id} label={item.title}
             hint={term(item.status) + " · " + item.id} disabled={started} checked={dependencies.includes(item.id)}
-            set={() => setDependencies(toggle(dependencies, item.id))} />)}
+            set={() => setDependencies(toggle(dependencies, item.id))} />)}</Paged>}
           {!options.length && <small>{t("선택할 작업이 없습니다.", "No tasks available.")}</small>}
         </div>
       </div>
     </details>}
+    {dependencies.length > 128 && <p className="notice negative" role="alert">{t("선행 작업은 최대 128개입니다.", "Select at most 128 dependencies.")}</p>}
     {selected && <small className="row wrap">{t("프로젝트 정책", "Project policy")}
       <span>Git Worktree · {term(selected.worktree ? "enabled" : "disabled")}</span>
       <span>Auto PR · {term(selected.auto_pr ? "enabled" : "disabled")}</span>
@@ -223,7 +224,7 @@ function ProjectEditor({ project }: { project?: Project }) {
     <Field label={t("프로젝트 이름", "Project name")}>
       <input data-focus required value={name} onChange={e => setName(e.target.value)} />
     </Field>
-    <Field label={t("허브의 프로젝트 경로", "Project path on hub")} hint={t("허브에서는 절대 경로, SSH 전용 프로젝트는 워커 루트 기준 상대 경로", "Absolute path on the hub, or a path relative to worker root for SSH-only projects")}>
+    <Field label={t("허브의 프로젝트 경로", "Project path on hub")} hint={t("절대 경로는 로컬 전용입니다. 원격 워커 경로를 별도로 지정할 수 있습니다. 상대 경로는 SSH 전용입니다.", "Absolute paths are local unless mapped per remote worker below. Relative paths are SSH-only.")}>
       <input className="mono" placeholder="/srv/projects/…" required value={path} onChange={e => setPath(e.target.value)} />
     </Field>
     <CheckField label={t("Git worktree로 작업 격리", "Isolate tasks with Git worktrees")}
@@ -258,7 +259,7 @@ function ProjectEditor({ project }: { project?: Project }) {
     {!!workers.length && <details className="advanced">
       <summary>{t("원격 워커 경로", "Remote worker paths")}</summary>
       <div className="stack">
-        <small>{t("워커 루트 기준 상대 경로를 입력하세요.", "Use paths relative to each worker root.")}</small>
+        <small>{t("원격 워커 루트 기준 상대 경로를 입력하세요. 절대 경로로 등록한 프로젝트는 명시적으로 매핑한 워커만 원격 실행할 수 있습니다.", "Use paths relative to the remote root. An absolute project path needs an explicit mapping for each remote worker.")}</small>
         {workers.map(w => <Field key={w.id} label={w.name}><input value={paths[w.id] ?? ""} onChange={e => setPaths({ ...paths, [w.id]: e.target.value })} /></Field>)}
       </div>
     </details>}

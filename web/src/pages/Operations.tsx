@@ -27,7 +27,7 @@ function ApprovalCard({ item }: { item: Approval }) {
     <div className="panel-body stack">
       <div className="between"><small>{item.kind} · {date(item.created_at, "full")}</small>
         {item.session_id && <a className="text-button" href={link("sessions", item.session_id)}>{term("sessions")}<ArrowRight size={14} /></a>}</div>
-      <pre className="request-text" dir="auto">{item.question}</pre>
+      <pre className="request-text" tabIndex={0} dir="auto">{item.question}</pre>
       {item.status === "pending" && admin ? <>
         {item.options?.length ? <Field label={t("응답 선택", "Select answer")}>
           <select value={answer} onChange={e => setAnswer(e.target.value)}>
@@ -37,7 +37,7 @@ function ApprovalCard({ item }: { item: Approval }) {
         </Field> : <Field label={t("응답", "Answer")}><textarea rows={2} value={text} onChange={e => setText(e.target.value)} /></Field>}
         <div className="row end">
           <button type="button" className="btn outline-danger" onClick={() => submit(false)}><X size={15} />{t("거절", "Reject")}</button>
-          <button type="button" className="btn primary" disabled={!!item.options?.length && !answer}
+          <button type="button" className="btn primary" disabled={item.options?.length ? !answer : item.kind === "question" && !text.trim()}
             onClick={() => submit(true)}><Check size={16} />{t("승인", "Approve")}</button>
         </div>
       </> : item.answer && <pre className="plain">{item.answer}</pre>}

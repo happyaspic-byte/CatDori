@@ -225,7 +225,9 @@ export type Settings = {
 };
 export type Snapshot = {
   user: User;
+  users?: User[];
   version: string;
+  restore_pending: boolean;
   started_at: string;
   projects: Project[];
   tasks: Task[];

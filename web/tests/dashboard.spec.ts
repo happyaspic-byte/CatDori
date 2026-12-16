@@ -1,0 +1,268 @@
+import { expect, test } from "@playwright/test";
+import { AxeBuilder } from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { pages } from "../src/domain.ts";
+import type { User } from "../src/types.ts";
+import { simulator } from "./simulator.ts";
+
+async function open(page: Page, path = "overview", role: User["role"] = "admin") {
+  const model = await simulator(page, role);
+  await page.goto("/#/" + path);
+  await expect(page.locator(".connection")).toHaveText("실시간");
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  const submit = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  return { ...model, button, dialog, submit };
+}
+async function capture(page: Page, name: string) {
+  if (!process.env.CATDORI_UI_CAPTURES) return;
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: process.env.CATDORI_UI_CAPTURES + "/" + name + ".png", fullPage: true, animations: "disabled" });
+}
+
+test("navigation, project filters, WS invalidation and search keyboard shortcuts", async ({ page }) => {
+  const { state, errors, invalidate, button } = await open(page);
+  await expect(page.locator("nav a")).toHaveCount(15);
+  await expect(page.locator(".stat").first().locator("strong")).toHaveText("1");
+  await expect(page.locator(".plot-body .bar-group")).toHaveCount(24);
+  await button("7d").click();
+  await expect(page.locator(".plot-body .bar-group")).toHaveCount(7);
+  await capture(page, "activity");
+  state.tasks[0].status = "completed";
+  invalidate();
+  await expect(page.locator(".stat").first().locator("strong")).toHaveText("0");
+  await page.getByLabel("Project filter").selectOption("p2");
+  await expect(page.locator(".compact-list")).not.toContainText("Build API");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("searchbox").fill("Build API");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("h1")).toHaveText("Build API");
+  await expect(page.getByLabel("Project filter")).toHaveValue("p1");
+  await expect(page.locator(".dependency-graph")).toContainText("Review types");
+  await expect(page.locator(".dependency-graph")).toContainText("Generate docs");
+  expect(errors).toEqual([]);
+});
+
+test("task lifecycle, dependent tasks and idempotent request", async ({ page }) => {
+  const { button, submit, seen, dialog, errors } = await open(page, "tasks/t1");
+  await button("Pause").click();
+  await button("Resume").click();
+  await expect(button("Pause")).toBeVisible();
+  await page.locator("nav a[href='#/tasks']").click();
+  await button("New task").click();
+  await dialog.getByRole("combobox", { name: "Project", exact: true }).selectOption("p1");
+  await dialog.getByLabel("Instructions", { exact: true }).fill("Write a review");
+  await dialog.getByLabel("Task type").selectOption("review");
+  await dialog.getByLabel("Thinking level").selectOption("high");
+  await dialog.getByLabel("Workflow").selectOption("ultrathink");
+  await dialog.getByLabel("Priority").fill("0");
+  await dialog.locator("summary").click();
+  await dialog.getByLabel(/Review types/).check();
+  await capture(page, "task-editor");
+  await submit("Enqueue task");
+  await expect(dialog).toHaveCount(0);
+  expect(seen.map(x => x.path)).toEqual(["tasks/t1/pause", "tasks/t1/resume", "tasks"]);
+  expect(seen[2].key).toBeTruthy();
+  expect(seen[2].body).toMatchObject({ priority: 0, project_id: "p1", kind: "review", workflow: "ultrathink", thinking: "high", dependencies: ["t2"] });
+  expect(errors).toEqual([]);
+});
+
+test("model updates, messages, approval options and decline", async ({ page }) => {
+  const { button, submit, seen, errors, state, invalidate } = await open(page, "sessions/s1");
+  await expect(page.locator(".messages")).toContainText("<strong>Literal text</strong>");
+  await expect(page.locator(".messages pre strong")).toHaveCount(0);
+  await page.getByLabel("Message", { exact: true }).fill("Continue");
+  await button("Send").click();
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("");
+  await button("Change model").click();
+  await page.getByLabel("Thinking level").selectOption("max");
+  await submit("Save changes");
+  await page.locator("nav a[href='#/approvals']").click();
+  await expect(button("Approve")).toBeDisabled();
+  await page.getByLabel("Select answer").selectOption("Run");
+  await button("Approve").click();
+  await submit("Approve");
+  await expect(button("Approve")).toHaveCount(0);
+  state.approvals[0].status = "pending";
+  invalidate();
+  await button("Reject").click();
+  await submit("Reject");
+  await expect(button("Reject")).toHaveCount(0);
+  expect(seen.map(x => x.path)).toEqual(["sessions/s1/message", "sessions/s1", "approvals/r1/approve", "approvals/r1/reject"]);
+  expect(seen[1].body.thinking).toBe("max");
+  expect(seen[2].body.answer).toBe("Run");
+  expect(errors).toEqual([]);
+});
+
+test("CI evidence, external issue text and worker samples", async ({ page }) => {
+  const { button, dialog, errors } = await open(page, "github/gh1");
+  await expect(page.locator("main")).toContainText("Revalidation is required");
+  await expect(page.locator("main")).toContainText("Verified");
+  await page.locator("nav a[href='#/github']").click();
+  await button("Issues").click();
+  await expect(page.locator("main")).toContainText("External content");
+  await button("New task").click();
+  await expect(dialog.getByLabel("Title (optional)")).toHaveValue("Update branch");
+  await expect(dialog.getByLabel("Instructions", { exact: true })).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await page.locator("nav a[href='#/workers']").click();
+  await page.getByRole("link", { name: "Build worker" }).click();
+  await expect(page.locator(".history svg")).toBeVisible();
+  await button("RAM").click();
+  await expect(page.locator(".history svg")).toHaveAttribute("aria-label", /^RAM /);
+  await expect(page.locator(".history")).toContainText("75%");
+  await capture(page, "worker");
+  expect(errors).toEqual([]);
+});
+
+test("viewers cannot mutate; usage distinguishes unknown entries and retry totals", async ({ page }) => {
+  const { button, seen, errors } = await open(page, "approvals", "viewer");
+  await expect(button("Approve")).toHaveCount(0);
+  await expect(button("Reject")).toHaveCount(0);
+  await page.locator("nav a[href='#/tasks']").click();
+  await expect(button("New task")).toHaveCount(0);
+  await page.locator("nav a[href='#/settings']").click();
+  await expect(page.getByRole("region", { name: "Hub users" })).toHaveCount(0);
+  await expect(button("Save policies")).toHaveCount(0);
+  await expect(page.getByLabel("Daily budget (USD)")).toBeDisabled();
+  await page.locator("nav a[href='#/usage']").click();
+  await expect(page.locator(".billing")).toContainText("$0.25");
+  await expect(page.locator(".billing")).toContainText("1 unpriced");
+  await page.getByLabel("Group by").selectOption("attempt_id");
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr").last()).toContainText("Unknown");
+  expect(seen).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test("responsive navigation visits every page, preserves theme and language with no page overflow", async ({ page }) => {
+  const { button, errors } = await open(page);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await button("Dark mode").click();
+  await capture(page, "mobile-overview");
+  for (const pageName of pages) {
+    await button("Toggle navigation").click();
+    await page.locator(`dialog nav a[href="#/${pageName}"]`).click();
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`#/${pageName}$`));
+    await expect(page.locator("h1")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), pageName).toBeLessThanOrEqual(360);
+  }
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  expect(errors).toEqual([]);
+});
+
+test("WCAG A and AA automated checks on overview and editor", async ({ page }) => {
+  const { button } = await open(page);
+  const scan = async () => {
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    return result.violations.map(issue => ({ rule: issue.id, nodes: issue.nodes.slice(0, 3).map(n => [n.target, n.failureSummary]) }));
+  };
+  expect.soft(await scan()).toEqual([]);
+  await button("New task").click();
+  expect(await scan()).toEqual([]);
+});
+
+test("worker controls, syntax-independent test argv and role-policy updates", async ({ page }) => {
+  const { button, dialog, submit, seen, errors } = await open(page, "workers/local");
+  await button("Settings").click();
+  await dialog.getByLabel("Concurrent sessions").fill("7");
+  await dialog.getByLabel(/Alpha/).check();
+  await submit("Save changes");
+  await expect(dialog).toHaveCount(0);
+  expect(seen[0]).toMatchObject({ path: "workers/local", method: "PATCH", body: { slots: 7, projects: ["p1"] } });
+  await page.locator("nav a[href='#/projects']").click();
+  await button("Add project").click();
+  await dialog.getByLabel("Project name").fill("Delta");
+  await dialog.getByLabel("Project path").fill("/tmp/delta");
+  await button("Add command").click();
+  await dialog.getByLabel("Executable").fill("make");
+  await button("Add argument").click();
+  await dialog.getByLabel("Argument 1").fill("suite=compile and test");
+  await submit("Add project");
+  await expect(dialog).toHaveCount(0);
+  expect(seen[1].body.test).toEqual(["make", "suite=compile and test"]);
+  await page.locator("nav a[href='#/settings']").click();
+  await button("Lead edit model").click();
+  await dialog.getByRole("combobox", { name: /^Model/ }).fill("fixture/alternate");
+  await dialog.getByLabel(/Failover models/).fill("fixture/first\nfixture/second");
+  await submit("Save changes");
+  await expect(dialog).toHaveCount(0);
+  expect(seen[2].body.roles).toMatchObject({
+    lead: { model: "fixture/alternate", failover: ["fixture/first", "fixture/second"] },
+    worker: { model: "fixture/example" },
+  });
+  expect(errors).toEqual([]);
+});
+
+test("socket disconnection recovers and an expired session clears privileged state", async ({ page }) => {
+  const { sockets, invalidate, errors } = await open(page, "overview");
+  await expect.poll(() => sockets.size).toBe(1);
+  const first = [...sockets][0];
+  await first.close();
+  await expect(page.locator(".connection")).toHaveText("Polling");
+  await expect(page.locator(".connection")).toHaveText("Live");
+  expect([...sockets].some(socket => socket !== first)).toBe(true);
+  await page.route("**/api/v1/snapshot", async route => route.fulfill({ status: 401, json: { error: "expired" } }));
+  invalidate();
+  await expect(page.locator("#access")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Build API");
+  expect(errors).toEqual([]);
+});
+
+test("restore review is read-only and shows the admin recovery sequence", async ({ page }) => {
+  const { state, invalidate, button, errors } = await open(page);
+  state.restore_pending = true;
+  invalidate();
+  await expect(page.getByRole("alert")).toContainText("Restore review required");
+  await expect(page.getByRole("alert")).toContainText("catdori restore --activate --yes");
+  await expect(button("New task")).toHaveCount(0);
+  await page.locator("nav a[href='#/settings']").click();
+  await expect(page.getByRole("region", { name: "Hub users" })).toContainText("operations-team");
+  await expect(button("Save policies")).toHaveCount(0);
+  await expect(page.getByLabel("Daily budget (USD)")).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("log stream can pause updates and resume with intervening events", async ({ page }) => {
+  const { state, invalidate, button, errors } = await open(page, "logs");
+  await button("Pause stream").click();
+  state.logs.unshift({ ...state.logs[0], event: "task.paused", message: "Paused externally", id: "l2" });
+  state.approvals[0].status = "approved";
+  invalidate();
+  await expect(page.locator("nav a[href='#/approvals'] .count")).toHaveCount(0);
+  await expect(page.locator(".log-list")).not.toContainText("Paused externally");
+  await button("Resume stream").click();
+  await expect(page.locator(".log-list")).toContainText("Paused externally");
+  await page.getByRole("searchbox").fill("externally");
+  await expect(page.locator(".log-line")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("64 KiB approval is fully readable and scrollable before confirmation on mobile", async ({ page }) => {
+  const { state, invalidate, dialog, button, errors } = await open(page, "approvals");
+  await page.setViewportSize({ width: 320, height: 620 });
+  const tail = "[end]";
+  const question = "x".repeat(65536 - tail.length) + tail;
+  state.approvals[0].question = question;
+  invalidate();
+  const check = async (selector: string) => {
+    const region = page.locator(selector);
+    await expect(region).toContainText(tail);
+    expect((await region.textContent())?.includes(question)).toBe(true);
+    await region.focus();
+    await page.keyboard.press("End");
+    await expect.poll(() => region.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThan(2);
+    expect(await region.evaluate(e => e.scrollTop > 0 && e.scrollWidth <= e.clientWidth)).toBe(true);
+  };
+  await check(".request-text");
+  await page.getByLabel("Select answer").selectOption("Run");
+  await button("Approve").click();
+  await check("dialog .form-body");
+  await expect(dialog.getByRole("button", { name: "Approve" })).toBeInViewport();
+  expect(errors).toEqual([]);
+});

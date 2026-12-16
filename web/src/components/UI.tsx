@@ -30,7 +30,7 @@ export function Preferences() {
   const light = theme === "light";
   return <>
     <button type="button" className="lang-button" title={t("Switch to English", "한국어로 전환")} lang={lang === "ko" ? "en" : "ko"}
-      aria-label={t("Switch to English", "한국어로 전환")} onClick={() => setLang(lang === "ko" ? "en" : "ko")}>
+      aria-label={t("EN · Switch to English", "한 · 한국어로 전환")} onClick={() => setLang(lang === "ko" ? "en" : "ko")}>
       {lang === "ko" ? "EN" : "한"}
     </button>
     <IconButton label={light ? t("다크 모드", "Dark mode") : t("라이트 모드", "Light mode")}
@@ -227,6 +227,9 @@ export function Paged<T>({ items, children, size = 30 }: { items: T[]; children:
 }
 export function ReadOnlyNotice({ adminOnly = false }: { adminOnly?: boolean }) {
   const { t } = useLocale();
-  return <p className="subtle"><ClipboardCheck size={15} />{adminOnly ? t("관리자만 변경할 수 있습니다.", "Only admins can change this.")
+  const { all } = useDashboard();
+  return <p className="subtle"><ClipboardCheck size={15} />{all.restore_pending
+    ? t("복원 검토 중에는 변경할 수 없습니다.", "Changes are disabled during restore review.")
+    : adminOnly ? t("관리자만 변경할 수 있습니다.", "Only admins can change this.")
     : t("조회 전용 계정입니다.", "You have read-only access.")}</p>;
 }

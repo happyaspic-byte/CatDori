@@ -148,7 +148,7 @@ export function Overview() {
     {!all.tasks.length && <Onboarding />}
     <div className="stats">
       <Stat icon={CircleDashed} color="orange" title={t("실행 중인 작업", "Running tasks")} value={num(running)}
-        detail={t(`대기 ${num(queued)}개 · 활성 에이전트 ${num(active)}개`, `${num(queued)} queued · ${num(active)} active agents`)}
+        detail={t(`대기 ${num(queued)}개 · 활성 에이전트 ${num(active)}개`, `${num(queued)} queued · ${num(active)} active ${active === 1 ? "agent" : "agents"}`)}
         href={link("tasks", "", { status: "running" })} />
       <Stat icon={ShieldCheck} color="violet" title={t("승인 대기", "Approvals pending")} value={num(pending)}
         detail={pending ? t("확인이 필요합니다", "Needs your attention") : t("대기 중인 요청 없음", "No requests waiting")} href={link("approvals")} />

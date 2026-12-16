@@ -7,7 +7,7 @@ import { request, resource } from "../api.ts";
 import { useAction, useList } from "../live.ts";
 import type { Project, Worker } from "../types.ts";
 import {
-  Back, CreateTask, Empty, ErrorMessage, Meta, NoResults, PageTitle, Panel, Progress, SearchBox, Spinner, Status,
+  Back, CreateTask, Empty, ErrorMessage, Meta, NoResults, PageTitle, Paged, Panel, Progress, SearchBox, Spinner, Status,
 } from "../components/UI.tsx";
 import { TaskRows } from "./Tasks.tsx";
 
@@ -53,6 +53,13 @@ export function Projects() {
   const { t, date } = useLocale();
   const [search, setSearch] = useState("");
   const list = all.projects.filter(p => matches(search, p.name, p.path, p.repo, p.id));
+  const counts = new Map<string, { open: number; total: number }>();
+  for (const task of all.tasks) {
+    const item = counts.get(task.project_id) ?? { open: 0, total: 0 };
+    item.total++;
+    if (!terminal.includes(task.status)) item.open++;
+    counts.set(task.project_id, item);
+  }
   const item = projects.get(route.id);
   if (route.id) return item ? <ProjectDetail item={item} /> : <><Back page="projects" /><NoResults /></>;
   return <>
@@ -62,8 +69,7 @@ export function Projects() {
     <div className="toolbar"><SearchBox value={search} set={setSearch} label={t("프로젝트, 경로, 저장소 검색", "Search project, path, repository")} /></div>
     {list.length ? <div className="tiles">
       {list.map(p => {
-        const tasks = all.tasks.filter(task => task.project_id === p.id);
-        const open = tasks.filter(task => !terminal.includes(task.status)).length;
+        const { open, total } = counts.get(p.id) ?? { open: 0, total: 0 };
         return <Panel key={p.id} icon={FolderGit2} title={<a className="truncate" href={link("projects", p.id)} onClick={() => select(p.id)}>{p.name}</a>}
           aside={<CreateTask project={p.id} small />}>
           <div className="panel-body stack">
@@ -74,7 +80,7 @@ export function Projects() {
               {p.auto_merge && <span className="tag">Auto Merge</span>}
             </div>
             <div className="between rule">
-              <span>{t(`진행 중 ${open} / 전체 ${tasks.length}`, `${open} open / ${tasks.length} total`)}</span>
+              <span>{t(`진행 중 ${open} / 전체 ${total}`, `${open} open / ${total} total`)}</span>
               <small>{date(p.created_at)}</small>
             </div>
             <a className="text-button self" href={link("projects", p.id)} onClick={() => select(p.id)}>{t("프로젝트 열기", "Open project")}<ArrowRight size={14} /></a>
@@ -92,8 +98,8 @@ function WorkerBars({ item }: { item: Worker }) {
   const stats = workerStats(item);
   const levels = [
     ["CPU", stats.cpu, item.cpus ? num(item.cpus) + " cores" : "", ""],
-    ["RAM", stats.ram, item.memory_mb ? bytes(item.memory_mb - item.available_mb) + " / " + bytes(item.memory_mb) : "", "blue-fill"],
-    [t("디스크", "Disk"), stats.disk, item.disk_mb ? bytes(item.disk_mb - item.free_mb) + " / " + bytes(item.disk_mb) : "", "green-fill"],
+    ["RAM", stats.ram, stats.ram !== null ? bytes(item.memory_mb - item.available_mb) + " / " + bytes(item.memory_mb) : "", "blue-fill"],
+    [t("디스크", "Disk"), stats.disk, stats.disk !== null ? bytes(item.disk_mb - item.free_mb) + " / " + bytes(item.disk_mb) : "", "green-fill"],
   ] as const;
   return <div className="stack small">{levels.map(([name, value, description, color]) => <div className="usage-bar" key={name}>
     <div className="between"><strong>{name}</strong><small>{description}</small></div>
@@ -137,9 +143,9 @@ function History({ worker }: { worker: Worker }) {
         </svg>
         <div className="between"><small>{date(start)}</small><small>{date(end)}</small></div>
         <details><summary>{t(`측정값 ${points.length}개 보기`, `View ${points.length} samples`)}</summary>
-          <div className="choice-list">{points.slice().reverse().map((p, i) =>
+          <div className="choice-list"><Paged items={points.slice().reverse()} size={60}>{rows => rows.map((p, i) =>
             <div key={i} className="between"><small>{date(p.time, "full")}</small><span>{num(p.value)}%</span></div>
-          )}</div>
+          )}</Paged></div>
         </details>
       </div>)}
   </Panel>;

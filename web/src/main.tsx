@@ -68,7 +68,7 @@ function Dashboard({ all, hub }: { all: Snapshot; hub: ReturnType<typeof useHub>
   const { connection, lastUpdate, logout, refresh } = hub;
   return <DashboardContext.Provider value={{
     all, data, route: current, project, select, tasks, projects, workers, notify, show, close,
-    admin: all.user.role === "admin", canRun: all.user.role !== "viewer",
+    admin: !all.restore_pending && all.user.role === "admin", canRun: !all.restore_pending && all.user.role !== "viewer",
     connection, lastUpdate, logout, refresh,
   }}>
     <Shell toast={toast} clear={() => notify("")}><Screen key={hash + ":" + project} /></Shell>

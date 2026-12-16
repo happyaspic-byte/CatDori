@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Languages, Pencil, SlidersHorizontal } from "lucide-react";
+import { Bot, Languages, Pencil, SlidersHorizontal, Users } from "lucide-react";
 import { useDashboard } from "../context.ts";
 import { useLocale } from "../locale.tsx";
 import { request } from "../api.ts";
 import { changes } from "../domain.ts";
 import { useAction } from "../live.ts";
 import { roles } from "../types.ts";
-import { CheckField, ErrorMessage, Field, IconButton, Meta, PageTitle, Panel, ReadOnlyNotice, Spinner } from "../components/UI.tsx";
+import { CheckField, ErrorMessage, Field, IconButton, Meta, PageTitle, Paged, Panel, ReadOnlyNotice, Spinner } from "../components/UI.tsx";
 
 function PolicyEditor() {
   const { all, admin, refresh, notify, connection } = useDashboard();
@@ -101,9 +101,21 @@ export function Settings() {
         </Panel>
       </div>
     </div>
+    {all.user.role === "admin" && !!all.users?.length &&
+      <Panel title={t("허브 사용자", "Hub users")} icon={Users} aside={<span className="count">{all.users.length}</span>}>
+        <Paged items={all.users}>{users => <div className="data-table" tabIndex={0} role="region" aria-label={t("허브 사용자", "Hub users")}>
+          <table><thead><tr><th>{t("사용자 이름", "Username")}</th><th>{t("권한", "Access")}</th></tr></thead>
+            <tbody>{users.map(user => <tr key={user.name}>
+              <td><strong>{user.name}</strong>{user.name === all.user.name && <small>{t("현재 계정", "Signed in")}</small>}</td>
+              <td>{term(user.role)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}</Paged>
+        <div className="panel-body"><small>{t("계정과 권한은 허브에서 관리하세요.", "Manage accounts and access on the hub.")} <code>catdori user</code></small></div>
+      </Panel>}
     <div ref={section} className="role-settings">
-      <Panel title={t("역할별 모델", "Role models")} icon={Bot}>
-        <div className="data-table">
+      <Panel title={t("역할별 모델", "Models by role")} icon={Bot}>
+        <div className="data-table" tabIndex={0} role="region" aria-label={t("역할별 모델", "Models by role")}>
           <table><thead><tr><th>{term("role")}</th><th>{term("model")}</th><th>{t("추론 수준", "Thinking")}</th>
             <th>{t("대체 모델", "Failover")}</th>{admin && <th>{t("수정", "Edit")}</th>}</tr></thead>
           <tbody>{roles.map(role => {

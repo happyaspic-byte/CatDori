@@ -4,7 +4,7 @@ import {
   Bell, Check, ChevronRight, CircleAlert, FolderGit2, LogOut, PanelLeft, Search, X,
 } from "lucide-react";
 import { icons, useDashboard } from "../context.ts";
-import { link, matches, pages } from "../domain.ts";
+import { hasOMPWorker, link, matches, pages } from "../domain.ts";
 import type { Page } from "../domain.ts";
 import { useLocale } from "../locale.tsx";
 import { IconButton, Mark, Modal, NoResults, Preferences } from "./UI.tsx";
@@ -23,7 +23,7 @@ function Menu({ compact = false }: { compact?: boolean }) {
         {group.map(page => {
           const Icon = icons[page];
           return <a href={link(page)} key={page} onClick={close} aria-current={route.page === page ? "page" : undefined}
-            title={compact ? term(page) : undefined} aria-label={term(page)}>
+            title={compact ? term(page) : undefined} aria-label={compact ? term(page) : undefined}>
             <Icon size={18} /><span>{term(page)}</span>
             {page === "approvals" && pending > 0 && <span className="count">{pending}</span>}
           </a>;
@@ -129,6 +129,10 @@ export function Shell({ children, toast, clear }: { children: ReactNode; toast: 
   const [compact, setCompact] = useState(false);
   const pending = data.approvals.filter(a => a.status === "pending").length;
   const { page } = route;
+  const focused = data.projects.find(p => p.id === project);
+  const waiting = focused ? !hasOMPWorker(data.workers, focused) :
+    data.projects.length > 0 && !data.projects.some(p => hasOMPWorker(data.workers, p));
+  const shortcut = navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K";
   useEffect(() => {
     document.title = term(page) + " · CatDori";
   }, [term, page]);
@@ -159,8 +163,8 @@ export function Shell({ children, toast, clear }: { children: ReactNode; toast: 
         </div>
         <div className="row actions">
           <ConnectionState />
-          <button className="find-trigger" type="button" aria-label={t("빠른 검색", "Quick search")} onClick={() => show({ kind: "search" })}>
-            <Search size={16} /><span>{t("검색", "Search")}</span><kbd>{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
+          <button className="find-trigger" type="button" title={t("검색", "Search") + " " + shortcut} aria-keyshortcuts="Control+k Meta+k" onClick={() => show({ kind: "search" })}>
+            <Search size={16} /><span>{t("검색", "Search")}</span><kbd>{shortcut}</kbd>
           </button>
           <Preferences />
           <a className="icon-button" href={link("approvals")} aria-label={t(`승인 대기 ${pending}개`, `${pending} approvals pending`)}>
@@ -169,6 +173,25 @@ export function Shell({ children, toast, clear }: { children: ReactNode; toast: 
         </div>
       </header>
       <main id="content" tabIndex={-1}>
+        {data.restore_pending && <aside className="notice warn" role="alert">
+          <CircleAlert size={18} />
+          <div>
+            <strong>{t("복원 검토 대기 중", "Restore review required")}</strong>
+            <p>{t("중복 실행을 방지하려면 스냅샷의 작업 상태와 각 워커의 실행 기록을 대조하세요. 검토가 끝날 때까지 허브가 변경 요청을 보류합니다.",
+              "Compare restored tasks with worker receipts to prevent duplicate execution. The hub is read only until review is complete.")}</p>
+            {data.user.role === "admin" && <div className="row wrap">
+              <span>{t("검토 후 순서대로 실행", "After review, run in order")}</span>
+              <code>catdori stop</code><code>catdori restore --activate --yes</code><code>catdori start</code>
+            </div>}
+          </div>
+        </aside>}
+        {!data.restore_pending && waiting &&
+          <aside className="notice warn">
+            <CircleAlert size={18} />
+            <span>{t("현재 범위에서 OMP를 사용할 수 있는 온라인 워커가 없습니다. 작업은 대기합니다.",
+              "No online worker in scope reports OMP. Tasks will wait for a worker.")}</span>
+            <a className="text-button" href={link("workers")}>{term("workers")}</a>
+          </aside>}
         {connection === "offline" && <div role="alert" className="notice negative">
           <CircleAlert size={18} /><span>{t("연결이 끊겼습니다. 마지막 동기화 ", "Disconnected. Last refresh ")}{date(lastUpdate, "full")}</span>
           <button className="text-button" type="button" onClick={refresh}>{t("다시 연결", "Reconnect")}</button>

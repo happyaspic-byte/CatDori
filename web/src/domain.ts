@@ -1,4 +1,4 @@
-import type { Snapshot, Task, TaskState, Usage, Worker } from "./types.ts";
+import type { Project, Snapshot, Task, TaskState, Usage, Worker } from "./types.ts";
 
 export const pages = [
   "overview", "projects", "tasks", "kanban", "sessions", "agents", "workers", "models",
@@ -45,8 +45,9 @@ export function divPct(used: number, total: number): number | null {
   return Math.max(0, Math.min(100, 100 * used / total));
 }
 export function workerStats(w: Worker) {
+  if (w.status !== "online" && w.status !== "draining") return { cpu: null, ram: null, disk: null };
   return {
-    cpu: w.cpu >= 0 && (w.status === "online" || w.status === "draining") ? divPct(w.cpu, 100) : null,
+    cpu: w.cpu >= 0 ? divPct(w.cpu, 100) : null,
     ram: divPct(w.memory_mb - w.available_mb, w.memory_mb),
     disk: divPct(w.disk_mb - w.free_mb, w.disk_mb),
   };
@@ -132,7 +133,8 @@ export function periodStart(period: Period, now: number) {
   return 0;
 }
 export function usageSince(usage: Usage[], period: Period, now: number) {
-  return usage.filter(u => Date.parse(u.created_at) >= periodStart(period, now));
+  const start = periodStart(period, now);
+  return usage.filter(u => Date.parse(u.created_at) >= start);
 }
 
 // Open-ended current bucket, anchored to local wall time for display. Aggregations use
@@ -150,14 +152,26 @@ export function activity(tasks: Task[], now: number, weekly: boolean) {
     return { time: start.valueOf(), created: 0, completed: 0, failed: 0 };
   });
   for (const t of tasks) {
-    const created = buckets.findLast(b => b.time <= Date.parse(t.created_at));
-    if (created && Date.parse(t.created_at) <= now) created.created++;
+    const started = Date.parse(t.created_at);
+    const created = buckets.findLast(b => b.time <= started);
+    if (created && started <= now) created.created++;
     if (t.status !== "completed" && t.status !== "failed") continue;
     const ended = Date.parse(t.finished_at);
     const bucket = buckets.findLast(b => b.time <= ended);
     if (bucket && ended <= now) bucket[t.status]++;
   }
   return buckets;
+}
+
+// Advisory display only. The hub additionally checks identity, leases, tools and capacity.
+export function hasOMPWorker(items: Worker[], project?: Project) {
+  const absolute = project && (/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(project.path));
+  return items.some(w => {
+    if (w.status !== "online" || !w.omp_version) return false;
+    if (!project) return true;
+    if (w.projects?.length && !w.projects.includes(project.id)) return false;
+    return w.host ? !absolute || !!project.paths?.[w.id] : !!absolute;
+  });
 }
 
 export function scopeByProject(data: Snapshot, project: string): Snapshot {

@@ -25,6 +25,7 @@ test("embedded hub login, WebSocket invalidations, queue mutation, policy, sched
   const base = "http://" + listen;
   const opts = { env, cwd: home, stdio: "ignore" as const };
   execFileSync(bin, ["init", "--listen", listen], opts);
+  execFileSync(bin, ["user", "add", "audit-reader", "--role", "viewer"], opts);
   const server = spawn(bin, ["serve"], opts);
   const done = once(server, "exit");
   const errors: string[] = [];
@@ -77,6 +78,7 @@ test("embedded hub login, WebSocket invalidations, queue mutation, policy, sched
     await expect(button("Cancel task")).toBeVisible();
 
     await navigate("Settings");
+    await expect(page.getByRole("region", { name: "Hub users" })).toContainText("audit-reader");
     await page.getByLabel("Daily budget (USD)").fill("3.25");
     await button("Save policies").click();
     await expect(page.locator(".toast")).toContainText("Hub policies saved.");

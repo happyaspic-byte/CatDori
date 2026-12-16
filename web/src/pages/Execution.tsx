@@ -217,7 +217,7 @@ export function Models() {
   }
   return <>
     <PageTitle description={t("워커의 OMP가 보고한 모델입니다.", "Models reported by OMP on your workers.")}>
-      <a href={link("settings", "roles")} className="btn">{t("역할별 모델", "Role models")}<ArrowRight size={15} /></a>
+      <a href={link("settings", "roles")} className="btn">{t("역할별 모델", "Models by role")}<ArrowRight size={15} /></a>
     </PageTitle>
     <div className="toolbar">
       <SearchBox value={q} set={setQ} label={t("모델 검색", "Search models")} />
@@ -246,11 +246,24 @@ export function Models() {
   </>;
 }
 
+const workflowText = new Map([
+  ["ultrathink", "현재 모델이 지원하는 범위 안에서 OMP에 더 깊은 추론을 요청합니다."],
+  ["orchestrate", "독립적인 작업을 OMP 서브에이전트에게 위임합니다."],
+  ["workflowz", "OMP 작업과 평가 커널을 함께 사용합니다."],
+  ["jevify", "OMP 평가 커널의 판정 도구로 여러 항목을 분류합니다."],
+  ["super", "Superkit의 목표 정책을 현재 작업에 적용합니다."],
+  ["superstack", "세션에 맞춰 Superkit 스킬을 선택합니다."],
+  ["super-plan", "Superkit과 OMP로 계획을 세웁니다. 구현 단계는 포함하지 않습니다."],
+  ["super-run", "승인된 계획을 Superkit과 OMP 서브에이전트로 실행합니다."],
+  ["super-research", "출처를 조사하고 doc/super-research/에 기록합니다."],
+  ["super-graph", "작업 의존성과 증거를 doc/super-graph/에서 관리합니다."],
+]);
+
 export function Workflows() {
   const { data } = useDashboard();
   const { t, term } = useLocale();
   const [q, setQ] = useState("");
-  const filtered = data.workflows.filter(w => matches(q, w.id, w.description, w.tools?.join(" ")));
+  const filtered = data.workflows.filter(w => matches(q, w.id, w.description, workflowText.get(w.id), w.tools?.join(" ")));
   return <>
     <PageTitle description={t("워크플로를 요청한 뒤 에이전트의 실행 증거에서 실제 활성화를 확인하세요.",
       "Request a workflow and verify activation in the agent’s execution evidence.")}>
@@ -262,7 +275,7 @@ export function Workflows() {
         const agents = latest(data.agents.filter(agent => agent.workflow === w.id));
         return <Panel key={w.id} icon={Workflow} title={w.id} aside={<Status value={w.available ? "available" : "unavailable"} />}>
           <div className="panel-body stack">
-            <p>{w.description}</p>
+            <p>{t(workflowText.get(w.id) ?? w.description, w.description)}</p>
             <div className="row wrap"><small>{t("필수 도구", "Required tools")}</small>
               {w.tools?.length ? w.tools.map(tool => <code key={tool}>{tool}</code>) : "—"}</div>
             <div className="between">

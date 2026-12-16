@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  actionsFor, activity, changes, day, dependenciesOf, divPct, gitURL, link, matches, periodStart,
+  actionsFor, activity, changes, day, dependenciesOf, divPct, gitURL, hasOMPWorker, link, matches, periodStart,
   route, scopeByProject, summarize, usageBy, usageSince, workerStats,
 } from "../src/domain.ts";
 import { HubError, resource, validate } from "../src/api.ts";
-import type { Snapshot, Task, Usage, Worker } from "../src/types.ts";
+import type { Project, Snapshot, Task, Usage, Worker } from "../src/types.ts";
 
 test("route helpers preserve Korean keys, nested model ids and filter parameters", () => {
   const id = "공급자/model?#1";
@@ -69,7 +69,7 @@ test("dependency traversal identifies indirect prerequisites and descendants wit
 test("worker utilization distinguishes missing capacity from an idle sample", () => {
   const row = { cpu: 0, status: "online", memory_mb: 200, available_mb: 50, disk_mb: 0, free_mb: 0 } as Worker;
   assert.deepEqual(workerStats(row), { cpu: 0, ram: 75, disk: null });
-  assert.equal(workerStats({ ...row, status: "offline" }).cpu, null);
+  assert.deepEqual(workerStats({ ...row, status: "offline" }), { cpu: null, ram: null, disk: null });
   assert.equal(divPct(45, 0), null);
   assert.equal(divPct(55, 50), 100);
   assert.equal(divPct(-1, 55), 0);
@@ -131,4 +131,18 @@ test("filtering a project scopes its tasks, usage, approvals, worker and related
     assert.equal(items.length, 1);
   }
   assert.equal(data.tasks.length, 2);
+});
+
+
+test("the OMP advisory checks local paths, explicit SSH mappings and worker scopes", () => {
+  const local = { id: "local", host: "", status: "online", omp_version: "test", projects: [] } as unknown as Worker;
+  const ssh = { ...local, id: "remote", host: "builder" };
+  const project = { id: "p", path: "/srv/app", paths: {} } as Project;
+  assert.ok(hasOMPWorker([local], project));
+  assert.equal(hasOMPWorker([ssh], project), false);
+  assert.ok(hasOMPWorker([ssh], { ...project, paths: { remote: "app" } }));
+  assert.ok(hasOMPWorker([ssh], { ...project, path: "app" }));
+  assert.equal(hasOMPWorker([local], { ...project, path: "app" }), false);
+  assert.equal(hasOMPWorker([{ ...local, projects: ["other"] }], project), false);
+  assert.equal(hasOMPWorker([{ ...local, omp_version: "" }], project), false);
 });
