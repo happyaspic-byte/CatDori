@@ -532,6 +532,10 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		// Do not let a transient provider error in the same receipt
 		// authorize a repeat when the native history may be incomplete.
 		f = routing.Failure{Class: "uncertain"}
+	} else if snap.Result.Code == omp.RetryExhaustedCode {
+		// The native retry loop already finished. Earlier tool actions
+		// may remain in the worktree even when no reply was delivered.
+		f = routing.Failure{Class: "provider"}
 	}
 	q.incident(*t, *a, f.Class, reason)
 	q.log("warn", "failure."+f.Class, t.ID, reason)

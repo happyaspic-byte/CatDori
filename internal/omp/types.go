@@ -13,6 +13,10 @@ const SessionPersistenceCode = "session_persistence"
 // of a final storage error cannot confirm that OMP saved the last turn.
 const SessionShutdownCode = "session_shutdown"
 
+// RetryExhaustedCode means OMP reported a failed recovery despite a
+// completed prompt. Earlier tool changes may already be on disk.
+const RetryExhaustedCode = "retry_exhausted"
+
 // Request starts one turn. Dir, SessionDir, Executable and SuperkitPath are
 // worker-controlled paths, never taken verbatim from a messenger prompt.
 // Reuse SessionDir and SessionID for each turn to resume the same transcript.

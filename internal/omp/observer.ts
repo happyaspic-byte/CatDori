@@ -24,7 +24,10 @@ export default function observe(pi) {
     const entries = ctx.sessionManager.getEntries();
     for (; cursor < entries.length; cursor++) {
       const entry = entries[cursor];
-      if (entry.type !== "model_usage") continue;
+      // OMP moves the bill for an empty reply into a discarded-turn
+      // entry when it rewrites the branch. Its original message_end
+      // already carried that usage. Equal amounts can be distinct calls.
+      if (entry.type !== "model_usage" || entry.purpose === "discarded-turn") continue;
       const {provider, model, usage} = entry;
       const {input, output, cacheRead, cacheWrite, totalTokens,
         reasoningTokens, tokensMissing, cost} = usage;

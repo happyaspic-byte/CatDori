@@ -58,19 +58,30 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 		// The SDK keeps unread frames available after Close. Do not call
 		// the operator's callback again after cancellation or a log error.
 		t.emit = nil
-		shutdownErr := p.shutdown(err != nil, t.collectUsage)
-		if t.window != nil {
-			// Only supplement what is still missing after the final frames.
-			err = errors.Join(err, t.reconcileUsage(t.window.before, t.window.after))
-		}
-		result = t.result
-		err = result.finish(err, shutdownErr)
+		shutdownErr := p.shutdown(err != nil, t.collectPending)
+		result, err = t.outcome(err, shutdownErr)
 	}()
 	err = t.run(ctx, r, cmd)
 	if ctx.Err() != nil && !errors.Is(err, errSessionPersistence) {
 		err = ctx.Err()
 	}
 	return result, err
+}
+
+func (t *turn) outcome(err, shutdownErr error) (Result, error) {
+	// The last assistant message can have stopReason=stop even when OMP
+	// exhausted empty-output retries. Its completed prompt_result alone
+	// cannot authorize a worker commit. Keep explicit provider errors intact.
+	if err == nil && t.retryFailed {
+		t.result.Code, t.result.Retryable = RetryExhaustedCode, false
+		err = errors.New("OMP retries ended without a successful response. Inspect the session and workspace before retrying")
+	}
+	if t.window != nil {
+		// Only supplement what is still missing after the final frames.
+		err = errors.Join(err, t.reconcileUsage(t.window.before, t.window.after))
+	}
+	err = t.result.finish(err, shutdownErr)
+	return t.result, err
 }
 
 func (r *Result) finish(err, shutdownErr error) error {
@@ -172,7 +183,7 @@ type turn struct {
 	result                         Result
 	lastUpdate                     time.Time
 	acknowledged, yielded, settled bool
-	compactRequested               bool
+	compactRequested, retryFailed  bool
 }
 
 func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error {
@@ -217,7 +228,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if _, err = t.SetEventFilter(ctx, rpc.SetEventFilterCommand{Events: []string{
 		"message_end", "tool_execution_start", "tool_execution_end", "tool_execution_update", "tool_stream_update",
-		"auto_retry_start", "retry_fallback_applied", "model_changed", "thinking_level_changed", "notice",
+		"auto_retry_start", "auto_retry_end", "retry_fallback_applied", "model_changed", "thinking_level_changed", "notice",
 		"auto_compaction_start", "auto_compaction_end", "manual_compaction_start", "manual_compaction_end",
 	}}); err != nil {
 		return err

@@ -158,7 +158,7 @@ func TestCollectUsageOnShutdown(t *testing.T) {
 	}}
 	first := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: m}, MessageID: rpc.Ptr("same")}
 	tr.requestID = ""
-	if err := tr.collectUsage(first); err != nil || len(*events) != 0 || tr.result.Usage.Total != 0 {
+	if err := tr.collectPending(first); err != nil || len(*events) != 0 || tr.result.Usage.Total != 0 {
 		t.Fatal("charged an event before the prompt")
 	}
 	tr.requestID = "request"
@@ -180,7 +180,7 @@ func TestCollectUsageOnShutdown(t *testing.T) {
 		rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: rpc.CustomMessage{CustomType: "workflow-notice"}}},
 		rpc.ExtensionUiRequest{Value: rpc.ConfirmUiRequest{}},
 	} {
-		if err := tr.collectUsage(frame); err != nil {
+		if err := tr.collectPending(frame); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -206,13 +206,13 @@ func TestCollectUsageAfterJournalError(t *testing.T) {
 		t.Fatalf("lost callback error %v", err)
 	}
 	tr.emit = nil
-	if err := tr.collectUsage(rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{
+	if err := tr.collectPending(rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{
 		Message: tr.prefix + `{"key":"usage","value":{"model":"p/bad","usage":{"input":-1}}}`,
 	}}); err == nil {
 		t.Fatal("accepted invalid late usage")
 	}
 	unpriced := rpc.AssistantMessage{Provider: "p", Model: "unknown", Usage: rpc.Usage{TokensMissing: rpc.Ptr(true)}}
-	if err := tr.collectUsage(rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: unpriced}}); err != nil {
+	if err := tr.collectPending(rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: unpriced}}); err != nil {
 		t.Fatal(err)
 	}
 	// The session window covers the failed event and one additional token.
@@ -243,5 +243,74 @@ func TestPendingUsageBound(t *testing.T) {
 	if len(tr.result.Unstreamed) != 256 || tr.result.Unstreamed[0].Model != "p/m" ||
 		tr.result.Usage.Total != 301 || tr.result.Usage.CostUSD != 75.25 {
 		t.Fatal("receipt bound affected usage totals")
+	}
+}
+
+func TestFailedNativeRetryOutcome(t *testing.T) {
+	failure := rpc.AutoRetryEndEvent{Attempt: 3, FinalError: rpc.Ptr("private provider detail")}
+	reply := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: rpc.AssistantMessage{
+		Provider: "p", Model: "m", StopReason: rpc.StopReasonStop,
+		Content: []rpc.AssistantContent{{Value: rpc.TextContent{Text: "answer"}}},
+		Usage:   rpc.Usage{Input: 1, TotalTokens: 1, Cost: rpc.UsageCost{Total: 0.01}},
+	}}}
+	for _, mode := range []string{"completed", "late", "child", "new-reply", "recovered", "provider", "shutdown"} {
+		t.Run(mode, func(t *testing.T) {
+			tr, _ := collectingTurn()
+			if mode != "late" {
+				if err := tr.receive(failure); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err, shutdown error
+			switch mode {
+			case "child":
+				err = tr.message(reply, "child")
+			case "new-reply":
+				err = tr.receive(reply)
+			case "recovered":
+				err = tr.receive(rpc.AutoRetryEndEvent{Success: true, Attempt: 4})
+			case "shutdown":
+				shutdown = errSessionPersistence
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := rpc.PromptResultEvent{ID: &tr.requestID, Status: rpc.PromptStatusCompleted, AgentInvoked: true, SessionSettled: true}
+			if mode == "provider" {
+				end.Status = rpc.PromptStatusError
+				end.Error = &rpc.PromptError{Retryable: true, HTTPStatus: rpc.Ptr(int64(503)), Message: "service unavailable"}
+			}
+			err = tr.receive(end)
+			tr.emit = nil
+			if mode == "late" {
+				for _, frame := range []rpc.RpcServerFrameVariant{failure, reply, rpc.AutoRetryEndEvent{Success: true}} {
+					if e := tr.collectPending(frame); e != nil {
+						t.Fatal(e)
+					}
+				}
+				if tr.result.Text != "" || tr.result.Usage.Total != 1 {
+					t.Fatal("late content or lost charge")
+				}
+			}
+			res, err := tr.outcome(err, shutdown)
+			switch mode {
+			case "new-reply", "recovered":
+				if err != nil || res.Code != "" {
+					t.Fatalf("lost recovery %v %#v", err, res)
+				}
+			case "provider":
+				if err == nil || !res.Retryable || res.Code != "http_503" {
+					t.Fatal("lost explicit provider status")
+				}
+			case "shutdown":
+				if !errors.Is(err, errSessionPersistence) || res.Code != SessionPersistenceCode || res.Retryable {
+					t.Fatal("lost persistence failure")
+				}
+			default:
+				if err == nil || strings.Contains(err.Error(), "private") || res.Code != RetryExhaustedCode || res.Retryable {
+					t.Fatalf("invalid retry verdict err=%v result=%#v", err, res)
+				}
+			}
+		})
 	}
 }

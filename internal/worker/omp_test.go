@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -173,5 +175,42 @@ func TestRealWorkerRequiresSessionHistory(t *testing.T) {
 				t.Fatal("recreated missing session directory")
 			}
 		}
+	}
+}
+
+// OMP can end an exhausted series of empty stops with a completed prompt
+// result. A prior tool edit must stay on disk for inspection, uncommitted.
+func TestRealWorkerExhaustedRetry(t *testing.T) {
+	if os.Getenv("CATDORI_OMP_TEST") != "1" {
+		t.Skip("set CATDORI_OMP_TEST=1 with OMP on PATH")
+	}
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		if req.Number == 1 {
+			return omptest.Reply{Tool: "write", Args: map[string]any{"path": "note.txt", "content": "pending\n"}}
+		}
+		return omptest.Reply{Text: " "}
+	})
+	target := probe(t, local(t))
+	initTestRepo(t, target.Root)
+	job := Job{ID: token(), TaskID: "incomplete", Dir: ".", Prompt: "Write a note.", Session: "pending", Mode: "run",
+		Worktree: true, Commit: true, Test: []string{"git", "diff", "--exit-code"}, Model: omptest.Model, ApprovalMode: "always-ask", TimeoutSec: 90}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	s, approvals := turn(t, ctx, target, job)
+	data, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
+	must(t, err)
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
+	cmd.Dir = s.Worktree.Path
+	cmd.Env = omp.Environment(os.Environ())
+	head, err := cmd.Output()
+	must(t, err)
+	unchanged := strings.TrimSpace(string(head)) == s.Worktree.Base
+	t.Logf("state=%s calls=%d tokens=%d price=%.5f unchanged=%t tested=%t", s.State, mock.Count(), s.Result.Usage.Total,
+		s.Result.Usage.CostUSD, unchanged, s.Test != nil)
+	if approvals != 1 || string(data) != "pending\n" || mock.Count() != 5 ||
+		s.State != Failed || s.Result.Code != omp.RetryExhaustedCode || s.Result.Retryable || s.SHA != "" ||
+		s.Test != nil || !unchanged || s.Result.Usage.Total != 75 || !s.Result.Usage.CostKnown ||
+		math.Abs(s.Result.Usage.CostUSD-0.00010) > 1e-12 {
+		t.Fatalf("unexpected result after retry limit code=%s error=%q", s.Result.Code, s.Error)
 	}
 }

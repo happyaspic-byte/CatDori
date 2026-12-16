@@ -224,3 +224,27 @@ func TestSessionPersistenceStopsAutomaticRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestExhaustedRetryKeepsCharges(t *testing.T) {
+	h, now := reviewClock(t)
+	p := h.project(t)
+	reviewPolicy(t, h, map[string]routing.Role{"lead": {Model: "test/primary", Failover: []string{"test/backup"}}})
+	task := h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Report status", MaxRetries: 2}).(Task)
+	first := h.take(t)[0]
+	h.job(t, "run", worker.Snapshot{
+		State: worker.Failed, Error: "HTTP 503 during an exhausted retry",
+		Result: omp.Result{Code: omp.RetryExhaustedCode, Usage: omp.Usage{Total: 60, CostUSD: 0.00008, CostKnown: true}},
+	})
+	*now = now.Add(time.Minute)
+	h.online(t) // Refresh the worker heartbeat after advancing the clock.
+	runs := h.take(t)
+	v := h.view(t)
+	if len(runs) != 0 || v.Tasks[0].Status != Failed || v.Agents[0].Model != first.Job.Model || v.Sessions[0].Tokens != 60 || v.Tasks[0].Cost != 0.00008 {
+		t.Fatal("lost charges or automatically retried exhausted response")
+	}
+	check(t, h.change(t, "POST", "tasks", task.ID, "retry", nil))
+	runs = h.take(t)
+	if len(runs) != 1 || runs[0].ID == first.ID || runs[0].Job.Model != first.Job.Model || runs[0].Job.Session != first.Job.Session || !runs[0].Job.RequireHistory {
+		t.Fatal("expected an explicit retry in the same session")
+	}
+}

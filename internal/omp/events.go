@@ -83,6 +83,8 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
 			return t.message(m, f.Payload.ID)
 		}
+	case rpc.AutoRetryEndEvent:
+		t.retryFailed = !f.Success
 	case rpc.AutoRetryStartEvent:
 		return t.emit(Event{Kind: "notice", Text: fmt.Sprintf("OMP retry %d/%d in %d ms", f.Attempt, f.MaxAttempts, f.DelayMs)})
 	case rpc.RetryFallbackAppliedEvent:
@@ -147,6 +149,9 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 		text := redact.Text(visible.String())
 		if agent == "" {
 			t.result.Text = text
+			if m.StopReason == rpc.StopReasonStop && strings.TrimSpace(text) != "" {
+				t.retryFailed = false
+			}
 		}
 		if text != "" {
 			return t.emit(Event{Kind: "assistant", ID: value(f.MessageID), Agent: agent, Model: model, Text: text})
@@ -155,13 +160,18 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 	return nil
 }
 
-// The shutdown path only accounts for measurements. It never projects
-// text, responds to a dialog, or accepts a late workflow or tool event.
-func (t *turn) collectUsage(frame rpc.RpcServerFrameVariant) error {
+// The shutdown path only accounts for measurements and terminal retry
+// status. It never projects text, responds to a dialog, or accepts a late
+// workflow or tool event.
+func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 	if t.requestID == "" {
 		return nil // Startup failed before CatDori submitted this turn.
 	}
 	switch f := frame.(type) {
+	case rpc.AutoRetryEndEvent:
+		// A late failure can stop a commit, but a late success cannot
+		// reverse a failure without an accepted response.
+		t.retryFailed = t.retryFailed || !f.Success
 	case rpc.MessageEndEvent:
 		_, err := t.meterMessage(f, "")
 		return err

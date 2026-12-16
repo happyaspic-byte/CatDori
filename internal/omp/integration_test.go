@@ -740,3 +740,48 @@ func TestRealOMPIncompleteSuperkit(t *testing.T) {
 		t.Fatalf("expected a missing skill error before any request, got err=%v calls=%d", err, mock.Count())
 	}
 }
+
+// Empty replies are still billed. OMP moves their previous measurements
+// into discarded-turn records while recovering the conversation.
+func TestRealOMPEmptyRetries(t *testing.T) {
+	for _, mode := range []string{"recovered", "exhausted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r := realOMP(t)
+			mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+				if mode == "recovered" && req.Number > 2 {
+					return omptest.Reply{Text: "recovered"}
+				}
+				return omptest.Reply{}
+			})
+			var streamed int64
+			res, err := Run(ctx, r, func(e Event) error {
+				if e.Usage != nil {
+					streamed += e.Usage.Total
+				}
+				return nil
+			}, nil)
+			t.Logf("mode=%s calls=%d streamed=%d total=%d cost=%.5f code=%s", mode, mock.Count(), streamed, res.Usage.Total, res.Usage.CostUSD, res.Code)
+			calls := int64(3)
+			if mode == "exhausted" {
+				calls = 4
+				if err == nil || res.Code != RetryExhaustedCode || res.Retryable {
+					t.Errorf("retry failure lost err=%v code=%q retryable=%t", err, res.Code, res.Retryable)
+				}
+			} else if err != nil || res.Text != "recovered" {
+				t.Errorf("recovery failed err=%v text=%q", err, res.Text)
+			}
+			if mock.Count() != calls || streamed != 15*calls || res.Usage.Total != streamed ||
+				!res.Usage.CostKnown || math.Abs(res.Usage.CostUSD-float64(calls)*0.00002) > 1e-12 {
+				t.Fatal("expected one charge per provider request including empty replies")
+			}
+			if mode == "recovered" {
+				r.Prompt, r.RequireHistory = "Continue the discussion", true
+				next, err := Run(ctx, r, nil, nil)
+				if err != nil || mock.Count() != calls+1 || next.Usage.Total != 15 || !next.Usage.CostKnown ||
+					math.Abs(next.Usage.CostUSD-0.00002) > 1e-12 {
+					t.Fatalf("unexpected charge on resume %#v err=%v", next.Usage, err)
+				}
+			}
+		})
+	}
+}
