@@ -124,6 +124,7 @@ AuthorizedKeysFile %s/authorized
 PidFile %s/pid
 AllowUsers %s
 StrictModes no
+MaxStartups 32
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
@@ -148,7 +149,9 @@ UsePAM no
 	// Only the runtime path and the disposable provider profile travel to
 	// the fixture. Never copy credentials, arbitrary environment or SSH keys.
 	bin := "/usr/bin:/bin"
-	for _, name := range []string{"omp", "bun", "node"} {
+	// Prepend OMP last. A Bun or Node bin directory can also contain a
+	// different npm installation of omp than the caller selected.
+	for _, name := range []string{"node", "bun", "omp"} {
 		if path, err := exec.LookPath(name); err == nil {
 			bin = filepath.Dir(path) + ":" + bin
 		}

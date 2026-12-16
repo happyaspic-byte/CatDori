@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,43 @@ func newSSH(t *testing.T, local Target, agentDir string) (*workertest.SSH, Targe
 	exe, err := os.Executable()
 	must(t, err)
 	return workertest.NewSSH(t, exe, local.Root, local.StateDir, agentDir), Target{Host: workertest.Host, Root: local.Root}
+}
+
+func TestSSHConcurrentFirstConnection(t *testing.T) {
+	if os.Getenv("CATDORI_SSH_TEST") != "1" {
+		t.Skip("set CATDORI_SSH_TEST=1")
+	}
+	omptest.ReapHelpers(t)
+	_, target := newSSH(t, local(t), "")
+	type result struct {
+		host HostInfo
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 16)
+	for range cap(results) {
+		go func() {
+			<-start
+			host, err := Probe(t.Context(), target)
+			results <- result{host, err}
+		}()
+	}
+	close(start)
+	var identity string
+	for range cap(results) {
+		r := <-results
+		if r.err != nil {
+			t.Error(r.err)
+			continue
+		}
+		if r.host.Identity == "" || (identity != "" && r.host.Identity != identity) {
+			t.Error("simultaneous SSH logins reported inconsistent worker identities")
+		}
+		identity = r.host.Identity
+	}
+	if identity == "" || probe(t, target).Identity != identity {
+		t.Fatal("worker identity did not survive all connections closing")
+	}
 }
 
 func TestSSHDropAndReconcile(t *testing.T) {
@@ -115,7 +153,15 @@ func TestRealSSHOMP(t *testing.T) {
 	})
 	local := local(t)
 	_, target := newSSH(t, local, provider.AgentDir)
-	target = probe(t, target)
+	host, err := Probe(t.Context(), target)
+	must(t, err)
+	program, err := exec.LookPath("omp")
+	must(t, err)
+	if host.Identity == "" || host.Tools["omp"] != program {
+		t.Fatalf("worker resolved OMP %q, expected %q", host.Tools["omp"], program)
+	}
+	t.Logf("OpenSSH worker resolved %s", program)
+	target.Identity = host.Identity
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	caps, err := Inspect(ctx, target, ".")
