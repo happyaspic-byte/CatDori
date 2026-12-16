@@ -192,6 +192,10 @@ func TestRealOMPLabelLifetime(t *testing.T) {
 // The only new cost signal is another title, written outside the agent loop.
 func TestRealOMPParallelLabelBudget(t *testing.T) {
 	requireRealOMP(t)
+	observer, err := filepath.Abs("testdata/label-balance.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, mode := range []string{"limited", "funded"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, r := realOMP(t)
@@ -234,6 +238,7 @@ func TestRealOMPParallelLabelBudget(t *testing.T) {
 				return omptest.Reply{Text: "Report reviewed.", Delay: 2 * time.Second}
 			})
 			omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+				"extensions": []string{observer},
 				"task":       map[string]any{"batch": true, "agentModelOverrides": map[string]any{"task": omptest.ReasoningModel}},
 				"modelRoles": map[string]any{"tiny": omptest.Model},
 			})
@@ -242,7 +247,18 @@ func TestRealOMPParallelLabelBudget(t *testing.T) {
 			t.Logf("parallel mode=%s requests=%d labels=%d children=%d code=%s tokens=%d known=%t",
 				mode, mock.Count(), labels.Load(), children.Load(), res.Code, u.Total, u.CostKnown)
 			if children.Load() != 2 || math.Abs(u.CostUSD-.00002*float64(u.Total)/15) > 1e-12 {
-				t.Fatalf("unexpected child work or charges=%+v", u)
+				t.Fatalf("unexpected child work or charges=%+v err=%v", u, err)
+			}
+			// Another title can retry less than a millisecond after a charge.
+			// Check the debit at append, independently of wall-clock jitter.
+			want := "19\nrestored\n"
+			if mode == "funded" {
+				want = "379\n359\nrestored\n"
+			}
+			limits, readErr := os.ReadFile(filepath.Join(r.Dir, "limits"))
+			t.Logf("title limits at append in microdollars: %q", limits)
+			if readErr != nil || string(limits) != want {
+				t.Errorf("limit after each paid label = %q, want %q, read error: %v", limits, want, readErr)
 			}
 			if mode == "limited" {
 				if err == nil || res.Code != "cost_cap" || res.Retryable || labels.Load() != 2 || mock.Count() != 6 ||

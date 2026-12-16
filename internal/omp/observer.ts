@@ -14,7 +14,6 @@ let refuse;
 let uncertain;
 let deductLabel;
 let canLabel;
-let watchLabels;
 
 // On one core, OMP's npm runtime can accept a prompt before its session
 // daemon is listening. Join its normal connection before declaring ready.
@@ -60,24 +59,36 @@ async function bindLimit(ctx, report) {
   };
   refuse = () => report(ctx, "cost_refused", true);
   uncertain = () => report(ctx, "cost_unconfirmed", true);
-  // Task labels settle outside assistant events. One can exhaust the
-  // budget while another backs off and all agent requests are in flight.
-  // Watch only during that gap. OMP owns the timer and clears it on exit.
-  let timer;
-  watchLabels = () => {
-    if (timer !== undefined) return;
-    timer = ctx.setInterval(() => {
-      if (!stopped && totalSpend(false) >= limit) stopPending(false);
-      if (stopped || !hasPending()) {
-        ctx.clearTimer(timer);
-        timer = undefined;
+}
+
+// A title can consume the balance just before another title's HTTP
+// retry timer fires. The usage index is current at append. Abort the
+// pending job in this same turn, before the timer can start a new call.
+function watchUsageEntries(manager) {
+  const prior = manager.onEntryAppended;
+  function appended(entry) {
+    try {
+      prior?.(entry);
+    } finally {
+      if (entry.type === "model_usage" && !stopped && hasPending() && totalSpend() >= limit) {
+        stopPending(false);
       }
-    }, 25);
+    }
+  }
+  manager.onEntryAppended = appended;
+  return () => {
+    if (manager.onEntryAppended === appended) manager.onEntryAppended = prior;
   };
 }
 
-function watchCosts(ctx, events) {
+async function watchCosts(ctx, events) {
+  const {SessionManager} = await import("@oh-my-pi/pi-coding-agent/session/session-manager");
   const manager = ctx.sessionManager;
+  // An extension's read interface alone doesn't promise notifications.
+  // Verify the exported 19.7 manager before relying on its append hook.
+  if (!(manager instanceof SessionManager) || !Object.hasOwn(manager, "onEntryAppended")) {
+    throw new Error("OMP session usage notifications unavailable");
+  }
   const main = ctx.agent.kind === "main";
   // --max-cost includes prior root spend. A resumed child's history
   // belongs to an earlier turn and cannot consume this allowance again.
@@ -102,11 +113,10 @@ function watchCosts(ctx, events) {
     if (skipsTitle(assignment)) skip(key);
     else expected.delete(key);
   });
-  function cost(refresh = true) {
+  function cost() {
     const current = manager.getUsageStatistics().cost;
-    // Poll the O(1) balance. Recheck even free titles at turn boundaries
-    // without copying the entire journal on every tick.
-    if (current === previous && (!pending || !refresh)) return charged;
+    // Even a free title may complete while the balance stays unchanged.
+    if (current === previous && !pending) return charged;
     previous = current;
     const entries = manager.getEntries();
     for (; cursor < entries.length; cursor++) {
@@ -135,15 +145,22 @@ function watchCosts(ctx, events) {
     }
     ctx.abort();
   }
+  let unsubscribe;
   const session = {
     cost, cancelPending, pending: () => pending,
+    // Profile extensions may register a listener during session_start.
+    // Chain it only when a title is possible, after startup finishes.
+    listen() {
+      unsubscribe ??= watchUsageEntries(manager);
+    },
     spawn(key) {
       if (!canLabel()) return;
+      for (const owner of sessions) owner.listen();
       if (key) expected.add(key);
       pending++;
-      watchLabels();
     },
     close() {
+      unsubscribe?.();
       removeLifecycle();
       removeProgress();
       if (sessions.delete(session)) closedCost += cost();
@@ -153,9 +170,9 @@ function watchCosts(ctx, events) {
   return session;
 }
 
-function totalSpend(refresh = true) {
+function totalSpend() {
   let spent = closedCost;
-  for (const session of sessions) spent += session.cost(refresh);
+  for (const session of sessions) spent += session.cost();
   return spent;
 }
 
@@ -277,7 +294,7 @@ export default function observe(pi) {
       await awaitSessionDaemon(ctx);
       if (limit > 0) await bindLimit(ctx, report);
     }
-    if (limit > 0) session = watchCosts(ctx, pi.events);
+    if (limit > 0) session = await watchCosts(ctx, pi.events);
     if (ctx.agent.kind !== "main") {
       // Each subagent binds a fresh extension. The default task agent
       // can enable auto even when the parent selected a fixed effort.
@@ -332,6 +349,7 @@ export default function observe(pi) {
   }
 
   pi.on("before_agent_start", (event, ctx) => {
+    if (hasPending()) session?.listen();
     if (event.reason === "prompt" && event.systemPrompt.some(superPolicy)) {
       report(ctx, "super", true);
     }
