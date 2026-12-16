@@ -81,6 +81,9 @@ type Reply struct {
 // environment variables to subprocesses. Do not combine with t.Parallel.
 func Start(t testing.TB, respond func(Request) Reply) *Server {
 	t.Helper()
+	// Register the temp root before the reaper. Cleanups run in reverse
+	// order, so detached workers finish writing logs before TempDir removal.
+	s := &Server{AgentDir: t.TempDir()}
 	ReapHelpers(t)
 	// A fresh HOME alone does not isolate environment-based providers.
 	// Avoid real credentials during dynamic discovery and role selection.
@@ -96,7 +99,6 @@ func Start(t testing.TB, respond func(Request) Reply) *Server {
 			t.Setenv(name, "")
 		}
 	}
-	s := &Server{AgentDir: t.TempDir()}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.gateway.Load() && r.Header.Get("Authorization") != "Bearer local-fixture" {
 			http.Error(w, "missing test authorization", http.StatusUnauthorized)

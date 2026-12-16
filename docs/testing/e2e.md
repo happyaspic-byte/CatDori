@@ -12,7 +12,7 @@ WAN behavior.
 
 Use a non-root Ubuntu account with Git, Go from `go.mod`, Node, npm, OpenSSH
 client/server, `ssh-keygen`, a writable temporary directory and loopback networking.
-The Linux SSH tests create one ephemeral loopback-only server with fresh user and
+The Linux SSH tests create ephemeral loopback-only servers with fresh user and
 host keys, a forced command, no forwarding, no password login and no interactive
 shell. The temporary server uses its own owner-only directory and key file
 under the system temporary directory. It does not reconfigure any existing SSH
@@ -52,7 +52,8 @@ multiple compilers and OMPs at once can lengthen an end-to-end test.
 | `TestCompiledHubCrashDuringApproval` | Initialize a temporary hub through the CLI, submit a staged task over authenticated HTTP, then kill the foreground process while the writer waits for approval. Restart, replay the same idempotency key, approve the original dialog and observe exactly one planner, writer and reviewer session. Check the unmodified original checkout, the exact committed file, test output and command hashes, independent reviewer evidence, CLI and API agreement and four provider requests totaling 60 fixture tokens. |
 | `TestCompiledParallelAdvisors` | Observe two distinct OMP processes making overlapping model requests. Release the barrier and verify the lead receives both advisor outputs before synthesis. |
 | `TestCompiledConversationRecovery` | Complete a real turn, restart with the worker transcript displaced, see the missing-history failure before another inference and retrieve both attempt receipts. Restore the transcript and explicitly retry with the prior native response present. |
-| `TestCompiledPauseResumeCancel` | Pause during a delayed response, wait for the executor receipt, resume into the same logical session, and cancel a different active task without replay. |
+| `TestCompiledPauseResumeCancel` | Pause during a delayed response, wait for the executor receipt, resume into the same logical session, and cancel a different active task without replay. Both interrupted calls must report uncertain cost when the model has sent no usage. |
+| `TestCompiledConcurrentSSHRecovery` | Receive simultaneous calls through three isolated OpenSSH servers. Kill and restart the hub with one server offline. Require two independent results before reconnecting. Check the higher-priority dependent job stays blocked and all four tasks have exactly one attempt and usage record on the assigned worker. |
 | `TestCompiledHubSSHReconnection` | Queue an SSH-only project while the remote worker is offline. Start the fixture, disconnect it during an actual OMP request, observe transport failure and continued ownership, reconnect, finish fresh OMP discovery and collect the result with a single attempt, request and usage entry. |
 | `TestRealWorkerOMP` | Invoke actual OMP through a detached executor. Approve a write, verify and resume the worktree, and confirm the independent read-only reviewer receives the exact diff without the writer's transcript. |
 | `TestSSHDropAndReconcile` | Reject an unexpected SSH host key. Lose a successful remote launch reply, stop the SSH server, confirm the verification process keeps running, then restart, resend the original request and observe a single execution and final receipt. |

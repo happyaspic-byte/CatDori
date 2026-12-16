@@ -22,6 +22,7 @@ import (
 // Opt-in end-to-end SSH test with a private, temporary loopback-only sshd.
 // It never touches the user's SSH configuration, authorized_keys or services.
 type SSH struct {
+	Alias                                  string
 	t                                      *testing.T
 	dir, daemon, addr, client, public, key string
 	cmd                                    *exec.Cmd
@@ -91,7 +92,7 @@ func NewSSH(t *testing.T, exe, root, state, agentDir string) *SSH {
 	if !regexp.MustCompile(`^[a-zA-Z0-9/_.-]+$`).MatchString(dir) {
 		t.Skip("OpenSSH fixture requires a simple temporary path")
 	}
-	s := &SSH{t: t, dir: dir, daemon: sshd}
+	s := &SSH{t: t, dir: dir, daemon: sshd, Alias: Host}
 	t.Cleanup(s.Stop)
 	hostKey, clientKey := filepath.Join(dir, "host"), filepath.Join(dir, "client")
 	for _, path := range []string{hostKey, clientKey} {
@@ -185,4 +186,34 @@ func (s *SSH) ChangeHostKey(change bool) {
 func (s *SSH) DropNextReply() {
 	s.t.Helper()
 	must(s.t, os.WriteFile(filepath.Join(s.dir, "drop"), nil, 0600))
+}
+
+// NewSSHCluster starts one isolated loopback server and worker ledger per
+// checkout root. The hub's private client configuration selects each server
+// by its unique alias. All fixtures share only the disposable model profile.
+func NewSSHCluster(t *testing.T, exe string, roots []string, agentDir string) []*SSH {
+	t.Helper()
+	dir := t.TempDir()
+	original := os.Getenv("PATH")
+	ssh, err := exec.LookPath("ssh")
+	must(t, err)
+	var config strings.Builder
+	var servers []*SSH
+	for i, root := range roots {
+		// Resolve each client's ssh from the original PATH, never through
+		// an earlier fixture's wrapper.
+		t.Setenv("PATH", original)
+		s := NewSSH(t, exe, root, filepath.Join(t.TempDir(), "state"), agentDir)
+		s.Alias = fmt.Sprintf("node%d", i)
+		settings, err := os.ReadFile(s.client)
+		must(t, err)
+		config.WriteString(strings.Replace(string(settings), "Host "+Host+"\n", "Host "+s.Alias+"\n", 1))
+		servers = append(servers, s)
+	}
+	path := filepath.Join(dir, "ssh_config")
+	must(t, os.WriteFile(path, []byte(config.String()), 0600))
+	script := "#!/bin/sh\nexec " + shQuote(ssh) + " -F " + shQuote(path) + " \"$@\"\n"
+	must(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0700))
+	t.Setenv("PATH", dir+":"+original)
+	return servers
 }
