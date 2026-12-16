@@ -173,7 +173,7 @@ func TestSystemdPathAndAutostart(t *testing.T) {
 		case hubUnit:
 			want = []string{"WantedBy=default.target", "Restart=on-failure", "KillMode=process", "TimeoutStopSec=45s", "serve"}
 		case updateUnit:
-			want = []string{"Type=oneshot", "TimeoutStartSec=20min", "update --restart"}
+			want = []string{"Type=oneshot", "TimeoutStartSec=20min", "ExecCondition=/usr/bin/systemctl --user --quiet is-active catdori.service", "update --restart"}
 		case timerUnit:
 			want = []string{"Persistent=true", "OnCalendar=weekly", "WantedBy=timers.target", "Unit=" + updateUnit}
 		}

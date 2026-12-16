@@ -114,6 +114,7 @@ Type=oneshot
 UMask=0077
 NoNewPrivileges=yes
 TimeoutStartSec=20min
+ExecCondition=/usr/bin/systemctl --user --quiet is-active catdori.service
 ` + environment + run + " update --restart\n")
 		files[timerUnit] = []byte(header + `[Unit]
 Description=Check CatDori releases weekly
