@@ -13,18 +13,19 @@ type Role struct {
 }
 
 type Input struct {
-	Prompt          string          `json:"prompt"`
-	Kind            string          `json:"kind,omitempty"`
-	Model           string          `json:"model,omitempty"`
-	Thinking        string          `json:"thinking,omitempty"`
-	Workflow        string          `json:"workflow,omitempty"`
-	Roles           map[string]Role `json:"roles,omitempty"`
-	Superkit        bool            `json:"superkit"`
-	Tools           []string        `json:"tools"`            // nil means unknown, [] means none.
-	Agents          int             `json:"agents,omitempty"` // Optional upper bound on generated steps, excluding any external gate.
-	DependencyCount int             `json:"dependency_count,omitempty"`
-	BudgetUSD       float64         `json:"budget_usd,omitempty"`   // Positive remaining budget limits planning. Hub enforces spend.
-	EstimateUSD     float64         `json:"estimate_usd,omitempty"` // Caller estimate for one normal turn; 0 means unknown.
+	Prompt              string          `json:"prompt"`
+	Kind                string          `json:"kind,omitempty"`
+	Model               string          `json:"model,omitempty"`
+	Thinking            string          `json:"thinking,omitempty"`
+	Workflow            string          `json:"workflow,omitempty"`
+	Roles               map[string]Role `json:"roles,omitempty"`
+	Superkit            bool            `json:"superkit"`
+	SuperkitUnavailable bool            `json:"superkit_unavailable,omitempty"` // No eligible installation for automatic routing. Explicit requests still require Superkit.
+	Tools               []string        `json:"tools"`                          // nil means unknown, [] means none.
+	Agents              int             `json:"agents,omitempty"`               // Optional upper bound on generated steps, excluding any external gate.
+	DependencyCount     int             `json:"dependency_count,omitempty"`
+	BudgetUSD           float64         `json:"budget_usd,omitempty"`   // Positive remaining budget limits planning. Hub enforces spend.
+	EstimateUSD         float64         `json:"estimate_usd,omitempty"` // Caller estimate for one normal turn; 0 means unknown.
 }
 
 type Decision struct {

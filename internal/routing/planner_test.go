@@ -15,6 +15,7 @@ func TestBilingualIntent(t *testing.T) {
 		readonly           bool
 	}{
 		{"How do I migrate the database?", "question", "lead", true},
+		{"Are you there?", "question", "lead", true},
 		{"현재 API를 설명해 줘", "question", "lead", true},
 		{"Fix the typo in README.md", "edit", "documentation", false},
 		{"한 파일의 스타일 오타 수정", "edit", "worker", false},
@@ -128,6 +129,14 @@ func TestEffortAndBudget(t *testing.T) {
 	if d := Plan(i); d.Workflow != "superstack" || len(d.Steps) != 4 {
 		t.Fatal(d)
 	}
+	i.SuperkitUnavailable = true
+	if d := Plan(i); d.Workflow != "orchestrate" {
+		t.Fatal("automatic workflow must fall back to native OMP", d)
+	}
+	i.Workflow = "superstack"
+	if d := Plan(i); d.Workflow != "superstack" {
+		t.Fatal("explicit request must wait for Superkit", d)
+	}
 	i.Workflow = "none"
 	if d := Plan(i); d.Workflow != "" || d.Steps[2].Workflow != "" {
 		t.Fatal(d)
@@ -146,6 +155,9 @@ func TestDecisionsRejectInvalidInputs(t *testing.T) {
 		{Prompt: "x", Kind: "question", Workflow: "orchestrate"}, {Prompt: "x", Kind: "review", Workflow: "super", Superkit: true},
 		{Prompt: "x", Workflow: "super-run"}, {Prompt: "x", Workflow: "workflowz", Tools: []string{"task"}},
 		{Prompt: "x", Workflow: "jevify", Tools: []string{}},
+		{Prompt: "super-research investigate in read-only mode", Superkit: true},
+		{Prompt: "super-graph investigate in read-only mode", Superkit: true},
+		{Prompt: "수정 없이 분석만", Workflow: "super-run", Superkit: true},
 	} {
 		if d := Plan(in); d.Error == "" || len(d.Steps) > 0 {
 			t.Fatalf("accepted %+v as %+v", in, d)

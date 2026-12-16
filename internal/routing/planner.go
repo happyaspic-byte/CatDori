@@ -35,7 +35,7 @@ func Plan(in Input) Decision {
 	kind := strings.ToLower(strings.TrimSpace(in.Kind))
 	if kind == "" || kind == "auto" {
 		kind = i.kind()
-		if kind != "review" && kind != "question" {
+		if kind != "review" && kind != "question" && !(kind == "analysis" && i.readOnly()) {
 			switch request {
 			case "super-plan", "super-research":
 				kind = "analysis"
@@ -51,7 +51,7 @@ func Plan(in Input) Decision {
 	// Neither prose nor an extension selection may elevate an independent
 	// review or a simple question. Explicit analytical workflows can require
 	// filesystem artifacts (research ledger, graph) and broader OMP tools.
-	strict := kind == "question" || kind == "review"
+	strict := kind == "question" || kind == "review" || kind == "analysis" && i.readOnly()
 	if err := checkWorkflow(request, in, strict); err != nil {
 		return Decision{Error: err.Error()}
 	}
@@ -75,7 +75,7 @@ func Plan(in Input) Decision {
 	}
 	if request == "" && !readonly && !strings.EqualFold(strings.TrimSpace(in.Workflow), "none") && !tight {
 		switch {
-		case in.Superkit && heavy:
+		case in.Superkit && !in.SuperkitUnavailable && heavy:
 			request = "superstack"
 		case heavy && maxSteps > 1 && slices.Contains(in.Tools, "task"):
 			request = "orchestrate"
@@ -177,6 +177,9 @@ func step(in Input, role string, stage int, readonly bool, workflow, effort stri
 		if m != "" && m != s.Model && !slices.Contains(s.Failover, m) {
 			s.Failover = append(s.Failover, m)
 		}
+	}
+	if role == "lead" && !readonly {
+		s.Instruction += " Execute the authorized work and verify the result within the requested scope."
 	}
 	if readonly {
 		s.Instruction += " Read only. Do not change files or run commands."

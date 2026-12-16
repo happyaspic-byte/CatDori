@@ -121,9 +121,11 @@ func (l *ledger) deliver(ctx context.Context, id string, inbox chan<- omp.Contro
 	case inbox <- c:
 		_, err := l.db.ExecContext(ctx, "UPDATE inbox SET body=NULL WHERE seq=?", seq)
 		if err == nil && c.Kind == "answer" {
+			l.activity.Lock()
+			defer l.activity.Unlock()
 			ts := now()
-			_, err = l.db.ExecContext(ctx, `UPDATE attempts SET stage='omp',progress=?,heartbeat=?
-				WHERE id=? AND stage='approval'`, ts, ts, id)
+			_, err = l.db.ExecContext(ctx, `UPDATE attempts SET stage=?,progress=?,heartbeat=?
+				WHERE id=? AND stage='approval'`, l.observe("dialog_closed", c.ID), ts, ts, id)
 		}
 		return err
 	default:

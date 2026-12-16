@@ -188,7 +188,11 @@ func (c *client) exchange(ctx context.Context, method, target, auth, contentType
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	req.Header.Set("User-Agent", "DiscordBot (https://github.com/happyaspic-byte/CatDori, 1)")
+	if c.service == discord {
+		req.Header.Set("User-Agent", "DiscordBot (https://github.com/happyaspic-byte/CatDori, 1)")
+	} else {
+		req.Header.Set("User-Agent", "CatDori/1 (+https://github.com/happyaspic-byte/CatDori)")
+	}
 	var started atomic.Bool
 	trace := &httptrace.ClientTrace{WroteHeaders: func() { started.Store(true) }}
 	req = req.WithContext(httptrace.WithClientTrace(ctx, trace))

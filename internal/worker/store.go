@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/happyaspic-byte/CatDori/internal/omp"
@@ -69,9 +70,13 @@ PRAGMA user_version=1;
 `
 
 type ledger struct {
-	db       *sql.DB
-	dir      string
-	identity string
+	// The detached executor owns one active turn on this handle. Update its
+	// tool/dialog sets and durable stage together with approval delivery.
+	activity       sync.Mutex
+	tools, dialogs map[string]bool
+	db             *sql.DB
+	dir            string
+	identity       string
 }
 
 func token() string {
@@ -81,7 +86,29 @@ func token() string {
 }
 
 func openLedger(ctx context.Context, dir string) (*ledger, error) {
-	path := filepath.ToSlash(filepath.Join(dir, "worker.sqlite"))
+	name := filepath.Join(dir, "worker.sqlite")
+	st, err := os.Lstat(name)
+	if os.IsNotExist(err) {
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		switch {
+		case err == nil:
+			if err := f.Close(); err != nil {
+				return nil, err
+			}
+		case !os.IsExist(err):
+			return nil, err
+		}
+		st, err = os.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || runtime.GOOS != "windows" && !private(st) {
+		return nil, errors.New("worker ledger must be a private owner-only regular file")
+	}
+	path := filepath.ToSlash(name)
 	if runtime.GOOS == "windows" {
 		path = "/" + path
 	}
@@ -298,6 +325,37 @@ func (l *ledger) prune(ctx context.Context) error {
 	return nil
 }
 
+// A short tool or subagent can finish while a long build is still active.
+// Only the final matching end event returns that turn to the idle watchdog.
+func (l *ledger) observe(kind, id string) string {
+	switch kind {
+	case "approval", "question":
+		if l.dialogs == nil {
+			l.dialogs = map[string]bool{}
+		}
+		l.dialogs[id] = true
+	case "dialog_closed":
+		delete(l.dialogs, id)
+	case "tool_start", "tool_update":
+		if l.tools == nil {
+			l.tools = map[string]bool{}
+		}
+		l.tools[id] = true
+	case "tool_end":
+		delete(l.tools, id)
+	case "ready", "assistant":
+	default:
+		return ""
+	}
+	if len(l.dialogs) > 0 {
+		return "approval"
+	}
+	if len(l.tools) > 0 {
+		return "tool"
+	}
+	return "omp"
+}
+
 // appendEvent writes one OMP event and progress marker atomically. Telemetry
 // alone cannot keep a stuck job "fresh". No tool argument or raw RPC log is stored.
 func (l *ledger) appendEvent(ctx context.Context, id string, e omp.Event) error {
@@ -308,15 +366,9 @@ func (l *ledger) appendEvent(ctx context.Context, id string, e omp.Event) error 
 	if len(data) > 2<<20 {
 		return errors.New("worker event exceeds 2 MiB")
 	}
-	stage := ""
-	switch e.Kind {
-	case "approval", "question":
-		stage = "approval"
-	case "tool_start", "tool_update":
-		stage = "tool"
-	case "tool_end", "ready", "assistant", "dialog_closed":
-		stage = "omp"
-	}
+	l.activity.Lock()
+	defer l.activity.Unlock()
+	stage := l.observe(e.Kind, e.ID)
 	progress := e.Kind != "state" && e.Kind != "notice"
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -1,0 +1,226 @@
+# OMP runtime · OMP 실행기
+
+## English
+
+### Install on each worker
+
+Run OMP under the same account as the worker. The local worker uses the hub
+account. A remote worker needs its own installation and provider access. Use a
+dedicated unprivileged account or VM for each trust domain. Keep its private
+OMP profile and CatDori worker state outside all project roots.
+
+An existing OMP installation can be used directly. The tested combination is
+`@oh-my-pi/pi-coding-agent@19.7.0` and Bun 1.4.5 on Linux amd64. The npm CLI
+runs `/usr/bin/env bun`, so Bun must be on the worker's non-interactive PATH
+even when the path to OMP is absolute. To install a private copy with npm, run
+these commands under the worker account.
+
+```sh
+prefix="$HOME/.local/share/catdori-omp"
+npm install --prefix "$prefix" --save-exact bun@1.4.5 @oh-my-pi/pi-coding-agent@19.7.0
+export PATH="$prefix/node_modules/.bin:$PATH"
+bun --version
+omp --version
+omp models
+```
+
+Ensure this PATH is set for systemd or the [SSH worker](workers.md) as well.
+Check the active OMP profile in a trusted directory. Run `omp` and select a
+provider with `/login` or an available local model with `/model`. Complete any
+first-use MCP authorization there. On the hub, `catdori setup --omp
+"$(command -v omp)"` saves the executable. Use `catdori start`,
+`catdori doctor` and `catdori model list` to check the service, RPC negotiation
+and worker catalogs. The version check accepts 19.x starting at 19.7.0. Other
+versions in this range still require compatibility tests. Each connection must
+negotiate RPC v2. Startup fails if OMP cannot select a model.
+
+### Profile and gateway
+
+OMP reads the active profile's providers, credentials, role assignments,
+MCP servers, skills and extensions. The default profile normally lives in
+`~/.omp/agent`. `PI_CODING_AGENT_DIR` overrides this directory for the default
+profile. Named profiles use OMP's profile resolution. A system service must see
+the same profile settings as the interactive installation. CatDori strips
+`CATDORI_*`, chat bot variables, `GIT_*` and GitHub token variables from child
+environments. Other provider variables and files remain accessible to OMP.
+Use a private provider profile. Never put keys in a checkout, prompt or action
+log. Only run trusted projects and extensions. OMP loads project configuration
+and the worker's tools run with that account's permissions.
+
+If a provider already works in OMP, select its exact `provider/id`. For an
+OpenAI-compatible gateway such as 9router-go, merge the following example into
+the worker's `models.yml` under its existing `providers` entry. Replace the
+example URL and provider alias. Put the key in the worker environment under
+`GATEWAY_API_KEY` and ensure it is nonempty. OMP may send the variable name as
+a literal when unset.
+
+```yaml
+providers:
+  my-gateway:
+    baseUrl: https://gateway.example.org/v1
+    api: openai-completions
+    apiKey: GATEWAY_API_KEY
+    authHeader: true
+    discovery:
+      type: openai-models-list
+```
+
+The gateway must support model enumeration and streaming chat completions for
+this example. If enumeration is unavailable, replace `discovery` with
+`models: [{id: "your-exact-model-id"}]`. Add effort capabilities and actual
+prices only where known. See the pinned [OMP model configuration](https://github.com/can1357/oh-my-pi/blob/b9a42ecc92b3e6c02490e3eba175cb0b4670337e/docs/models.md).
+Roles such as `@smol` are configured in `config.yml` under `modelRoles`. OMP
+resolves them at launch and may clamp thinking to the selected model. Check
+the effective model and thinking in session state. A live switch requires the
+exact `provider/id` and takes effect on a subsequent provider request.
+
+### Operations
+
+Replace the uppercase placeholders with actual identifiers. Choose an effort
+offered by the selected model. Each control below is an independent operation
+for a running session.
+
+```sh
+catdori session list
+catdori session state SESSION
+catdori session inspect SESSION
+catdori model set SESSION PROVIDER/MODEL --thinking medium
+catdori session send SESSION "Summarize progress and continue."
+catdori session compact SESSION
+catdori approval list
+catdori usage
+```
+
+- The worker reopens the same OMP session directory and UUID on subsequent
+  turns. Keep that directory, OMP artifacts and the project available on the
+  original worker. Avoid manual JSONL edits and concurrent writers. Completion
+  requires a matching prompt result and a settled session, including pending
+  native subagents. Cancellation can leave changed files.
+- Compact requests coalesce until the session settles. Manual compaction can
+  interrupt a running turn in OMP, so CatDori applies it at this boundary.
+  Check the event history for the commit or an error such as insufficient
+  history. OMP's automatic compaction remains active according to the profile.
+- Always inspect approval details. `catdori approval approve ID` authorizes a
+  single call. `catdori approval reject ID` denies it. Answer a simple question
+  with `catdori approval approve ID "answer"`. Secret inputs, multiple-answer
+  forms and unsupported controls are canceled. Review sessions expose only
+  `read`, `grep` and `glob` and skip extensions. They still have the worker's
+  file read permissions.
+- The RPC input must fit under 1 MiB after JSON and base64 encoding. The
+  adapter accepts PNG, JPEG, GIF and WebP for compatible vision models.
+  Task and steering text cannot start with a slash or an exclamation mark.
+- Superkit is optional. An installed extension can be discovered in the
+  active profile. Alternatively set `catdori setup --superkit /absolute/path/to/omp-superkit`
+  with a verified release directory. Avoid loading a second copy. CatDori
+  checks required tools, extension commands and per-turn notices or policy
+  blocks. Activation alone cannot prove that a tool ran or a change succeeded.
+  See [OMP](../analysis/omp.md) and [Superkit](../analysis/superkit.md) for evidence.
+- Usage combines per-message counts, subagent events and OMP's auxiliary
+  model-usage journal. The adapter also compares the active statistics window
+  before and after each turn. Missing usage and zero prices leave cost
+  uncertain. OMP may send separate thinking capability probes for a new
+  gateway model. These can incur charges beyond session statistics. The OMP
+  cost limit stops subsequent calls once the session cap is reached. A single
+  request can exceed the remaining budget. Reconcile charges with the provider.
+
+## 한국어
+
+### 워커별 설치
+
+각 워커의 실행 계정으로 OMP를 준비한다. 로컬 워커는 허브 계정을 쓴다.
+원격 워커에는 별도의 OMP와 공급자 접근 권한이 필요하다. 신뢰 범위별로
+비특권 계정이나 VM을 나누고 OMP 프로필과 CatDori 워커 상태는 모든 프로젝트
+루트 밖에 보관한다.
+
+기존 설치본을 사용할 수 있다. Linux amd64에서 검증한 조합은
+`@oh-my-pi/pi-coding-agent@19.7.0`과 Bun 1.4.5이다. npm CLI가
+`/usr/bin/env bun`으로 실행되므로 OMP 경로를 절대 경로로 지정해도 워커의
+비대화식 PATH에 Bun이 있어야 한다. 설치본이 필요하면 위 첫 번째 셸 예시를
+워커 계정에서 실행한다. systemd와 [SSH 워커](workers.md)에도 같은 PATH를
+지정한다.
+
+신뢰하는 디렉터리에서 `omp`를 실행하고 `/login`으로 공급자에 로그인하거나
+`/model`로 로컬 모델을 선택한다. MCP의 최초 인증도 여기서 완료한다.
+허브에서 `catdori setup --omp "$(command -v omp)"`로 실행 파일을 설정한다.
+`catdori start`, `catdori doctor`, `catdori model list`로 서비스와 RPC 호환성,
+워커별 모델 목록을 확인한다. 버전 검사는 19.7.0 이상의 19.x를 허용한다.
+다른 버전은 별도 호환성 검증을 거친다. 각 연결은 RPC v2 협상에 성공해야
+하며 OMP가 사용할 모델을 선택하지 못하면 시작에 실패한다.
+
+### 프로필과 게이트웨이
+
+OMP가 활성 프로필의 공급자, 인증 정보, 모델 역할, MCP 서버, 스킬, 확장을 읽는다.
+일반적으로 기본 프로필은 `~/.omp/agent`에 있다. 기본 프로필의 디렉터리는
+`PI_CODING_AGENT_DIR`로 바꿀 수 있다. 별도 이름을 지정한 프로필은 OMP의 경로
+결정 규칙을 따른다. 서비스 계정에도 대화식 실행 환경과 같은 프로필을 설정한다.
+CatDori는 자식 프로세스의 환경에서 `CATDORI_*`, 메신저 봇 변수, `GIT_*`와
+GitHub 토큰 변수를 제외한다. OMP는 그 밖의 공급자 환경변수와 계정이 읽을 수
+있는 파일에 접근할 수 있다. 키는 전용 프로필이나 서비스 환경에만 두고
+저장소, 프롬프트, 작업 로그에 남기지 않는다. OMP는 프로젝트 설정을 로드하며
+워커 계정의 권한으로 도구를 실행하므로 신뢰하는 프로젝트와 확장만 사용한다.
+
+OMP에 이미 등록한 모델은 정확한 `provider/id`로 선택한다. 9router-go 등
+OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워커의
+`models.yml`에 있는 `providers` 아래에 합친다. URL과 별칭을 실제 값으로
+바꾸고 워커 환경에 `GATEWAY_API_KEY`를 설정한다. 값이 비어 있으면 OMP가
+변수 이름 자체를 키로 전송할 수 있다.
+
+이 예시는 게이트웨이에서 모델 목록과 채팅 응답 스트리밍을 지원해야 한다.
+목록 조회가 없다면 `discovery` 대신 `models: [{id: "실제-모델-ID"}]`를 넣는다.
+추론 강도와 가격은 확인한 값만 기입한다. 필드 정의는
+[OMP 모델 설정](https://github.com/can1357/oh-my-pi/blob/b9a42ecc92b3e6c02490e3eba175cb0b4670337e/docs/models.md)을 따른다.
+`@smol` 같은 역할은 `config.yml`의 `modelRoles`에 설정한다. OMP가 시작 시
+역할을 해석하며 모델에 따라 추론 강도를 조정할 수 있다. 세션 상태에서 실제
+모델과 적용 강도를 확인한다. 실행 중에는 정확한 `provider/id`로 변경해야 하며,
+변경 결과는 후속 공급자 요청부터 적용된다.
+
+### 운영
+
+위 운영 명령의 대문자 자리에 실제 세션 ID와 모델 ID를 넣고 모델이 지원하는
+추론 강도를 사용한다. 각 제어 명령은 실행 중인 세션에 개별적으로 적용한다.
+
+- 워커는 다음 턴마다 같은 OMP 세션 디렉터리와 UUID를 연다. 원래 워커에 해당
+  디렉터리와 아티팩트, 프로젝트를 유지한다. JSONL을 직접 고치거나 동시에
+  여러 실행기로 열지 않는다. 요청 ID가 일치하는 결과를 받은 뒤 OMP의 비동기
+  자식 작업까지 종료돼야 완료로 처리한다. 취소해도 작업 파일 변경은 남을 수 있다.
+- OMP의 수동 압축은 실행 중인 턴을 중단할 수 있다. CatDori는 `session compact`
+  요청을 모아 모든 작업이 끝나는 시점에 한 번 실행한다. 이벤트 기록에서
+  압축 성공이나 대화량 부족 등의 오류를 확인한다. 자동 압축은 OMP 프로필을 따른다.
+- 승인 내용을 확인한 후 `catdori approval approve ID`로 한 번만 허용하거나
+  `catdori approval reject ID`로 거부한다. 간단한 질문은
+  `catdori approval approve ID "답변"`으로 응답한다. 비밀 입력, 복수 답변
+  양식과 미지원 입력은 취소한다. 심사 세션은 확장을 제외하고 `read`, `grep`,
+  `glob`만 노출한다. 워커 계정의 실제 파일 읽기 권한은 그대로 유지된다.
+- RPC 입력은 JSON과 base64 변환을 마친 상태에서 1 MiB 미만이어야 한다.
+  호환되는 시각 모델에 PNG, JPEG, GIF, WebP를 보낼 수 있다. 작업 지시와
+  실행 중 추가 지시의 첫 글자로 슬래시나 느낌표를 사용할 수 없다.
+- Superkit은 선택 사항이다. 활성 프로필에 설치된 확장을 자동으로 찾거나,
+  검증한 릴리스 디렉터리를 `catdori setup --superkit /absolute/path/to/omp-superkit`으로
+  연결한다. 중복 설치를 피한다. CatDori가 필요한 도구와 확장 명령을 확인하고
+  해당 턴의 공지나 정책 블록을 검사한다. 활성화와 실제 도구 실행·변경 성공은
+  별도로 검증한다. [OMP](../analysis/omp.md)와 [Superkit](../analysis/superkit.md)
+  분석에 근거가 있다.
+- 메시지별 사용량, 하위 에이전트 이벤트와 OMP 보조 모델 호출 기록을 합산하고
+  각 턴 전후의 활성 통계 범위를 비교한다. 사용량 누락이나 0으로 등록된 요금은
+  비용이 불확실하다는 뜻이다. OMP가 신규 게이트웨이 모델의 추론 기능을 시험할
+  때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
+  상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
+  초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+
+## Verification · 검증
+
+```sh
+go test ./internal/omp/...
+CATDORI_OMP_TEST=1 go test -race -count=1 -timeout=8m ./internal/omp
+CATDORI_OMP_TEST=1 CATDORI_OMP_TEST_SUPERKIT=/absolute/path/to/omp-superkit \
+  go test -race -count=1 -timeout=8m -v ./internal/omp
+```
+
+The first command runs unit tests. The opt-in commands launch real OMP with
+temporary profiles and a loopback OpenAI-compatible test provider. The last
+also tests Superkit. They do not validate a production 9router-go deployment,
+a paid provider, real billing or third-party MCP credentials.
+
+첫 명령은 단위 테스트이다. 나머지는 임시 프로필, 로컬 OpenAI 호환 모의 공급자와
+실제 OMP로 실행한다. 마지막 명령에는 Superkit 검증도 포함된다. 운영 중인
+9router-go 서버, 유료 모델, 실제 청구 및 외부 MCP 인증은 이 검증에 포함되지 않는다.

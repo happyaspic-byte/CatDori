@@ -180,7 +180,7 @@ func (h *Hub) probe(ctx context.Context, w node) error {
 	info, problem := h.transport.probe(ctx, target)
 	var caps omp.Capabilities
 	var discover error
-	inspect := problem == nil && (w.OMPVersion == "" && h.clock().Sub(w.Inspected) > time.Minute || h.clock().Sub(w.Inspected) > 30*time.Minute)
+	inspect := problem == nil && ((w.OMPVersion == "" || w.Error != "") && h.clock().Sub(w.Inspected) > time.Minute || h.clock().Sub(w.Inspected) > 30*time.Minute)
 	if inspect {
 		target.Identity = info.Identity
 		caps, discover = h.transport.inspect(ctx, target, ".")
@@ -220,6 +220,7 @@ func (h *Hub) probe(ctx context.Context, w node) error {
 				current.Error = ""
 				if discover != nil {
 					current.Error = short(redact.Text(discover.Error()), 512)
+					current.Caps = omp.Capabilities{}
 				}
 			}
 		} else {
@@ -390,10 +391,10 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				if a.WorkerID != "" && n.ID != a.WorkerID || t.WorkerID != "" && n.ID != t.WorkerID {
 					continue
 				}
-				if isOMP && n.OMPVersion == "" {
+				if isOMP && (n.OMPVersion == "" || n.Error != "") {
 					continue
 				}
-				if routing.NeedsSuperkit(a.Workflow) && (!settings.Superkit || !slices.Contains(n.Tools, "superkit")) {
+				if routing.NeedsSuperkit(a.Workflow) && (!settings.Superkit || !n.Caps.Superkit) {
 					continue
 				}
 				suitable := true
@@ -443,7 +444,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 }
 
 func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []planStep, n node, s Settings, budget float64) {
-	j := worker.Job{ID: id(), TaskID: t.ID, Dir: projectDir(p, n), Session: a.SessionID, Model: a.Model, Thinking: a.Thinking, Role: a.Role, Workflow: a.Workflow, ApprovalMode: s.ApprovalMode, Superkit: routing.NeedsSuperkit(a.Workflow), MaxAgents: s.MaxAgents, ReadOnly: a.ReadOnly, TimeoutSec: s.TimeoutSec, Mode: a.Mode, Base: p.Base, Repo: p.Repo, SHA: t.Commit}
+	j := worker.Job{ID: id(), TaskID: t.ID, Dir: projectDir(p, n), Session: a.SessionID, Model: a.Model, Thinking: a.Thinking, Role: a.Role, Workflow: a.Workflow, ApprovalMode: s.ApprovalMode, Superkit: routing.NeedsSuperkit(a.Workflow) && slices.Contains(n.Tools, "superkit"), MaxAgents: s.MaxAgents, ReadOnly: a.ReadOnly, TimeoutSec: s.TimeoutSec, Mode: a.Mode, Base: p.Base, Repo: p.Repo, SHA: t.Commit}
 	if a.SessionID != "" {
 		session := must[Session](q, "session", a.SessionID)
 		if budget > 0 {

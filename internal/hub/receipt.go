@@ -139,6 +139,10 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	// Persist all deltas, evidence and terminal transitions in the same commit.
 	q.remove("active", r.ID)
+	if n, ok := get[node](q, "worker", r.WorkerID); ok && n.Active > 0 && !r.Started.After(parse(n.UpdatedAt)) {
+		n.Active--
+		q.put("worker", n.ID, "", n)
+	}
 	q.exec("DELETE FROM records WHERE kind='command' AND parent=?", r.ID)
 	for _, d := range children[dialog](q, "dialog", t.ID) {
 		if d.Status == "pending" && d.AttemptID == r.ID {
@@ -174,6 +178,13 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		a.Status = t.Status
 		q.saveAgent(&a)
 		q.put("task", t.ID, t.ProjectID, t)
+		return q.err
+	}
+	if a.Mode == "cleanup" && snap.State == worker.Failed {
+		a.Status = Failed
+		q.saveAgent(&a)
+		q.log("warn", "git.cleanup.retained", t.ID, snap.Error)
+		q.transition(&t, Completed, "regression passed; worktree retained for manual cleanup")
 		return q.err
 	}
 	if snap.State != worker.Succeeded {
@@ -344,7 +355,7 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 	q.log("warn", "failure."+f.Class, t.ID, reason)
 	if snap.State == worker.Lost {
 		reason = "unconfirmed effects after executor loss; inspect before explicit retry"
-	} else if snap.State == worker.Failed && a.Mode == "run" && a.Tries <= t.MaxRetries && (f.Retry || snap.Result.Retryable) {
+	} else if snap.State == worker.Failed && a.Mode == "run" && a.Tries <= t.MaxRetries && (f.Retry || f.Class == "unknown" && snap.Result.Retryable) {
 		if f.Failover && len(a.Failover) > 0 {
 			a.Model = a.Failover[0]
 			a.Failover = a.Failover[1:]

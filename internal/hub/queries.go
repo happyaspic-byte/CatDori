@@ -54,10 +54,10 @@ func (h *Hub) snapshot(q *transaction, user User) Snapshot {
 	for _, name := range routing.Workflows() {
 		w := Workflow{ID: name, Description: routing.Description(name), Tools: routing.Requirements(name)}
 		for _, n := range nodes {
-			if n.Status != "online" || n.OMPVersion == "" {
+			if n.Status != "online" || n.OMPVersion == "" || n.Error != "" {
 				continue
 			}
-			if routing.NeedsSuperkit(name) && (!s.Settings.Superkit || !slices.Contains(n.Tools, "superkit")) {
+			if routing.NeedsSuperkit(name) && (!s.Settings.Superkit || !n.Caps.Superkit) {
 				continue
 			}
 			w.Available = true

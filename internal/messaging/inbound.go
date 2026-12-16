@@ -183,6 +183,12 @@ func (c *client) admit(ctx context.Context, e event) error {
 	if count >= 30 {
 		return nil
 	}
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM msg_rx WHERE service=? AND state='pending'", c.service).Scan(&count); err != nil {
+		return err
+	}
+	if count >= 1024 {
+		return errors.New("messaging: intake queue full")
+	}
 	if e.button != "" {
 		if err := readChoice(ctx, tx, s.key, e.button, &p); err != nil {
 			return err
@@ -211,7 +217,7 @@ func (c *client) admit(ctx context.Context, e event) error {
 	return nil
 }
 
-// Choice identifiers are random, single-use and bound to service, channel,
+// Choice identifiers are opaque, single-use and bound to service, channel,
 // project and thread. Untrusted callback values can only select stored options.
 func readChoice(ctx context.Context, tx *sql.Tx, key, button string, p *incoming) error {
 	id, value, ok := strings.Cut(button, ":")

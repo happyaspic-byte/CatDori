@@ -45,7 +45,7 @@ var (
 	rateCode   = regexp.MustCompile(`(^|\b(http|status|error|code|response|returned|provider)[: =]+)429\b`)
 	busyCode   = regexp.MustCompile(`(^|\b(http|status|error|code|response|returned|provider)[: =]+)(500|502|503|504|529)\b`)
 	authCode   = regexp.MustCompile(`(^|\b(http|status|error|code|response|returned|provider)[: =]+)(401|403)\b`)
-	retryAfter = regexp.MustCompile(`\bretry[-_ ]after[: =]+([0-9]+)\b`)
+	retryAfter = regexp.MustCompile(`\bretry[-_ ]after[: =]+([^[:space:];,)\]]+)`)
 )
 
 func contains(s string, needles ...string) bool {
@@ -98,11 +98,17 @@ func Classify(err error, retries, maxRetries int) Failure {
 	}
 	f.Delay *= 1 << retries
 	if m := retryAfter.FindStringSubmatch(s); m != nil {
-		seconds, e := strconv.ParseUint(m[1], 10, 32)
-		if e != nil || seconds > 86400 {
+		// Accept HTTP delay-seconds and provider durations such as 2m30s.
+		// Do not retry sooner than an unparseable or excessive delay.
+		seconds, err := strconv.ParseUint(m[1], 10, 32)
+		delay := time.Duration(seconds) * time.Second
+		if err != nil {
+			delay, err = time.ParseDuration(m[1])
+		}
+		if err != nil || delay < 0 || delay > 24*time.Hour {
 			return Failure{Class: f.Class}
 		}
-		f.Delay = max(f.Delay, time.Duration(seconds)*time.Second)
+		f.Delay = max(f.Delay, delay)
 	}
 	return f
 }

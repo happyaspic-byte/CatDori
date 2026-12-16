@@ -239,7 +239,7 @@ func (q *transaction) project(o operation, home string) (any, error) {
 			return nil, invalid("invalid or sensitive test argument")
 		}
 	}
-	if p.AutoPR && (!p.Worktree || p.Repo == "" || p.Base == "" || len(p.Test) == 0) {
+	if p.AutoPR && (!p.Worktree || p.Repo == "" || p.Base == "" || p.Base == "HEAD" || strings.HasPrefix(p.Base, "origin/") || len(p.Test) == 0) {
 		return nil, invalid("auto_pr requires worktree, repo, base and test argv")
 	}
 	if p.AutoMerge && (!p.AutoPR || len(p.RequiredChecks) == 0) {

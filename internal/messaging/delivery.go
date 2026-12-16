@@ -96,6 +96,11 @@ func (c *client) target(ctx context.Context, s scope, m outgoing) (destination, 
 			return destination{}, err
 		}
 	}
+	// The hub can survive a crash between task creation and acknowledging
+	// the original sender. Never broadcast a chat task lacking a binding.
+	if m.ChatOrigin {
+		return destination{}, nil
+	}
 	room := s.Main
 	if s.Ops != "" {
 		room = s.Ops
@@ -141,7 +146,7 @@ func (c *client) card(ctx context.Context, s scope, key string, m outgoing, p *p
 
 func (c *client) deliver(ctx context.Context, s scope, key string, m outgoing, file []byte) *failure {
 	if m.Open {
-		return c.open(ctx, s, m.TaskID)
+		return c.open(ctx, s, m.TaskID, m.Text)
 	}
 	dst, err := c.target(ctx, s, m)
 	if err != nil {
@@ -150,14 +155,16 @@ func (c *client) deliver(ctx context.Context, s scope, key string, m outgoing, f
 	if dst.Room == "" {
 		return nil
 	}
-	p := post{destination: dst, nonce: key[:24], text: strings.TrimSpace(m.Text), filename: m.FileName, file: file}
+	p := post{destination: dst, nonce: prefix(key, 24), text: strings.TrimSpace(m.Text), filename: m.FileName, file: file}
 	if m.Kind != "reply" && m.TaskID != "" {
 		p.text = "[" + m.TaskID + "] " + p.text
 	}
 	if m.Kind == "approval" || m.Kind == "question" {
 		p.text = c.local("Decision requested", "확인 요청") + " · " + p.text
-		if err := c.card(ctx, s, key, m, &p); err != nil {
-			return temporary("button record failed")
+		if prefix(p.text, 1900) == p.text {
+			if err := c.card(ctx, s, key, m, &p); err != nil {
+				return temporary("button record failed")
+			}
 		}
 	}
 	limit := 1900
@@ -184,12 +191,15 @@ func (c *client) deliver(ctx context.Context, s scope, key string, m outgoing, f
 	}
 }
 
-func (c *client) open(ctx context.Context, s scope, task string) *failure {
+func (c *client) open(ctx context.Context, s scope, task, title string) *failure {
 	parent := s.Work
 	if parent == "" {
 		parent = s.Main
 	}
-	title := prefix("CatDori · "+s.ProjectID+" · "+task, 95)
+	if title == "" {
+		title = "CatDori"
+	}
+	title = prefix(title, 62) + " · " + prefix(s.ProjectID, 8) + "/" + prefix(task, 8)
 	var dst destination
 	var problem *failure
 	switch c.service {

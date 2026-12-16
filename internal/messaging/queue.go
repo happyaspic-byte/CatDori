@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -112,12 +113,18 @@ func (c *client) enqueue(ctx context.Context, exec executor, scope, key string, 
 	if len(body) > maxPayload || len(file) > maxFile {
 		return errors.New("messaging: delivery exceeds limit")
 	}
+	// A command can enqueue both a thread and a receipt. Reserve those
+	// slots before accepting more out-of-band project notices.
+	limit := 2046
+	if _, reply := exec.(*sql.Tx); reply {
+		limit = 2048
+	}
 	r, err := exec.ExecContext(ctx, `INSERT INTO msg_tx(key, service, scope, arrived, body, file)
 		SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM msg_tx
-		WHERE service=? AND state IN ('pending','active'))<2048
+		WHERE service=? AND state IN ('pending','active'))<?
 		AND (?=0 OR (SELECT coalesce(sum(length(file)),0) FROM msg_tx
 		WHERE service=? AND state IN ('pending','active'))+?<=33554432)
-		ON CONFLICT(key) DO NOTHING`, key, c.service, scope, time.Now().UnixMilli(), body, file, c.service, len(file), c.service, len(file))
+		ON CONFLICT(key) DO NOTHING`, key, c.service, scope, time.Now().UnixMilli(), body, file, c.service, limit, len(file), c.service, len(file))
 	if err != nil {
 		return err
 	}
@@ -180,7 +187,8 @@ func (c *client) command(ctx context.Context) (time.Duration, error) {
 	var raw []byte
 	err := c.db.QueryRowContext(ctx, `UPDATE msg_rx SET state='active'
 		WHERE rowid=(SELECT rowid FROM msg_rx WHERE service=? AND state='pending' ORDER BY rowid LIMIT 1)
-		RETURNING key,scope,arrived,body`, c.service).Scan(&key, &scope, &arrived, &raw)
+		AND (SELECT count(*) FROM msg_tx WHERE service=? AND state IN ('active','pending'))<=2046
+		RETURNING key,scope,arrived,body`, c.service, c.service).Scan(&key, &scope, &arrived, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return -1, nil
 	}
@@ -209,11 +217,6 @@ func (c *client) command(ctx context.Context) (time.Duration, error) {
 // Commit the originating room, response and inbox receipt together. Subsequent
 // notifications look up this binding at delivery time, never from model text.
 func (c *client) finish(ctx context.Context, s scope, p incoming, reply Reply) error {
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	result := outgoing{Notice: Notice{Kind: "reply", TaskID: reply.TaskID, Text: c.clean(reply.Text)}, destination: p.destination}
 	var file []byte
 	if reply.File != nil && p.Action == "artifact" {
@@ -222,9 +225,19 @@ func (c *client) finish(ctx context.Context, s scope, p incoming, reply Reply) e
 			result.Text = c.local("Artifact empty or larger than 4 MiB.", "결과물이 비어 있거나 4 MiB를 초과합니다.")
 		} else {
 			file = c.fileData(f.Data)
-			result.FileName = filename(f.Name)
+			if len(file) == 0 || len(file) > maxFile {
+				file = nil
+				result.Text = c.local("File withheld. Review the result in CatDori.", "파일을 보류했습니다. CatDori에서 결과를 확인하세요.")
+			} else {
+				result.FileName = filename(c.clean(f.Name))
+			}
 		}
 	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	if idChars.MatchString(reply.TaskID) && (p.Action == "create" || p.Action == "chat") {
 		inserted, err := tx.ExecContext(ctx, `INSERT INTO msg_links(scope,service,project,task,room,thread)
 			VALUES(?,?,?,?,?,?) ON CONFLICT(project,task) DO NOTHING`,
@@ -238,7 +251,9 @@ func (c *client) finish(ctx context.Context, s scope, p incoming, reply Reply) e
 		}
 		if p.Action == "create" && n == 1 && (c.service == slack ||
 			(c.service == discord && s.Work != "") || (c.service == telegram && s.Topics)) {
-			open := outgoing{Open: true, Notice: Notice{TaskID: reply.TaskID}}
+			line, _, _ := strings.Cut(p.Text, "\n")
+			title := prefix(strings.Join(strings.Fields(line), " "), 62)
+			open := outgoing{Open: true, Notice: Notice{TaskID: reply.TaskID, Text: title}}
 			data, err := json.Marshal(open)
 			if err != nil {
 				return err
@@ -317,5 +332,8 @@ func (c *client) transmit(ctx context.Context) (time.Duration, error) {
 
 func (c *client) closeDelivery(ctx context.Context, key, state string) error {
 	_, err := c.db.ExecContext(ctx, "UPDATE msg_tx SET state=?,body=NULL,file=NULL WHERE key=?", state, key)
+	if err == nil {
+		signal(c.in)
+	}
 	return err
 }

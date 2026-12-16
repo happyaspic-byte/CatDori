@@ -432,3 +432,63 @@ func TestRealOMPSuperkitDiscovery(t *testing.T) {
 		t.Fatalf("auto-discovered Superkit=%v calls=%d err=%v", caps.Superkit, mock.Count(), err)
 	}
 }
+func TestRealOMPCostLimit(t *testing.T) {
+	ctx, r := realOMP(t)
+	r.MaxCost = 0.00001
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		if req.Number == 1 {
+			return omptest.Reply{Tool: "ask", Args: map[string]any{"html": `<form><input name="answer"></form>`}}
+		}
+		return omptest.Reply{Text: "unexpected"}
+	})
+	res, err := Run(ctx, r, nil, nil)
+	if err == nil || res.Code != "cost_cap" || res.Retryable || mock.Count() != 1 || res.Usage.Total != 15 {
+		t.Fatalf("cost guard err=%v calls=%d result=%#v", err, mock.Count(), res)
+	}
+}
+
+func TestRealOMPSteer(t *testing.T) {
+	ctx, r := realOMP(t)
+	const marker = "please include a summary"
+	var steered atomic.Bool
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		if req.Number == 1 {
+			return omptest.Reply{Tool: "ask", Args: map[string]any{"html": `<form><input name="answer"></form>`}}
+		}
+		for _, m := range req.Messages {
+			if strings.Contains(string(m.Content), marker) {
+				steered.Store(true)
+			}
+		}
+		return omptest.Reply{Text: "summary"}
+	})
+	inbox := make(chan Control, 4)
+	res, err := Run(ctx, r, func(e Event) error {
+		switch e.Kind {
+		case "question":
+			inbox <- Control{Kind: "steer", Text: marker}
+			inbox <- Control{Kind: "answer", ID: e.ID, Text: "ok", Approved: true}
+		case "error":
+			t.Error(e.Text)
+		}
+		return nil
+	}, inbox)
+	if err != nil || !steered.Load() || res.Text != "summary" || res.Usage.Total != mock.Count()*15 {
+		t.Fatalf("steer err=%v calls=%d delivered=%v result=%#v", err, mock.Count(), steered.Load(), res)
+	}
+}
+
+func TestRealOMPCallbackError(t *testing.T) {
+	ctx, r := realOMP(t)
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply { return omptest.Reply{Text: "unexpected"} })
+	stopped := errors.New("event sink closed")
+	_, err := Run(ctx, r, func(e Event) error {
+		if e.Kind == "ready" {
+			return stopped
+		}
+		return nil
+	}, nil)
+	if !errors.Is(err, stopped) || mock.Count() != 0 {
+		t.Fatalf("callback error failed to prevent turn: %v (%d calls)", err, mock.Count())
+	}
+}

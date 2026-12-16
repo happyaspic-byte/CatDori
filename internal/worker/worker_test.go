@@ -433,3 +433,139 @@ func TestWorkerCrashNeverReplays(t *testing.T) {
 	}
 	starts(t, j)
 }
+
+func TestConcurrentToolStagesAndLease(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	l := open(t, target)
+	j := Job{ID: "progress", TaskID: "progress", Dir: ".", Prompt: "build"}
+	must(t, l.reserve(ctx, target, j))
+	lock := l.lease(j.ID)
+	held, err := lock.TryLock()
+	must(t, err)
+	if !held {
+		t.Fatal("cannot claim executor lease")
+	}
+	defer lock.Close()
+	_, err = l.db.Exec("UPDATE attempts SET state='running' WHERE id=?", j.ID)
+	must(t, err)
+	event := func(kind, id, expected string) Snapshot {
+		t.Helper()
+		must(t, l.appendEvent(ctx, j.ID, omp.Event{Kind: kind, ID: id}))
+		s, err := l.status(ctx, j.ID, 0)
+		must(t, err)
+		if s.Stage != expected {
+			t.Fatalf("stage after %s was %q, expected %q", kind, s.Stage, expected)
+		}
+		return s
+	}
+	event("tool_start", "long-build", "tool")
+	event("tool_start", "short-test", "tool")
+	event("tool_end", "short-test", "tool")
+	event("assistant", "message", "tool")
+	event("question", "interactive", "approval")
+	event("tool_update", "long-build", "approval")
+	event("approval", "write", "approval")
+	event("dialog_closed", "interactive", "approval")
+	must(t, l.control(ctx, j.ID, omp.Control{Kind: "answer", ID: "write", Approved: true}))
+	must(t, l.deliver(ctx, j.ID, make(chan omp.Control, 1)))
+	before := event("tool_update", "long-build", "tool")
+	after := event("state", "", "tool")
+	if !before.Progress.Equal(after.Progress) {
+		t.Fatal("heartbeat was incorrectly counted as work")
+	}
+	event("tool_end", "long-build", "omp")
+	// The monitor cannot equate a stale heartbeat with certain process death.
+	_, err = l.db.Exec("UPDATE attempts SET heartbeat=1 WHERE id=?", j.ID)
+	must(t, err)
+	must(t, l.reap(ctx))
+	s, err := l.status(ctx, j.ID, 0)
+	must(t, err)
+	if s.State != Running {
+		t.Fatal("reaped a live process")
+	}
+	must(t, lock.Close())
+	must(t, l.reap(ctx))
+	s, err = l.status(ctx, j.ID, 0)
+	must(t, err)
+	if s.State != Lost {
+		t.Fatal("executor disappearance not detected")
+	}
+}
+
+func TestLedgerProtection(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	l := open(t, target)
+	_, err := l.db.Exec("PRAGMA user_version=999")
+	must(t, err)
+	must(t, l.db.Close())
+	if _, err := Probe(ctx, target); err == nil || !strings.Contains(err.Error(), "unsupported worker ledger") {
+		t.Fatal("accepted an unknown schema", err)
+	}
+	if runtime.GOOS != "windows" {
+		path := filepath.Join(target.StateDir, "worker.sqlite")
+		must(t, os.Chmod(path, 0644))
+		if _, err := Probe(ctx, target); err == nil || !strings.Contains(err.Error(), "private") {
+			t.Fatal("accepted a non-private ledger", err)
+		}
+	}
+}
+
+func TestInvalidWorkerAssignment(t *testing.T) {
+	target := local(t)
+	for _, j := range []Job{
+		{Mode: "unsupported"},
+		{Mode: "verify", SHA: strings.Repeat("e", 40)},
+		{Mode: "push"},
+		{Mode: "rollback"},
+		{Mode: "review"},
+		{Prompt: "try", ReadOnly: true, Worktree: true, Commit: true},
+		{Prompt: "try", Commit: true},
+		{Prompt: "try", TimeoutSec: -1},
+		{Prompt: "try", MaxCost: -1},
+		{},
+	} {
+		j.ID, j.TaskID, j.Dir = token(), token(), "."
+		if _, err := Start(t.Context(), target, j); !errors.Is(err, ErrRejected) {
+			t.Fatalf("accepted invalid %q assignment: %v", j.Mode, err)
+		}
+	}
+	for _, root := range []string{"/", "/a/..", "relative", "", "/line\nbreak"} {
+		if Validate(Target{Host: "east", Root: root}) == nil {
+			t.Fatalf("invalid root %q accepted", root)
+		}
+	}
+}
+
+func BenchmarkWorkerLedgerEvent(b *testing.B) {
+	ctx := b.Context()
+	t := local(b)
+	l := open(b, t)
+	j := Job{ID: "event", TaskID: "task", Dir: ".", Prompt: "benchmark"}
+	must(b, l.reserve(ctx, t, j))
+	_, err := l.db.Exec("UPDATE attempts SET state='running' WHERE id=?", j.ID)
+	must(b, err)
+	e := omp.Event{Kind: "tool_update", ID: "build", Tool: "bash"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := l.appendEvent(ctx, j.ID, e); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkLocalPoll(b *testing.B) {
+	ctx := b.Context()
+	t := local(b)
+	l := open(b, t)
+	j := Job{ID: "poll", TaskID: "task", Dir: ".", Prompt: "benchmark"}
+	must(b, l.reserve(ctx, t, j))
+	must(b, l.finish(ctx, j.ID, Queued, Snapshot{State: Succeeded}))
+	b.ReportAllocs()
+	for b.Loop() {
+		if s, err := Poll(ctx, t, j.ID, 0); err != nil || s.State != Succeeded {
+			b.Fatalf("invalid poll: %v %s", err, s.State)
+		}
+	}
+}

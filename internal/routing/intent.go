@@ -45,11 +45,15 @@ var (
 	translation   = regexp.MustCompile(`\b(port|rewrite|convert|translate)\b.{1,100}\b(from|to|into|in)\b`)
 )
 
+func (i intent) readOnly() bool {
+	return i.has("read only", "do not edit", "no changes", "no edits", "without changing", "읽기 전용", "수정 없이", "변경 없이", "분석만")
+}
+
 func (i intent) kind() string {
 	switch {
 	case i.has("code review", "review", "inspect diff", "리뷰", "코드 검토", "코드 검수"):
 		return "review"
-	case i.has("read only", "do not edit", "no changes", "no edits", "without changing", "읽기 전용", "수정 없이", "변경 없이", "분석만"):
+	case i.readOnly():
 		return "analysis"
 	case questionStart.MatchString(i.raw) || i.has("무엇", "어떻게", "왜 ", "설명해", "알려줘", "안녕"):
 		return "question"

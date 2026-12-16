@@ -110,12 +110,14 @@ func (q *transaction) plan(t *Task) error {
 		left = 0
 	}
 	var tools []string
+	hasKit := false
 	for _, w := range all[node](q, "worker") {
-		if w.Status == "online" && projectDir(p, w) != "" && (len(w.Projects) == 0 || slices.Contains(w.Projects, p.ID)) {
+		if w.Status == "online" && w.Error == "" && projectDir(p, w) != "" && (len(w.Projects) == 0 || slices.Contains(w.Projects, p.ID)) {
 			tools = append(tools, w.Caps.Tools...)
+			hasKit = hasKit || w.Caps.Superkit
 		}
 	}
-	d := routing.Plan(routing.Input{Tools: tools, Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles, Superkit: s.Superkit, Agents: t.AgentCount, DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD})
+	d := routing.Plan(routing.Input{Tools: tools, SuperkitUnavailable: !hasKit, Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles, Superkit: s.Superkit, Agents: t.AgentCount, DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD})
 	if d.Error != "" {
 		return invalid(d.Error)
 	}

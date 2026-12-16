@@ -62,9 +62,10 @@ type File struct {
 // Notice reports one durable state change. Key should identify the event,
 // so a replay can be recognized even after a restart.
 type Notice struct {
+	ChatOrigin        bool // never broadcast a chat task without its saved source
 	Key               string
 	ProjectID, TaskID string
-	Kind              string // progress, result, alert, ops, approval
+	Kind              string // progress, result, alert, ops, approval, question
 	Text              string
 	ApprovalID        string   // for approval cards
 	Options           []string // optional answer choices, otherwise approve/reject

@@ -47,8 +47,14 @@ func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
 		delete(t.dialogs, v.TargetID)
 		return t.emit(Event{Kind: "dialog_closed", ID: v.TargetID})
 	case rpc.SelectUiRequest:
+		if value(v.SelectionMarker) == rpc.SelectUiRequestSelectionMarkerCheckbox {
+			return t.decline(v.ID, "unsupported multi-answer dialog")
+		}
 		event.ID, event.Text = v.ID, v.Title
 		if value(v.Approval) {
+			if !slices.Contains(v.Options, "Approve Once") && !slices.Contains(v.Options, "Approve") {
+				return t.decline(v.ID, "no single-call approval option")
+			}
 			d.method, event.Kind = "approval", "approval"
 			d.options = v.Options
 		} else {
@@ -195,6 +201,11 @@ func simpleForm(source string) (dialog, string, bool) {
 			continue
 		}
 		tag := node.Data
+		for _, a := range node.Attr {
+			if a.Key == "hidden" || a.Key == "disabled" || a.Key == "style" {
+				return invalid, "", false
+			}
+		}
 		switch tag {
 		case "input", "textarea", "select", "option":
 		case "script", "style", "iframe", "object", "booldeck":
@@ -203,15 +214,17 @@ func simpleForm(source string) (dialog, string, bool) {
 			continue
 		}
 		var name, val, kind string
+		var hasValue bool
 		for _, a := range node.Attr {
 			switch a.Key {
 			case "name":
 				name = a.Val
 			case "value":
 				val = a.Val
+				hasValue = true
 			case "type":
 				kind = strings.ToLower(a.Val)
-			case "disabled", "readonly", "multiple", "minlength", "maxlength", "pattern", "hidden":
+			case "readonly", "multiple", "minlength", "maxlength", "pattern":
 				return invalid, "", false
 			}
 		}
@@ -219,7 +232,7 @@ func simpleForm(source string) (dialog, string, bool) {
 			if control != "select" {
 				return invalid, "", false
 			}
-			if val == "" && node.FirstChild != nil && node.FirstChild.Type == html.TextNode {
+			if !hasValue && node.FirstChild != nil && node.FirstChild.Type == html.TextNode {
 				val = strings.TrimSpace(node.FirstChild.Data)
 			}
 		} else {
