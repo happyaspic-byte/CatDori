@@ -26,7 +26,8 @@ Review those programs before enabling unattended work.
    first. It must leave tracked and untracked files clean. Never put tokens
    or user messages in the command.
 4. Set `repo` to `owner/name`, `base` to the exact target branch such as
-   `main` and `auto_pr` to true for publication. Keep `auto_merge` disabled
+   `main` or `release/1.0` and `auto_pr` to true for publication. Omit any
+   `refs/` or `origin/` prefix. Keep `auto_merge` disabled
    until the configured checks, independent review, regression command and
    repository policy have been verified. Set `required_checks` to the exact
    names of required jobs or commit status contexts.
@@ -57,17 +58,26 @@ is excluded from child-process environment variables.
   set needs manual inspection or a smaller task. The worker checks the tree
   again after review. Approval must name the current SHA. Push sends that
   object ID and checks the remote branch after a non-forced push.
-- PR creation reconciles an existing submission before writing. Observation
-  reads the PR before and after checks, combined statuses and reviews. A new
-  head invalidates earlier evidence. A changed base, incomplete pagination,
-  draft, conflicting branch, unresolved change request or unknown status
-  blocks automatic merge. The monitor considers at most 1,000 latest runs
+- PR creation reconciles an existing submission before writing. The hub
+  reads the PR before and after checks, combined statuses and reviews.
+  A change to the head SHA, source branch name or target branch name
+  invalidates test and review approval immediately, even during the final
+  merge checks. Inspect the PR and submit a new task for verification.
+  If the same target branch advances during a read, the hub discards that
+  observation and checks again. Incomplete pagination, a draft, conflicts,
+  unresolved change requests and unknown status block automatic merge.
+  The monitor considers at most 1,000 latest runs
   and 1,000 status contexts. It reads at most 20 pages of reviews. Oversized
   listings fail closed.
-- At least one CI result must succeed. A pending or failing check blocks the
-  gate. Skipped or neutral jobs cannot satisfy a required name. Use branch
-  protection to pin trusted CI providers, require up-to-date branches and
-  prevent administrators bypassing required checks.
+- At least one CI result must succeed on the tested head SHA. Pending or
+  failing checks block completion. Every name in `required_checks` must
+  pass. Skipped and neutral jobs provide no passing evidence. These rules
+  also apply after a manual merge, even with an empty `required_checks` list.
+  If CI is missing or incomplete after a successful regression, the task
+  stays in `review` and dependent tasks wait. Run CI on the original PR head.
+  Once CI passes, the hub continues to cleanup without repeating the merge
+  or regression. Use branch protection to pin trusted CI providers, require
+  up-to-date branches and prevent administrators bypassing required checks.
 - A merge requires an enabled policy, matching local evidence, different
   writer and reviewer sessions, a clean same-repository PR, and a target
   commit included in the tested head. The request pins the head SHA and
@@ -103,8 +113,9 @@ Git 설정과 객체를 공유하며 저장소 훅과 테스트는 워커 권한
 3. 프로젝트에서 `worktree`를 켜고 `test`에 실제 빌드와 테스트를 수행하는
    관리자 지정 인수 배열을 넣습니다. 예를 들어 `["make", "check"]`를 사용합니다.
    새 체크아웃에서 실패 시 0 이외의 종료 코드를 반환하는지 확인하세요.
-4. `repo`에는 `소유자/저장소`, `base`에는 정확한 브랜치 이름을 입력합니다.
-   PR 생성에는 `auto_pr`을 켭니다. `required_checks`에는 필수 검사 이름을 정확히
+4. `repo`에는 `소유자/저장소`, `base`에는 `main` 또는 `release/1.0`처럼 대상
+   브랜치 이름을 입력합니다. 자동 PR을 생성하려면 `refs/` 및 `origin/` 접두어를
+   빼고 `auto_pr`을 켭니다. `required_checks`에는 필수 검사 이름을 정확히
    지정합니다. 독립 검수, 회귀 테스트, 브랜치 보호 정책을 검증한 뒤에만
    `auto_merge`를 활성화하세요.
 
@@ -115,14 +126,24 @@ Git 설정과 객체를 공유하며 저장소 훅과 테스트는 워커 권한
 검증해야 합니다. 독립 검수에 사용할 수 없는 이진 파일, UTF-8 오류, 빈 변경 또는
 인코딩 후 96 KiB 초과 변경은 수동 검토하거나 작업을 분할하세요.
 
-CI 성공이 최소 하나 필요하며 대기·실패·필수 검사 누락·수정 요청·불완전한 조회는
-자동 병합을 차단합니다. 최신 검사 실행 및 상태는 각각 1,000건, 리뷰는 20페이지가
-조회 한도입니다. 검증한 브랜치가 대상 브랜치의 최신 커밋을 포함해야 합니다.
+병합 직전까지 PR의 소스 커밋 SHA, 소스 브랜치 이름 또는 대상 브랜치 이름이
+바뀌면 기존 테스트와 리뷰 승인은 즉시 무효가 됩니다. PR을 확인한 뒤 새 작업으로
+다시 검증하세요. 조회 도중 같은 대상 브랜치에 커밋이 추가되면 해당 조회 결과를
+버리고 다시 확인합니다. 수정 요청·충돌·불완전한 조회는 자동 병합을 차단합니다.
+최신 검사 실행 및 상태는 각각 1,000건, 리뷰는 20페이지가 조회 한도입니다.
+검증한 브랜치가 대상 브랜치의 최신 커밋을 포함해야 합니다.
 GitHub 병합 요청은 소스 SHA만 고정하므로 대상 브랜치 보호 규칙도 유지하세요.
 응답이 끊기면 PR 및 병합 SHA를 먼저 대조하세요. squash, rebase 또는 병합 대기열만
 허용한 저장소에서는 기존 수동 절차를 사용합니다.
 
 병합 후 별도 워크트리에서 실제 병합 커밋으로 회귀 테스트를 실행합니다.
+수동으로 병합하고 `required_checks`가 비어 있어도 원래 PR 소스 SHA에서 CI가
+최소 하나 성공해야 합니다. 대기·실패 중인 검사가 없어야 하며 필수 검사가
+모두 성공해야 합니다. 건너뛴 검사와 중립 결과는 성공으로 인정하지 않습니다.
+회귀 테스트가 성공해도 CI 결과가 부족하면 작업은 `review` 상태로 남고
+의존 작업도 대기합니다. 원래 PR 소스 SHA에서 CI를 실행하세요. CI가 통과하면
+병합과 회귀 테스트를 반복하지 않고 정리를 진행합니다.
+
 정리 과정에서 미커밋 파일, 무시된 파일, 미게시 커밋은 보존합니다.
 `git worktree list --porcelain`과 해당 디렉터리의 `git status --ignored --short`로
 확인하세요. 롤백을 위해 로컬 작업 브랜치를 유지하세요. 원래 커밋이 병합 커밋의

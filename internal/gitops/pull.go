@@ -65,17 +65,33 @@ func (g GitHub) pull(ctx context.Context, repo string, number int) (Pull, error)
 	return p, nil
 }
 
-func (p Pull) sameRevision(q Pull) bool {
-	return p.Number == q.Number && p.Base == q.Base && p.BaseSHA == q.BaseSHA &&
-		p.Branch == q.Branch && p.SHA == q.SHA && p.State == q.State && p.Merged == q.Merged
+// A push or retarget invalidates the task's evidence. Advancing the same
+// base branch or closing the PR only invalidates this observation.
+func (p Pull) compareRevision(q Pull) error {
+	if p.Base != q.Base || p.Branch != q.Branch || p.SHA != q.SHA {
+		return ErrRevisionChanged
+	}
+	if p.Number != q.Number || p.BaseSHA != q.BaseSHA || p.State != q.State || p.Merged != q.Merged || p.MergeSHA != q.MergeSHA {
+		return errors.New("pull request changed during observation")
+	}
+	return nil
 }
 
 // Status takes one coherent observation of an individual PR. If a push,
 // retarget or merge races the reads, discard the whole observation.
 func (g GitHub) Status(ctx context.Context, repo string, number int) (Pull, error) {
+	return g.StatusFor(ctx, repo, number, nil)
+}
+
+// StatusFor checks the task identity before querying CI. An unavailable
+// checks endpoint cannot conceal a head change already seen on the PR.
+func (g GitHub) StatusFor(ctx context.Context, repo string, number int, expected *Gate) (Pull, error) {
 	first, err := g.pull(ctx, repo, number)
 	if err != nil {
 		return Pull{}, err
+	}
+	if expected != nil && !expected.matches(first) {
+		return Pull{}, ErrRevisionChanged
 	}
 	checks, err := g.checks(ctx, repo, first.SHA)
 	if err != nil {
@@ -89,8 +105,8 @@ func (g GitHub) Status(ctx context.Context, repo string, number int) (Pull, erro
 	if err != nil {
 		return Pull{}, err
 	}
-	if !p.sameRevision(first) {
-		return Pull{}, errors.New("pull request changed during observation")
+	if err := p.compareRevision(first); err != nil {
+		return Pull{}, err
 	}
 	p.Checks = checks
 	p.CI = summarize(checks)
@@ -122,26 +138,26 @@ func managedBranch(s string) bool {
 	return ok && taskName.MatchString(task)
 }
 
-func (g GitHub) find(ctx context.Context, repo, base, branch string) (int, error) {
+func (g GitHub) find(ctx context.Context, repo, base, branch string) (pullRow, error) {
 	owner, _, _ := strings.Cut(repo, "/")
 	q := url.Values{"head": {owner + ":" + branch}, "base": {base}, "state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}}
 	var rows []pullRow
 	if err := g.get(ctx, repo, "/pulls?"+q.Encode(), &rows); err != nil {
-		return 0, err
+		return pullRow{}, err
 	}
 	if rows == nil {
-		return 0, errors.New("missing pull request listing")
+		return pullRow{}, errors.New("missing pull request listing")
 	}
 	for _, r := range rows {
 		if r.Number <= 0 || r.Head.Ref != branch || r.Base.Ref != base || !strings.EqualFold(r.Head.Repo.FullName, repo) ||
 			!strings.EqualFold(r.Base.Repo.FullName, repo) {
-			return 0, errors.New("mismatched pull request listing")
+			return pullRow{}, errors.New("mismatched pull request listing")
 		}
 	}
 	if len(rows) == 0 {
-		return 0, nil
+		return pullRow{}, nil
 	}
-	return rows[0].Number, nil
+	return rows[0], nil
 }
 
 // EnsurePR reconciles an earlier creation before posting. A closed PR is
@@ -158,11 +174,11 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 	if base == branch {
 		return Pull{}, errors.New("target and source branch must differ")
 	}
-	number, err := g.find(ctx, repo, base, branch)
+	pr, err := g.find(ctx, repo, base, branch)
 	if err != nil {
 		return Pull{}, err
 	}
-	if number == 0 {
+	if pr.Number == 0 {
 		var ref struct {
 			Ref    string `json:"ref"`
 			Object struct {
@@ -176,25 +192,21 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 		if ref.Ref != "refs/heads/"+branch || ref.Object.SHA != sha || ref.Object.Type != "commit" {
 			return Pull{}, ErrRevisionChanged
 		}
-		var created pullRow
 		payload := map[string]string{"base": base, "head": branch, "title": title, "body": body}
-		if err := g.request(ctx, http.MethodPost, repo, "/pulls", payload, &created); err != nil {
+		if err := g.request(ctx, http.MethodPost, repo, "/pulls", payload, &pr); err != nil {
 			// Concurrent peer or lost response. Reconcile by identity once.
 			found, findErr := g.find(ctx, repo, base, branch)
-			if findErr != nil || found == 0 {
+			if findErr != nil || found.Number == 0 {
 				return Pull{}, err
 			}
-			number = found
-		} else {
-			number = created.Number
+			pr = found
 		}
 	}
-	p, err := g.Status(ctx, repo, number)
-	if err != nil {
-		return Pull{}, err
-	}
-	if p.SHA != sha || p.Base != base || p.Branch != branch {
+	// A push can race PR creation. A later read failure must not erase a
+	// change already observed in the listing or creation response.
+	if validSHA(pr.Head.SHA) && pr.Head.SHA != sha || pr.Head.Ref != "" && pr.Head.Ref != branch ||
+		pr.Base.Ref != "" && pr.Base.Ref != base {
 		return Pull{}, ErrRevisionChanged
 	}
-	return p, nil
+	return g.StatusFor(ctx, repo, pr.Number, &Gate{Base: base, Branch: branch, SHA: sha})
 }

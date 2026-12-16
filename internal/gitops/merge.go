@@ -23,6 +23,10 @@ func (gate Gate) evidence() error {
 	return nil
 }
 
+func (gate Gate) matches(p Pull) bool {
+	return p.SHA == gate.SHA && p.Branch == gate.Branch && p.Base == gate.Base
+}
+
 // Check is a local explanation of the merge decision. Merge repeats it on
 // fresh API data and lets GitHub enforce repository protections.
 func (gate Gate) Check(p Pull) error {
@@ -30,9 +34,10 @@ func (gate Gate) Check(p Pull) error {
 		return err
 	}
 	switch {
-	case p.Number <= 0 || p.SHA != gate.SHA || p.Branch != gate.Branch ||
-		!validBranch(gate.Base) || p.Base != gate.Base || !validSHA(p.BaseSHA) || p.Base == p.Branch:
-		return errors.New("pull request does not match the tested branch, target and SHA")
+	case !gate.matches(p):
+		return ErrRevisionChanged
+	case p.Number <= 0 || !validBranch(gate.Base) || !validSHA(p.BaseSHA) || p.Base == p.Branch:
+		return errors.New("invalid pull request number or target")
 	case p.State != "open" || p.Draft || p.Merged:
 		return errors.New("pull request must be open and ready for review")
 	case p.Review != "none" && p.Review != "approved":
@@ -87,7 +92,7 @@ func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, ga
 		return "", err
 	}
 	gate.Base = base
-	p, err := g.Status(ctx, repo, number)
+	p, err := g.StatusFor(ctx, repo, number, &gate)
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +116,10 @@ func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, ga
 	if err != nil {
 		return "", err
 	}
-	if !p.sameRevision(last) || !last.Mergeable || last.Draft {
+	if err := p.compareRevision(last); err != nil {
+		return "", err
+	}
+	if !last.Mergeable || last.Draft {
 		return "", errors.New("pull request changed before merge")
 	}
 	var answer struct {
@@ -132,8 +140,10 @@ func (g GitHub) MergeWithIntent(ctx context.Context, repo string, number int, ga
 		return "", errors.New("GitHub did not confirm merge")
 	}
 	confirmed, err := g.pull(ctx, repo, number)
-	if err != nil || !confirmed.Merged || confirmed.SHA != gate.SHA || confirmed.Branch != gate.Branch ||
-		confirmed.Base != gate.Base || confirmed.MergeSHA != answer.SHA {
+	if err == nil && !gate.matches(confirmed) {
+		return "", ErrRevisionChanged
+	}
+	if err != nil || !confirmed.Merged || confirmed.MergeSHA != answer.SHA {
 		return "", errors.New("merge outcome uncertain; reconcile pull request before proceeding")
 	}
 	return answer.SHA, nil

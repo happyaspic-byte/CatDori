@@ -159,8 +159,19 @@ type repoFixture struct {
 func (s *repoFixture) row() fields {
 	status, state := "clean", "open"
 	head := tested
+	base, branch, target := "main", taskBranch, baseSHA
 	if s.change == "stale" || s.change == "race" && s.pulls >= 2 || s.change == "final race" && s.pulls >= 3 {
 		head = mergedSHA
+	}
+	if s.pulls >= 2 {
+		switch s.change {
+		case "retarget":
+			base = "release"
+		case "renamed":
+			branch = "catdori/renamed"
+		case "base advanced":
+			target = strings.Repeat("4", 40)
+		}
 	}
 	if s.change == "blocked" {
 		status = "blocked"
@@ -174,8 +185,8 @@ func (s *repoFixture) row() fields {
 	}
 	return fields{"number": 7, "state": state, "merged": s.merged, "merge_commit_sha": mergedSHA,
 		"draft": s.change == "draft", "mergeable": true, "mergeable_state": status, "title": "Feature",
-		"base": fields{"ref": "main", "sha": baseSHA, "repo": fields{"full_name": sampleRepo}},
-		"head": fields{"ref": taskBranch, "sha": head, "repo": fields{"full_name": source}}}
+		"base": fields{"ref": base, "sha": target, "repo": fields{"full_name": sampleRepo}},
+		"head": fields{"ref": branch, "sha": head, "repo": fields{"full_name": source}}}
 }
 
 func (s *repoFixture) client(t *testing.T) GitHub {
@@ -300,6 +311,39 @@ func TestPRLifecycle(t *testing.T) {
 	}
 }
 
+func TestEnsurePRInvalidatesChangedHeadBeforeDetailLookup(t *testing.T) {
+	for _, scenario := range []string{"listing", "creation", "lost response"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := &repoFixture{created: scenario == "listing", change: "stale"}
+			g := dummy(t, func(r *http.Request, path string) any {
+				switch r.Method + " " + path {
+				case "GET /pulls":
+					if s.created {
+						return []any{s.row()}
+					}
+					return []any{}
+				case "GET /git/ref/heads/" + taskBranch:
+					return fields{"ref": "refs/heads/" + taskBranch, "object": fields{"sha": tested, "type": "commit"}}
+				case "POST /pulls":
+					s.created = true
+					if scenario == "lost response" {
+						return http.StatusBadGateway
+					}
+					return s.row()
+				default:
+					// Detail reads cannot be relied on to recover a change the
+					// repository has already reported during PR creation.
+					return http.StatusInternalServerError
+				}
+			})
+			_, err := g.EnsurePR(t.Context(), sampleRepo, "main", taskBranch, tested, "Feature", "body")
+			if !errors.Is(err, ErrRevisionChanged) {
+				t.Fatalf("expected an invalidated revision, got %v", err)
+			}
+		})
+	}
+}
+
 func TestMergeRequiresFreshIndependentEvidence(t *testing.T) {
 	for _, scenario := range []string{"disabled", "no author", "self review", "missing tests", "stale review", "missing check", "wrong branch", "blocked", "stale", "bad run", "pending", "failure", "cancelled", "missing", "partial", "skipped", "neutral", "objection", "race", "final race", "behind", "draft", "fork", "failed status", "protected", "no receipt"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -335,6 +379,25 @@ func TestMergeRequiresFreshIndependentEvidence(t *testing.T) {
 	s := repoFixture{created: true, change: "old review"}
 	if p, err := s.client(t).Status(t.Context(), sampleRepo, 7); err != nil || p.Review != "none" {
 		t.Fatal(p, err)
+	}
+}
+
+func TestMergeDistinguishesTaskRevisionChangesFromTransientReads(t *testing.T) {
+	for _, tc := range []struct {
+		change     string
+		invalidate bool
+	}{
+		{"stale", true}, {"race", true}, {"final race", true},
+		{"retarget", true}, {"renamed", true},
+		{"base advanced", false}, {"bad run", false}, {"partial", false},
+	} {
+		t.Run(tc.change, func(t *testing.T) {
+			s := &repoFixture{created: true, change: tc.change}
+			_, err := s.client(t).Merge(t.Context(), sampleRepo, 7, gate())
+			if err == nil || errors.Is(err, ErrRevisionChanged) != tc.invalidate || s.puts != 0 {
+				t.Fatalf("expected invalidation=%t without writing, got %v, writes=%d", tc.invalidate, err, s.puts)
+			}
+		})
 	}
 }
 

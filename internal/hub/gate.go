@@ -141,12 +141,10 @@ func (q *transaction) advance(t *Task, p Project) {
 			q.transition(t, Failed, "post-merge pull request evidence changed")
 			return
 		}
-		if len(p.RequiredChecks) > 0 || pr.CI != "missing" {
-			gate := gitops.Gate{SHA: t.Commit, RequiredChecks: p.RequiredChecks}
-			if err := gate.CheckCI(pr.Pull); err != nil {
-				q.transition(t, Review, "merged, awaiting CI before completion: "+err.Error())
-				return
-			}
+		gate := gitops.Gate{SHA: t.Commit, RequiredChecks: p.RequiredChecks}
+		if err := gate.CheckCI(pr.Pull); err != nil {
+			q.transition(t, Review, "merged, awaiting CI before completion: "+err.Error())
+			return
 		}
 		q.systemStep(t, "cleanup", last+1)
 	default:
@@ -214,15 +212,15 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 	}
 	var live gitops.Pull
 	var err error
+	gate := gitops.Gate{Enabled: p.AutoMerge, Base: p.Base, Branch: t.Branch, SHA: t.Commit, TestSHA: e.TestSHA, ReviewSHA: e.ReviewSHA, Author: e.Author, Reviewer: e.Reviewer, RequiredChecks: p.RequiredChecks}
 	if pr.Number == 0 {
 		live, err = h.github.EnsurePR(ctx, p.Repo, p.Base, t.Branch, t.Commit, "CatDori task "+t.ID, "Automated submission. Independent review and configured tests cover commit "+t.Commit+".")
 	} else {
-		live, err = h.github.Status(ctx, p.Repo, pr.Number)
+		live, err = h.github.StatusFor(ctx, p.Repo, pr.Number, &gate)
 	}
 	if err != nil {
 		return h.deferPull(ctx, t.ID, err)
 	}
-	gate := gitops.Gate{Enabled: p.AutoMerge, Base: p.Base, Branch: t.Branch, SHA: t.Commit, TestSHA: e.TestSHA, ReviewSHA: e.ReviewSHA, Author: e.Author, Reviewer: e.Reviewer, RequiredChecks: p.RequiredChecks}
 	merge := false
 	err = h.run(ctx, func(q *transaction) error {
 		current := must[Task](q, "task", taskID)
@@ -239,10 +237,7 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 		e.Next = q.now.Add(90 * time.Second)
 		e.Retries = 0
 		if live.SHA != t.Commit || live.Branch != t.Branch || live.Base != p.Base {
-			e.TestSHA = ""
-			e.ReviewSHA = ""
-			e.Merging = false
-			q.transition(&current, Failed, "PR changed; verification invalidated. Re-evaluate the new revision in a clean task.")
+			q.invalidatePull(&current, &e)
 		} else if live.Merged && live.MergeSHA != "" {
 			e.Merging = false
 			if e.MergedSHA == "" {
@@ -315,6 +310,18 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 		return q.err
 	})
 }
+
+func (q *transaction) invalidatePull(t *Task, e *evidence) {
+	e.TestSHA, e.ReviewSHA = "", ""
+	e.Uncertain = e.Uncertain || e.Merging
+	e.Merging = false
+	reason := "PR revision changed. Submit a new task for verification."
+	if e.Uncertain {
+		reason = "PR revision changed after a merge request. Check the merge outcome on GitHub before starting a new task."
+	}
+	q.transition(t, Failed, reason)
+}
+
 func (h *Hub) deferPull(ctx context.Context, taskID string, problem error) error {
 	return h.run(ctx, func(q *transaction) error {
 		t := must[Task](q, "task", taskID)
@@ -324,10 +331,8 @@ func (h *Hub) deferPull(ctx context.Context, taskID string, problem error) error
 		e := must[evidence](q, "evidence", taskID)
 		e.Publishing = false
 		if errors.Is(problem, gitops.ErrRevisionChanged) {
-			e.Merging = false
-			e.TestSHA, e.ReviewSHA = "", ""
+			q.invalidatePull(&t, &e)
 			q.put("evidence", t.ID, t.ProjectID, e)
-			q.transition(&t, Failed, "Remote branch changed. Submit a new task for verification.")
 			return q.err
 		}
 		delay := time.Minute << min(e.Retries, 6)
