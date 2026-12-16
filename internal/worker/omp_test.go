@@ -89,6 +89,11 @@ func turn(t *testing.T, ctx context.Context, target Target, j Job) (Snapshot, in
 		for _, e := range s.Events {
 			if e.Event.Kind == "approval" {
 				approvals++
+				if target.Host != "" {
+					// Exercise SSH replay and conflicts with an active OMP
+					// recipient held open by this pending tool approval.
+					checkControlReplay(t, target, j.ID)
+				}
 				must(t, Control(ctx, target, j.ID, omp.Control{Kind: "answer", ID: e.Event.ID, Approved: true}))
 			}
 		}

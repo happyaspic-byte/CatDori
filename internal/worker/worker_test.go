@@ -116,16 +116,17 @@ func TestIdentityScopeAndProtocol(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown attempt: %v", err)
 	}
-	j := Job{ID: "test", TaskID: "task", Dir: ".", Prompt: "message"}
+	j := Job{TaskID: "task", Prompt: "message"}
 	for _, dir := range []string{"", "..", tmp(t)} {
-		j.Dir = dir
+		// A rejected ID is bound to its original request, including the path.
+		j.ID, j.Dir = token(), dir
 		if _, err := Start(ctx, target, j); !errors.Is(err, ErrRejected) {
 			t.Fatalf("outside root accepted (%s): %v", dir, err)
 		}
 	}
 	if runtime.GOOS != "windows" {
 		must(t, os.Symlink(tmp(t), filepath.Join(target.Root, "escape")))
-		j.Dir = "escape"
+		j.ID, j.Dir = token(), "escape"
 		if _, err := Start(ctx, target, j); !errors.Is(err, ErrRejected) {
 			t.Fatalf("symlink accepted: %v", err)
 		}
@@ -372,7 +373,7 @@ func TestControlLifecycle(t *testing.T) {
 	if err := Control(ctx, target, j.ID, c); err == nil || errors.Is(err, ErrRejected) {
 		t.Fatal("queued command should be retried", err)
 	}
-	_, err := l.db.Exec("UPDATE attempts SET state='running' WHERE id=?", j.ID)
+	_, err := l.db.Exec("UPDATE attempts SET state='running',stage='omp' WHERE id=?", j.ID)
 	must(t, err)
 	checkControlReplay(t, target, j.ID)
 	// The replayed note occupies one slot. Repeat delivery did not

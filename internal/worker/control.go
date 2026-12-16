@@ -33,6 +33,10 @@ func encodeControl(c omp.Control) ([]byte, error) {
 	return body, nil
 }
 
+func interactive(stage string) bool {
+	return stage == "omp" || stage == "tool" || stage == "approval"
+}
+
 func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
 	body, err := encodeControl(c)
 	if err != nil {
@@ -72,31 +76,63 @@ func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	// The immediate transaction serializes admission with stage changes.
+	// Replays above keep their original outcome even after the turn closes.
+	var state, stage string
+	var canceled bool
+	err = tx.QueryRowContext(ctx, "SELECT state,stage,cancel FROM attempts WHERE id=?", id).Scan(&state, &stage, &canceled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case canceled || state != Running && state != Queued:
+		return fmt.Errorf("%w: worker inbox is closed", ErrRejected)
+	case state == Queued || stage == "prepare" || stage == "review":
+		return errors.New("worker inbox is not ready")
+	case !interactive(stage):
+		return fmt.Errorf("%w: OMP is not active at this stage", ErrRejected)
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO inbox(attempt,key,digest,body)
-		SELECT id,?,?,? FROM attempts WHERE id=? AND state='running' AND cancel=0
-		AND (SELECT count(*) FROM inbox WHERE attempt=? AND body IS NOT NULL)<256`,
-		key, digest(body), body, id, id)
+		SELECT ?,?,?,? WHERE (SELECT count(*) FROM inbox WHERE attempt=? AND body IS NOT NULL)<256`,
+		id, key, digest(body), body, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		// A queued executor or full inbox may accept the control later.
-		// A canceled or completed attempt can never consume a new one.
-		var state string
-		var canceled bool
-		err := tx.QueryRowContext(ctx, "SELECT state,cancel FROM attempts WHERE id=?", id).Scan(&state, &canceled)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if canceled || state != Running && state != Queued {
-			return fmt.Errorf("%w: worker inbox is closed", ErrRejected)
-		}
-		return errors.New("worker inbox is not ready or full")
+		return errors.New("worker inbox is full")
 	}
 	return tx.Commit()
+}
+
+// Keep replay keys but retire private message bodies in the same transaction
+// as the terminal receipt. A lost executor can leave delivery uncertain too.
+func finishInbox(ctx context.Context, tx *sql.Tx, id string, s *Snapshot) error {
+	res, err := tx.ExecContext(ctx, `UPDATE inbox SET body=NULL WHERE attempt=? AND body IS NOT NULL
+		AND EXISTS(SELECT 1 FROM attempts WHERE id=? AND state='running')`, id, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	message := fmt.Sprintf("OMP could not confirm delivery of %d queued control messages. Check the transcript before resending.", n)
+	data, err := json.Marshal(omp.Event{Kind: "error", Text: message})
+	if err != nil {
+		return err
+	}
+	if err := writeEvent(ctx, tx, id, data, "", false); !errors.Is(err, errEventLimit) {
+		return err
+	}
+	// A full log must not prevent the final receipt.
+	if s.Error != "" {
+		s.Error += "\n"
+	}
+	s.Error += message
+	return nil
 }
 
 // monitor runs inside the detached process. It never blocks a cancellation
@@ -124,11 +160,15 @@ func (l *ledger) monitor(ctx context.Context, id string, inbox chan<- omp.Contro
 
 func (l *ledger) deliver(ctx context.Context, id string, inbox chan<- omp.Control) error {
 	var cancel bool
-	if err := l.db.QueryRowContext(ctx, "SELECT cancel FROM attempts WHERE id=? AND state='running'", id).Scan(&cancel); err != nil {
+	var stage string
+	if err := l.db.QueryRowContext(ctx, "SELECT cancel,stage FROM attempts WHERE id=? AND state='running'", id).Scan(&cancel, &stage); err != nil {
 		return err
 	}
 	if cancel {
 		return errCanceled
+	}
+	if !interactive(stage) {
+		return nil
 	}
 	var seq int64
 	var data []byte

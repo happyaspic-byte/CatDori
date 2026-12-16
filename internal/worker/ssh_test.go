@@ -64,7 +64,9 @@ func TestSSHDropAndReconcile(t *testing.T) {
 	if s.State != Running {
 		t.Fatalf("unexpected reconnected state %q: %s", s.State, s.Error)
 	}
-	checkControlReplay(t, target, j.ID)
+	if err := Control(ctx, target, j.ID, omp.Control{Kind: "steer", ID: "late", Text: "progress"}); !errors.Is(err, ErrRejected) {
+		t.Fatal("SSH verification accepted an OMP command", err)
+	}
 	releaseCheck(t, j)
 	s = await(ctx, t, target, j, true)
 	if s.State != Succeeded || s.Test == nil || !s.Test.Passed || s.Test.SHA != j.SHA {
@@ -76,6 +78,29 @@ func TestSSHDropAndReconcile(t *testing.T) {
 	}
 	starts(t, j)
 	t.Log("OpenSSH pinned-host rejection, lost Start response, stopped sshd, continuation, reconnect and exactly one verification confirmed")
+}
+
+func TestSSHRejectedStartAfterLostReply(t *testing.T) {
+	if os.Getenv("CATDORI_SSH_TEST") != "1" {
+		t.Skip("set CATDORI_SSH_TEST=1")
+	}
+	omptest.ReapHelpers(t)
+	local := local(t)
+	server, target := newSSH(t, local, "")
+	target = probe(t, target)
+	ctx := t.Context()
+	j := Job{ID: token(), TaskID: "verify", Dir: "offline", Mode: "verify", SHA: strings.Repeat("1", 40), Test: []string{"git", "status"}}
+	server.DropNextReply()
+	if _, err := Start(ctx, target, j); err == nil || errors.Is(err, ErrRejected) {
+		t.Fatalf("lost admission result was not ambiguous: %v", err)
+	}
+	must(t, os.Mkdir(filepath.Join(local.Root, j.Dir), 0700))
+	s, err := Start(ctx, target, j)
+	must(t, err)
+	if s.State != Failed || s.Stage != "admission" || s.Error == "" || s.Test != nil {
+		t.Fatalf("SSH replay did not recover the original rejection: %+v", s)
+	}
+	must(t, Ack(ctx, target, j.ID, s.Cursor))
 }
 
 func TestRealSSHOMP(t *testing.T) {

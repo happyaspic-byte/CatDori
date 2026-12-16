@@ -152,9 +152,9 @@ UsePAM no
 			bin = filepath.Dir(path) + ":" + bin
 		}
 	}
-	profile := ""
+	profile := "export HOME=" + shQuote(t.TempDir()) + "\n"
 	if pi := agentDir; pi != "" {
-		profile = "export PI_CODING_AGENT_DIR=" + shQuote(pi) + " PI_NO_UPDATE=1 OMP_DAEMON_IDLE_GRACE_MS=100 HOME=" + shQuote(t.TempDir()) + "\n"
+		profile += "export PI_CODING_AGENT_DIR=" + shQuote(pi) + " PI_NO_UPDATE=1 OMP_DAEMON_IDLE_GRACE_MS=100\n"
 	}
 	agent := shQuote(exe) + " worker-agent --root " + shQuote(root)
 	put("entry", fmt.Sprintf(`#!/bin/sh

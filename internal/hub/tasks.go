@@ -197,7 +197,7 @@ func (q *transaction) saveAgent(a *planStep) {
 func (q *transaction) control(attemptID string, c omp.Control) {
 	if c.Kind != "cancel" {
 		r := must[attempt](q, "active", attemptID)
-		if r.Fencing || r.Stage == "commit" || r.Stage == "verify" {
+		if r.Fencing || r.Stage == "finalize" || r.Stage == "commit" || r.Stage == "verify" {
 			q.fail(conflict("agent turn is no longer accepting input"))
 			return
 		}

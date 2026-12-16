@@ -157,18 +157,24 @@ func TestWorkspaceReviewMustApproveTask(t *testing.T) {
 }
 
 func TestCandidateSteerAfterCompletedTurn(t *testing.T) {
+	for _, stage := range []string{"finalize", "commit", "verify"} {
+		t.Run(stage, func(t *testing.T) { checkClosedTurn(t, stage) })
+	}
+}
+
+func checkClosedTurn(t *testing.T, stage string) {
 	h := newTestHub(t)
 	h.online(t)
 	p := h.submit(t, "projects", Project{Name: "project", Path: t.TempDir(), Worktree: true, Test: []string{"make", "check"}}).(Project)
 	task := h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "edit", Prompt: "Update report"}).(Task)
 	r := h.take(t)[0]
 	h.test(t, func(q *transaction) {
-		check(t, q.receipt(r, worker.Snapshot{ID: r.ID, Identity: r.Target.Identity, State: worker.Running, Stage: "verify", Cursor: 1, Events: []worker.Event{{Seq: 1, Event: omp.Event{Kind: "assistant", Text: "earlier answer"}}}}, true))
+		check(t, q.receipt(r, worker.Snapshot{ID: r.ID, Identity: r.Target.Identity, State: worker.Running, Stage: stage, Cursor: 1, Events: []worker.Event{{Seq: 1, Event: omp.Event{Kind: "assistant", Text: "earlier answer"}}}}, true))
 	})
 	reply, err := h.handleMessenger(t.Context(), messaging.Request{Key: "followup", Service: "telegram", UserID: "1", Role: "operator", ProjectID: p.ID, TaskID: task.ID, Conversation: "chat", Action: "chat", Text: "Include a summary"})
 	check(t, err)
 	if reply.TaskID == task.ID {
-		t.Fatalf("steering during verify was accepted as %q after OMP completed", reply.Text)
+		t.Fatalf("steering during %s was accepted as %q after OMP completed", stage, reply.Text)
 	}
 }
 

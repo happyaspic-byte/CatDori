@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/happyaspic-byte/CatDori/internal/omp"
+	"github.com/happyaspic-byte/CatDori/internal/redact"
 	_ "modernc.org/sqlite"
 )
 
@@ -163,30 +164,65 @@ func (l *ledger) init(ctx context.Context) error {
 
 func now() int64 { return time.Now().UnixNano() }
 
+func (l *ledger) existing(ctx context.Context, id, hash string) error {
+	var previous string
+	if err := l.db.QueryRowContext(ctx, "SELECT digest FROM attempts WHERE id=?", id).Scan(&previous); err != nil {
+		return err
+	}
+	// A cancellation that arrived before Start has no request digest.
+	if previous != "" && previous != hash {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (l *ledger) reject(ctx context.Context, id, hash string, reason error) error {
+	rejected := fmt.Errorf("%w: %v", ErrRejected, reason)
+	if !safeID.MatchString(id) {
+		return rejected
+	}
+	message := redact.Text(rejected.Error())
+	if len(message) > 2048 {
+		message = ErrRejected.Error()
+	}
+	data, err := json.Marshal(Snapshot{State: Failed, Error: message})
+	if err != nil {
+		return err
+	}
+	// A retransmission may arrive before the original Start. Return a
+	// permanent refusal only after it is impossible for either to launch.
+	ts := now()
+	res, err := l.db.ExecContext(ctx, `INSERT INTO attempts
+		(id,digest,task,session,state,stage,heartbeat,progress,result)
+		VALUES(?,?,'','','failed','admission',?,?,?) ON CONFLICT(id) DO NOTHING`, id, hash, ts, ts, data)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		// Another Start or cancellation won while we inspected the project.
+		return l.existing(ctx, id, hash)
+	}
+	return rejected
+}
+
 func (l *ledger) reserve(ctx context.Context, t Target, j Job) error {
 	wire, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}
 	d := digest(append(append(wire, 0), t.Root...))
-	check := func() error {
-		var previous string
-		if err := l.db.QueryRowContext(ctx, "SELECT digest FROM attempts WHERE id=?", j.ID).Scan(&previous); err != nil {
-			return err
-		}
-		if previous != "" && previous != d {
-			return ErrConflict
-		}
-		return nil
-	}
 	// A retry after the checkout moved, or after a software upgrade, must
 	// retrieve the same receipt, not dispatch a modified command.
-	if err := check(); !errors.Is(err, sql.ErrNoRows) {
+	if err := l.existing(ctx, j.ID, d); !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	a, err := admit(t, j)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRejected, err)
+		return l.reject(ctx, j.ID, d, err)
 	}
 	data, err := json.Marshal(a)
 	if err != nil {
@@ -202,7 +238,7 @@ func (l *ledger) reserve(ctx context.Context, t Target, j Job) error {
 	if n, err := res.RowsAffected(); err != nil || n == 1 {
 		return err
 	}
-	if err := check(); !errors.Is(err, sql.ErrNoRows) {
+	if err := l.existing(ctx, j.ID, d); !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	return ErrBusy
@@ -375,6 +411,15 @@ func (l *ledger) appendEvent(ctx context.Context, id string, e omp.Event) error 
 		return err
 	}
 	defer tx.Rollback()
+	if err := writeEvent(ctx, tx, id, data, stage, progress); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+var errEventLimit = errors.New("worker attempt ended or log limit exceeded")
+
+func writeEvent(ctx context.Context, tx *sql.Tx, id string, data []byte, stage string, progress bool) error {
 	ts := now()
 	res, err := tx.ExecContext(ctx, `UPDATE attempts SET
 		heartbeat=?, progress=CASE WHEN ? THEN ? ELSE progress END,
@@ -384,18 +429,26 @@ func (l *ledger) appendEvent(ctx context.Context, id string, e omp.Event) error 
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("worker attempt ended or log limit exceeded")
+		return errEventLimit
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO events(attempt,seq,at,event)
-		SELECT id,seq,?,? FROM attempts WHERE id=?`, ts, data, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err = tx.ExecContext(ctx, `INSERT INTO events(attempt,seq,at,event)
+		SELECT id,seq,?,? FROM attempts WHERE id=?`, ts, data, id)
+	return err
 }
 
 func (l *ledger) finish(ctx context.Context, id, previous string, s Snapshot) error {
 	if !s.Terminal() {
 		return errors.New("invalid terminal worker state")
+	}
+	tx, err := l.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if previous == Running {
+		if err := finishInbox(ctx, tx, id, &s); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -408,7 +461,9 @@ func (l *ledger) finish(ctx context.Context, id, previous string, s Snapshot) er
 			return errors.New("cannot store worker receipt")
 		}
 	}
-	_, err = l.db.ExecContext(ctx, `UPDATE attempts SET state=?,heartbeat=?,result=?,payload=NULL
-		WHERE id=? AND state=?`, s.State, now(), data, id, previous)
-	return err
+	if _, err = tx.ExecContext(ctx, `UPDATE attempts SET state=?,heartbeat=?,result=?,payload=NULL
+		WHERE id=? AND state=?`, s.State, now(), data, id, previous); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

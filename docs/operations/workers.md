@@ -104,7 +104,19 @@ SQLite WAL and file locks. For containers, use an init process that reaps childr
   request digest before spawning a detached process. A database claim and an OS
   lock authorize one execution per ID. Only unclaimed startup can be relaunched
   under that ID, at most three launches with five-second spacing. A cancellation
-  arriving first leaves a tombstone. No PID from a stale record is signaled.
+  arriving first leaves a tombstone. A refused assignment with a valid attempt
+  ID leaves a failed receipt and request digest. Restoring a missing checkout
+  cannot revive the refused ID. If another request already reserved the ID,
+  the recorded assignment or cancellation wins. Use a fresh attempt ID only
+  for a deliberate retry. No PID from a stale record is signaled.
+- New OMP controls are accepted during an active turn, tool execution or
+  dialog. A queued or preparing worker may accept them later. Once the turn
+  ends, Git operations such as commit and verification reject new controls.
+  Cancellation remains available. Repeat the same control ID and payload
+  after a lost reply. Acknowledgment confirms queue admission. If delivery
+  remains unconfirmed at completion, the worker records a warning in the
+  event log or, when the log is full, in the receipt. Check the transcript
+  before issuing another command.
 - Each executor refreshes its heartbeat every three seconds. The progress time
   advances on useful work, separately from heartbeats and state-only reports.
   Worker tools and pending dialogs have distinct stages. The hub reconnects to
@@ -199,7 +211,17 @@ CatDori 버전, OpenSSH 서버, Git, OMP, 프로젝트 의존성, 해당 서버�
 - 워커가 실행 ID와 요청 해시를 기록하고 전용 프로세스가 데이터베이스와
   운영체제 잠금으로 실행권을 확보합니다. 실행 전 시작 실패에만 같은 ID로
   5초 간격, 최대 3회까지 프로세스를 시작합니다. 취소가 먼저 도착하면
-  뒤늦게 전달된 요청도 실행하지 않습니다.
+  뒤늦게 전달된 요청도 실행하지 않습니다. 유효한 실행 ID로 보낸 작업을
+  워커가 거절하면 요청 해시와 실패 결과를 남깁니다. 누락된 프로젝트를
+  복구해도 같은 ID로는 실행되지 않습니다. 이미 승인되거나 취소된 ID는 기존
+  기록이 우선합니다. 의도적으로 다시 실행할 때만 새 실행 ID를 사용합니다.
+- 새 OMP 제어 요청은 대화 실행 중, 도구 실행 중 또는 승인·응답 대기 중에
+  받습니다. 실행 준비 중에는 나중에 다시 보낼 수 있습니다. 대화가 끝나고
+  커밋이나 검증을 진행할 때는 새 제어 요청을 거절합니다. 취소는 계속
+  가능합니다. 응답이 끊기면 같은 제어 ID와 내용으로 재전송하세요. 접수
+  응답은 대기열에 저장했다는 의미입니다. 종료 시 전달을 확인하지 못한
+  메시지는 이벤트에 경고를 남기며, 로그가 가득 찼다면 최종 결과에
+  기록합니다. 다시 지시하기 전에 대화 기록을 확인하세요.
 - 실행 중 상태 신호는 3초마다 갱신합니다. 도구 실행, 승인 대기와 실제 진행
   시각을 구분합니다. 연결이 끊어져도 기존 작업은 시간 제한까지 계속 실행되어
   비용이 발생할 수 있습니다. 취소와 승인 전달에는 재연결이 필요합니다.

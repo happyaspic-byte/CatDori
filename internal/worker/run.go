@@ -21,7 +21,9 @@ func (l *ledger) run(parent context.Context, a assignment) (Snapshot, error) {
 	defer stop()
 	ctx, cancel := context.WithCancelCause(timed)
 	defer cancel(nil)
-	inbox := make(chan omp.Control, 8)
+	// A send only completes when the OMP loop receives the control. A
+	// buffered channel could acknowledge messages after the loop returned.
+	inbox := make(chan omp.Control)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -193,5 +195,9 @@ func (l *ledger) turn(ctx context.Context, a assignment, dir string, s *Snapshot
 		e.Text = redact.Text(e.Text)
 		return l.appendEvent(ctx, j.ID, e)
 	}, inbox)
-	return err
+	if err != nil {
+		return err
+	}
+	// Close the interactive stage before any post-turn Git operation.
+	return l.enter(ctx, j.ID, "finalize")
 }
