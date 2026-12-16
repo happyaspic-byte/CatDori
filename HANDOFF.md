@@ -60,3 +60,10 @@ On resumption inspect [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1)
 `git rev-parse origin/main`, the tag's peeled SHA and `gh release view v1.0.0`.
 The release assets contain the final report and build provenance. Never repeat
 a completed merge, publication or branch removal from a stale local record.
+
+The follow-up review at `0784d07` also required corrections. Confirm
+`TestMergeReceiptSurvivesConfirmation`, `TestUnpricedInterruptionRequiresReadiness`,
+`TestCompiledPauseResumeCancel` and `TestCompiledConcurrentSSHRecovery` on
+the revision being evaluated. The last two need actual OMP. Use Linux with
+OpenSSH for the three-worker case. Avoid inferring the current PR state from
+this historical checkpoint.

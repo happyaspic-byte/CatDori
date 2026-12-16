@@ -60,3 +60,13 @@ accounts and external deployment infrastructure are outside the local fixtures.
   the PR for its exact approval and merge record and the [release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
   for native verification and the final Korean TOON report. A source
   checkout alone cannot confirm publication.
+
+## Follow-up review
+
+The second [PR check](https://github.com/happyaspic-byte/CatDori/actions/runs/49758589566)
+and operator review passed at `0784d07`. Backend review held the merge for a
+missing successful GitHub reply across a confirmation failure and a canceled
+inference shown as a known zero. Both defects were reproduced and tested after
+repair. The browser distinguishes conversational reviews from independent
+verdicts. A new three-worker SSH test combines a hub crash, a disconnected
+worker and a higher-priority dependent task. See the [repeat results](docs/testing/results.ko.md).
