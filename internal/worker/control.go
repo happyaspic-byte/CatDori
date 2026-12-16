@@ -119,7 +119,10 @@ func finishInbox(ctx context.Context, tx *sql.Tx, id string, s *Snapshot) error 
 	if err != nil || n == 0 {
 		return err
 	}
-	message := fmt.Sprintf("OMP could not confirm delivery of %d queued control messages. Check the transcript before resending.", n)
+	message := "OMP could not confirm delivery of a queued control message. Check the transcript before resending."
+	if n > 1 {
+		message = fmt.Sprintf("OMP could not confirm delivery of %d queued control messages. Check the transcript before resending.", n)
+	}
 	data, err := json.Marshal(omp.Event{Kind: "error", Text: message})
 	if err != nil {
 		return err
