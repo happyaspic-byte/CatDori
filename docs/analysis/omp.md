@@ -10,7 +10,7 @@
 | `session/agent-session.ts`, 저장소 루트의 `packages/agent/src/agent-loop.ts` | 사용자 입력과 확장 명령, 스킬, 프롬프트 템플릿, 첨부파일을 처리한다. 실행 루프는 모델 스트림, 도구 호출·결과, 조향 입력, 후속 작업을 순서대로 처리한다. 한 프롬프트가 여러 턴과 백그라운드 작업을 만들 수 있다. | 단일 HTTP 응답이나 마지막 텍스트를 완료로 간주하지 않는다. OMP가 공급자 호출을 담당한다. |
 | `config/models-config.ts`, `config/model-registry.ts`, `config/model-resolver.ts`, `session/role-models.ts` | 기본 카탈로그, 커스텀 공급자, 확장 등록, 자격을 반영한 탐색 결과를 조합한다. 역할과 우선순위가 있는 후보 목록을 지원한다. `get_available_models`는 초기 백그라운드 탐색이 끝나기를 기다린다. | 목록을 런타임에서 조회하고 `provider/id`와 설정된 역할을 사용한다. API 키, 헤더, 원본 모델 객체는 UI에 전달하지 않는다. OpenAI 호환 게이트웨이와 로컬 모델도 OMP에서 구성한다. |
 | `session/model-controls.ts`, `session/turn-recovery.ts`, `session/retry-fallback-chains.ts` | 모델별 추론 수준, 자동 분류·상한, 공급자 오류 재시도, 한도 초과 및 대체 후보를 제어한다. | 요청한 수준과 실제 실행 수준을 구분한다. OMP 내부 재시도 종료 후에 허브의 제한된 정책을 적용해야 한다. 명시적 모델 변경 없이 다른 공급자로 대화가 넘어가지 않도록 보관 세션 복구 실패를 감춘 채 새 세션을 시작하지 않는다. |
-| `sdk.ts`의 `discoverSkills`와 `discoverMCPServers`, `mcp/manager.ts`, `extensibility/extensions/runner.ts` | 설정을 통해 스킬과 MCP 서버를 찾고 확장 훅을 순서대로 실행한다. 뒤쪽 `before_agent_start`와 `context` 훅은 앞쪽 확장이 변경한 시스템 섹션과 메시지를 관찰할 수 있다. | 일반 실행에서 기존 확장을 보존하고, 선택적 Superkit 다음에 관찰 전용 확장을 둔다. 심사 전용 실행에서는 외부 도구와 확장을 제외한다. MCP 대화형 최초 인증은 별도 준비가 필요하다. |
+| `sdk.ts`의 `discoverSkills`와 `discoverMCPServers`, `mcp/manager.ts`, `extensibility/extensions/runner.ts` | 설정을 통해 스킬과 MCP 서버를 찾고 확장 훅을 순서대로 실행한다. 뒤쪽 `before_agent_start`와 `context` 훅은 앞쪽 확장이 변경한 시스템 섹션과 메시지를 관찰할 수 있다. | 일반 실행에서 기존 확장을 보존하고, 선택적 Superkit 다음에 실행 근거와 예산을 확인하는 확장을 둔다. 심사 전용 실행에서는 외부 도구와 확장을 제외한다. MCP 대화형 최초 인증은 별도 준비가 필요하다. |
 
 ## RPC와 세션
 
@@ -182,3 +182,46 @@ CatDori는 허브가 이번 시도에 배정한 금액을 워커로 보낸다. �
 `source=cost-gate`, `level=error`인 알림을 보낸다. CatDori는 상위와
 하위 알림을 모두 확인하고 종료 중 받은 거절도 반영한다. 최종 답변까지
 완료된 호출의 비용이 잔액을 넘는 경우와는 구별한다.
+
+### 보조 모델 호출과 예산
+
+OMP 19.7.0에서 호출을 기록하는 동작과 다음 호출을 승인하는 동작은
+서로 다른 경로를 거친다. `session/model-controls.ts`의
+`applyAutoThinkingLevel`은 `auto-thinking/classifier.ts`를 거쳐
+`judgment/index.ts`의 분류 기능을 사용한다. 이 경로는 사용량을
+저장하지만 `costGate`를 전달하지 않는다. `session/turn-recovery.ts`와
+`session/unexpected-stop-classifier.ts`의 `smart` 종료 감지도 동일하다.
+`config/auxiliary-model-policy.ts`의 `noJudge`와 `offline`은 같은 공급자의
+모델을 사용할 수 있어 별도 비용을 확실하게 막지 못한다.
+
+CatDori가 한도를 배정하면 `modes/rpc/rpc-mode.ts`의 `get_state`에서
+실제 적용 수준과 설정값을 읽고, `auto`인 경우 `set_thinking_level`로
+현재 수준을 고정한 뒤 다시 확인한다. `task/agents.ts`의 기본 `task`는
+상위 세션과 독립적으로 `auto`를 선택할 수 있다. 하위 세션은
+`extensibility/extensions/types.ts`의 `session_start`와
+`getThinkingLevel`, `setThinkingLevel`을 사용한다. 고정한 수준은 해당
+세션에 기록되며 프로필의 기본값을 덮어쓰지 않는다.
+
+판정 모델을 쓰는 다른 경로도 소스에서 확인했다. 자동 사전 계획과 병렬
+분할은 `auto-prewalk/classifier.ts`와 `auto-parallel/planner.ts`,
+질문형 규칙은 `session/agent-session.ts`의 `ruleJudge`, 기억 관련성은
+`mnemopi/state.ts`의 `#filterAutomaticRecall`에 있다. 한도가 있는 턴의
+임시 설정은 [운영 지침](../operations/omp.md)을 참조한다. 관련성 필터만
+제거하면 이전 기억이 필터 없이 들어가므로 자동 조회 자체를 생략한다.
+
+`task/executor.ts`에서 `task/label.ts`를 통해 만드는 하위 작업 이름은
+`--no-title`이 적용되는 세션 제목과 별개다. `utils/title-generator.ts`가
+`tiny`, `commit`, `smol` 역할을 검사하고, 비동기 요청의 비용은 위임한
+세션에 `task-label`로 남을 수 있다. 한도가 있으면 `task/settings.ts`의
+`workerThreads`를 0으로 두어 하위 작업들이 같은 실행 환경에서 사용량을
+대조한다. `before_subagent_spawn`은 소진 뒤 새 위임을 차단한다.
+이름 생성 기록이 있으면 `context`에서도 합산한 금액을 확인한다.
+상위 도구 결과에 복사된 비용과 하위 세션의 과거 이력은 중복 계산하지
+않는다. 이미 시작한 호출의 최종 금액은 응답이 끝나야 알 수 있다.
+
+`session/session-maintenance.ts`의 `#emitManualCompactionEnd`와 RPC의
+`compact` 실패 응답에는 `session/cost-gate.ts`의 거절 문구만 들어가고
+오류 코드가 없을 수 있다. 워커는 대기 중인 수동 압축을 보내기 전에 잔액을
+확인한다. 이미 보낸 압축은 해당 명령의 오류와 압축 종료 이벤트만 대상으로
+비용 거절을 판별한다. OMP를 올릴 때는 [소액 한도 시험](../testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)에서
+호출 횟수와 커밋 여부를 모두 확인한다.

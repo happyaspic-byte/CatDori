@@ -176,3 +176,11 @@ cost refusal after an approved edit must prevent a commit. A storage
 failure must retain measured amounts and flag the incomplete total.
 If a session lease times out under load, check the OMP daemon and
 reconcile usage before explicitly retrying the turn.
+
+Both reviewers held `0b2a324` for [automatic model calls](docs/testing/results.ko.md#유료-보조-호출과-수동-압축).
+From `1831760` run [the auxiliary checks](docs/testing/e2e.md#check-auxiliary-calls-under-a-cost-limit)
+with real OMP and both installations. Check the requested and effective
+thinking levels, the native task journals and a billed label. Verify Git
+HEAD, working changes and test execution after a queued compact succeeds
+or reaches the limit. Check the npm package under single-core load for
+session lease errors. Keep earlier failures in the verification history.

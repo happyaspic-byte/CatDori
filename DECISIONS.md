@@ -104,3 +104,11 @@
     credit on resume. Honor explicit cost refusals through shutdown
     before allowing a commit. A lost lease can hide further charges,
     so keep measurements and flag an incomplete total.
+
+23. Keep native model selection and isolate changes to cost-limited turns.
+    Pin OMP's own effective effort in the root and subagent sessions.
+    Apply a temporary settings file to avoid optional paid judgments that
+    bypass the running gate. Share the extension within one OMP process
+    to check task-label charges at delegation and subsequent requests.
+    Keep automatic compaction asynchronous. Check the remaining allowance
+    before manual compaction and honor cost refusals through shutdown.

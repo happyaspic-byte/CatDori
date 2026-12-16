@@ -196,7 +196,25 @@ catdori usage
   OMP checks the cost of completed calls before admitting the next
   request. An expensive response or several concurrent requests can
   exceed the remaining budget. Also set limits with the provider.
-- If OMP refuses a follow-up request after a child task, the worker
+- When CatDori assigns a USD limit, it pins OMP's effective thinking level
+  for the session and child tasks. This skips the separate paid classifier
+  for `auto`, including after a live change. Check the actual level with
+  `catdori session inspect ID`. Select a supported level explicitly when
+  the effort matters. With no CatDori limit, native `auto` stays available.
+- A limited turn uses a temporary OMP configuration. It selects
+  `mechanical` stop detection, disables automatic prewalk, automatic
+  prompt splitting, model-judged question rules and automatic Mnemopi
+  recall. Pattern rules still run. Put mandatory checks in project
+  tests and approval policy. Subagents still run concurrently but share
+  the main OMP thread so they can check task-label charges. The worker
+  does not edit the profile. See the [source analysis](../analysis/omp.md).
+- OMP can send a separate request to label a delegated task even with
+  `--no-title`. CatDori checks completed charges before delegation, on
+  later model turns and before a queued compact. A label and an answer
+  can already be in flight together. Use account quotas for strict limits,
+  especially with paid title models or independent extension calls.
+- If OMP or the worker refuses a follow-up call or manual compaction
+  because of the budget, the worker
   reports `cost_cap`. It leaves approved edits in the worktree without
   committing them or running the project test command. Check the
   worktree, the task attempts and the available budget before retrying.
@@ -394,7 +412,21 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   원래 세션 파일을 확인한다. OMP는 완료된 호출의 비용을 기준으로 다음
   요청을 허용한다. 한 번의 큰 요청이나 동시에 실행 중인 여러 요청으로
   잔액을 넘길 수 있으므로 공급자 측 한도도 설정한다.
-- 하위 작업 뒤 OMP가 후속 호출을 거부하면 워커는 `cost_cap`을
+- CatDori가 비용 한도를 배정하면 주 세션과 하위 작업 모두 OMP가 선택한
+  구체적인 추론 수준을 고정한다. 실행 중 모델을 바꿀 때도 `auto`의 유료 분류를
+  건너뛴다. `catdori session inspect ID`로 적용 수준을 확인하고 필요하면
+  모델이 지원하는 수준을 지정한다. CatDori 한도가 없으면 OMP의 `auto`를 유지한다.
+- 한도가 있는 턴에는 임시 설정을 사용한다. 종료 감지는 `mechanical`을 쓰고
+  자동 사전 계획, 자동 병렬 분할, 모델이 판단하는 질문형 규칙과 Mnemopi
+  자동 기억 조회를 끈다. 패턴 규칙은 유지한다. 필수 검사는 승인 정책과
+  프로젝트 시험으로 강제한다. 하위 작업은 동시에 실행할 수 있으며 이름 생성
+  비용을 함께 확인하도록 OMP의 주 스레드를 공유한다. 워커 프로필은 수정하지
+  않는다. [소스 분석](../analysis/omp.md)에 동작 근거가 있다.
+- OMP는 `--no-title`을 사용해도 위임한 작업의 이름을 별도 요청으로 생성할 수
+  있다. 위임 전, 후속 모델 호출과 대기 중인 압축 전에 완료된 비용을 확인한다.
+  이름 생성과 답변 요청은 동시에 진행될 수 있다. 유료 이름 생성 모델이나
+  자체 호출을 하는 확장을 쓰는 경우에는 공급자 계정의 한도도 설정한다.
+- 예산 때문에 후속 호출이나 수동 압축을 거부하면 워커는 `cost_cap`을
   보고한다. 승인한 파일 변경은 작업 경로에 남고 커밋과 프로젝트 시험은
   실행하지 않는다. 재시도 전에 변경 파일, 시도 내역과 남은 예산을 확인한다.
 - 읽기 전용 질문과 검토는 압축 중에도 도구 제한을 유지한다. OMP의

@@ -224,3 +224,17 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   passed with race detection. The 33 new unit cases ran 100 times each.
 - REVIEW · Run all 49 opt-in checks, independent review, CI and deployment
   checks against the new candidate. Revalidate the integrated revision.
+
+### Additional OMP calls under a cost limit
+
+- BLOCKED · Both reviewers held `0b2a324`. Native auxiliary calls could
+  bypass the cost gate. A separate worker test found that a refused
+  manual compact could still lead to a commit.
+- VERIFIED · At `1831760` the standalone and npm distributions sent one
+  request for a limited question and two with unlimited auto thinking.
+  A billed task label blocked the fifth request. Refused compaction left
+  the approved edit uncommitted. Successful compaction allowed the commit
+  and project test. The race detector covered all 217 default Go tests
+  and 36 targeted cases repeated 100 times each.
+- REVIEW · Run 52 opt-in tests, CI, independent reviews and deployment
+  checks on the candidate. Revalidate the integrated revision.

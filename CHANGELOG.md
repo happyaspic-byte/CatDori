@@ -17,6 +17,10 @@
 
 ### Reliability checks
 
+- Skipped separate thinking and stop classifiers on turns with a cost
+  limit, checked native task-label charges and prevented automatic commits
+  after a manual compaction was refused for lack of funds.
+
 - Included background charges from nested and resumed OMP tasks. Retained
   measured usage when a child was interrupted and tested the remaining
   daily budget after a hub restart.

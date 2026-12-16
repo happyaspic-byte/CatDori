@@ -77,6 +77,20 @@ turn rechecks the selected file without enabling extensions. OMP charges
 requests when they finish. Concurrent calls can exceed the allowance
 before the next check. Use provider-side quotas too.
 
+On limited turns OMP 19.7.0 can journal a classification without adding
+its price to the running gate. The adapter resolves `auto` to OMP's
+current effort before sending the prompt, also on live model changes.
+The extension does the same for native subagents. A temporary overlay
+limits other background judgments. See [the operator settings](../operations/omp.md).
+
+OMP can still generate a paid label for a delegated task. The extension
+checks the native usage statistics across the live sessions, keeping the
+final contributions from closed sessions. It excludes inherited child
+history and usage copied into the parent's task result. Only the root
+reports a refusal, scoped to the turn. The adapter handles late reports
+while draining messages and rechecks the measured balance before manual
+compaction. The hub still settles actual usage from the normal receipts.
+
 An asynchronous prompt can report completion while its children are
 running. A `cost-gate` error on either stream prevents a subsequent
 commit even if the earlier `prompt_result` said `completed`. If OMP

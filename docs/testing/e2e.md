@@ -185,6 +185,24 @@ approved edit keeps the change uncommitted. An accepted final answer
 should permit the commit and its test. Simulate a lost session lease
 to check that the measured amount remains and the total is uncertain.
 
+### Check auxiliary calls under a cost limit
+
+```sh
+go test -race -count=100 -run '^Test(BudgetedConfig|DelegatedCostRefusal|CompactRefusal|QueuedCompactionBudget)$' ./internal/omp
+CATDORI_OMP_TEST=1 go test -race -count=1 -p 1 -timeout=10m -v \
+  -run '^Test(RealOMP(BudgetedThinking|BudgetedChildThinking|LiveModel)|RealWorkerBudgetedCompact)$' \
+  ./internal/omp ./internal/worker
+```
+
+With $0.000019 available, a question must send just the answer request.
+Repeat with an automatic profile default and with smart stop detection.
+Check the unchanged profile file. In the unlimited control, the automatic
+classifier answers `low` before the foreground request. Switch the model
+while an OMP question is pending. The limited session must still show a
+concrete effort. Enable a paid `tiny` model and verify delegation stops
+before an unaffordable label or follow-up. Queue a compact at the edit
+approval. Check the worktree, HEAD and test receipt on refusal and success.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -312,6 +330,13 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 후속 호출 거절 시 커밋되지 않아야 하며 정상 답변까지 받으면 커밋과
 검증이 진행돼야 합니다. 세션 저장 실패 시 확인한 금액과 총액 미확인
 표시가 함께 남는지도 확인합니다.
+
+[보조 호출 검사](#check-auxiliary-calls-under-a-cost-limit)에서는 기본값이
+`auto`이거나 종료 감지가 `smart`여도 한도가 있으면 별도 유료 분류를
+생략해야 합니다. 한도가 없을 때는 분류와 답변이 모두 실행됩니다. 실행 중
+모델을 바꾸고 적용 수준과 프로필을 확인합니다. 유료 이름 생성 모델을
+등록한 뒤 위임과 후속 호출의 차단 시점도 확인합니다. 파일 승인 시점에
+압축을 요청하고 거절과 성공에 따른 커밋과 프로젝트 시험 결과를 비교합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와
