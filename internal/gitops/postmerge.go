@@ -74,8 +74,8 @@ func revertTask(ctx context.Context, repoDir, treeRoot, taskID, mergeSHA, target
 	}
 	message := "Revert CatDori merge " + mergeSHA
 	if w.SHA != w.Base {
-		subject, err := git(ctx, w.Path, "log", "-1", "--format=%s", w.SHA)
-		if err != nil || subject != message {
+		record, err := git(ctx, w.Path, "log", "-1", "--format=%P%n%s", w.SHA)
+		if err != nil || record != w.Base+"\n"+message {
 			return w, errors.New("existing rollback branch has unexpected changes")
 		}
 		return w, nil
@@ -128,6 +128,11 @@ func cleanPair(ctx context.Context, repoDir, treeRoot, taskID, sha, target strin
 		if _, err := git(ctx, repoDir, "merge-base", "--is-ancestor", pair[0], pair[1]); err != nil {
 			return errors.New("retaining checkout; task or regression head is not on the published history")
 		}
+	}
+	// If a test left ignored files behind, retain both checkouts so the
+	// operator can inspect them together and retry cleanup after moving them.
+	if err := errors.Join(w.clean(ctx, true), regression.clean(ctx, true)); err != nil {
+		return fmt.Errorf("preserving checkouts including ignored files: %w", err)
 	}
 	return errors.Join(regression.removeOwned(ctx, regression.Base), w.removeOwned(ctx, sha))
 }

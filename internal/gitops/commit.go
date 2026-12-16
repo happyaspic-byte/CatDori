@@ -65,7 +65,20 @@ func (w Worktree) Check(ctx context.Context, sha string) error {
 	if err := w.clean(ctx, false); err != nil {
 		return err
 	}
-	return visibleIndex(ctx, w.Path)
+	if err := visibleIndex(ctx, w.Path); err != nil {
+		return err
+	}
+	// Status and the complete index scan can take time in a large project.
+	// Reject evidence if a concurrent checkout or commit changed their basis.
+	branch, err := git(ctx, w.Path, "symbolic-ref", "-q", "HEAD")
+	if err != nil || branch != "refs/heads/"+w.Branch {
+		return errors.New("task branch changed during verification")
+	}
+	last, err := head(ctx, w.Path)
+	if err != nil || last != sha {
+		return errors.New("task HEAD changed during verification")
+	}
+	return nil
 }
 
 // Commit checkpoints all non-ignored task changes. Unmodified checkouts

@@ -41,11 +41,17 @@ func TestRealWorkerOMP(t *testing.T) {
 		t.Fatal("no worker identity")
 	}
 	// The target checkout has a private, repository-local Git identity.
-	j := fixture(t, target)
-	j = Job{ID: token(), TaskID: "writer", Dir: ".", Prompt: "Write a note.", Session: "logical-1", Mode: "run",
+	initTestRepo(t, target.Root)
+	j := Job{ID: token(), TaskID: "writer", Dir: ".", Prompt: "Write a note.", Session: "logical-1", Mode: "run",
 		Worktree: true, Commit: true, Test: []string{"git", "diff", "--exit-code"}, Model: omptest.Model, ApprovalMode: "always-ask", TimeoutSec: 60}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
+	target.SuperkitPath = filepath.Join(tmp(t), "absent")
+	caps, err := Inspect(ctx, target, ".")
+	must(t, err)
+	if !caps.Extension || provider.Count() != 0 {
+		t.Fatal("missing optional extension blocked base OMP discovery or triggered inference")
+	}
 	s, approvals := turn(t, ctx, target, j)
 	if s.State != Succeeded || s.SHA == "" || s.SHA == s.Worktree.Base || s.Test == nil || !s.Test.Passed ||
 		s.Result.Usage.Total == 0 || s.Result.Text != "writer-finished" || approvals != 1 {

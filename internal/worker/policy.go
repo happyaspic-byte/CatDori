@@ -71,7 +71,13 @@ func inside(root, name string) bool {
 
 func projectPath(root, dir string) (string, error) {
 	if root == "" {
-		return directory(dir)
+		// Local registrations already carry the canonical path. Do not
+		// follow a symlink installed after project registration.
+		real, err := directory(dir)
+		if err == nil && real != filepath.Clean(dir) {
+			return "", errors.New("local project path changed since registration")
+		}
+		return real, err
 	}
 	base, err := directory(root)
 	if err != nil {
@@ -80,18 +86,32 @@ func projectPath(root, dir string) (string, error) {
 	if filepath.Dir(base) == base {
 		return "", errors.New("worker root cannot be a filesystem root")
 	}
-	if !filepath.IsAbs(dir) {
-		if !filepath.IsLocal(dir) {
-			return "", errors.New("project path is outside worker root")
+	// The configured root can itself be a symlink. Below that boundary
+	// allow only the real path, so two project names cannot address the
+	// same working directory via an in-tree alias.
+	if filepath.IsAbs(dir) {
+		rel, err := filepath.Rel(root, dir)
+		if err != nil || !filepath.IsLocal(rel) {
+			rel, err = filepath.Rel(base, dir)
+			if err != nil {
+				return "", err
+			}
 		}
-		dir = filepath.Join(base, dir)
+		dir = rel
 	}
-	real, err := directory(dir)
+	if !filepath.IsLocal(dir) {
+		return "", errors.New("project path is outside worker root")
+	}
+	expected := filepath.Join(base, dir)
+	real, err := directory(expected)
 	if err != nil {
 		return "", err
 	}
 	if !inside(base, real) {
 		return "", errors.New("project path is outside worker root")
+	}
+	if real != expected {
+		return "", errors.New("project path below the worker root must not contain symlinks")
 	}
 	return real, nil
 }

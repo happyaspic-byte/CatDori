@@ -122,6 +122,9 @@ func call(ctx context.Context, t Target, q request) (response, error) {
 		return response{}, errors.New("invalid or incompatible worker response")
 	}
 	if r.Error != "" {
+		if r.Error == errControlConflict.Error() {
+			return response{}, errControlConflict
+		}
 		if rest, ok := strings.CutPrefix(r.Error, ErrRejected.Error()+": "); ok {
 			return response{}, fmt.Errorf("%w: %s", ErrRejected, rest)
 		}
@@ -197,7 +200,12 @@ func serve(in io.Reader, out io.Writer, allowedRoot string) error {
 	t := Target{Identity: q.Identity, Root: q.Root}
 	var r response
 	if err = validateRemoteRoot(t.Root); err == nil && allowedRoot != "" {
-		t.Root, err = projectPath(allowedRoot, t.Root)
+		// Resolve the configured root independently of project paths.
+		// The login wrapper and the hub can use different aliases for it.
+		t.Root, err = directory(t.Root)
+		if err == nil {
+			t.Root, err = projectPath(allowedRoot, t.Root)
+		}
 	}
 	if err == nil {
 		r, err = handle(ctx, t, q)

@@ -76,11 +76,16 @@ SQLite WAL and file locks. For containers, use an init process that reaps childr
    catdori task create --project PROJECT_ID --kind question "Summarize the project"
    ```
 
-   The worker's project directory is the registered relative path under its root.
-   An absolute project path is also eligible locally. On SSH its basename is used
-   unless a per-worker override was set with `--path-on WORKER_ID=relative/path`.
-   Ensure every eligible worker has the right repository and starting revision.
-   Without an explicit project list, a worker permits all registered projects.
+   A remote-only project uses its registered relative path under the worker root.
+   An absolute project path is local. To also run it on an SSH worker, register
+   the project with an explicit `--path-on WORKER_ID=relative/path` for each
+   eligible worker. The configured root may be a symlink. Paths below it must
+   use real directories, including every intermediate directory. Avoid aliases,
+   bind mounts and overlapping checkouts. Ensure every eligible worker has the
+   right repository and starting revision. Without an explicit project list,
+   the worker permits every project with a matching path. Local project names
+   are resolved at registration. Register changes explicitly if an ancestor or
+   checkout is later replaced by a symlink.
    The hub tracks and pins the ledger identity after discovery. Do not register
    several aliases for the same worker.
 
@@ -92,7 +97,9 @@ SQLite WAL and file locks. For containers, use an init process that reaps childr
   volume with less free space among the worker root and state. RAM and disk fields
   use MiB. Unknown capacity stops new admissions. OMP discovery uses real RPC
   without issuing a model prompt. A discovered executable alone cannot prove a
-  provider login will work.
+  provider login will work. A missing optional Superkit path allows base OMP
+  discovery. A Superkit workflow still requires a loaded extension and its
+  expected runtime commands.
 - The hub reserves its attempt ID before delivery. The worker records the exact
   request digest before spawning a detached process. A database claim and an OS
   lock authorize one execution per ID. Only unclaimed startup can be relaunched
@@ -143,8 +150,11 @@ replay. OMP session files are retained for resume and need separate retention
 planning. Protect state and backups, including SQLite WAL files. They may contain
 repository content or prompt data. The worker protocol bounds each frame to
 16 MiB, an event to 2 MiB, the event log to 128 MiB per attempt and the final
-receipt to 8 MiB. OMP has smaller input limits. The hub supplies its configured
-task timeout. The worker fallback for an unspecified timeout is 24 hours.
+receipt to 8 MiB. A control message may use at most 64 KiB of encoded JSON,
+including its ID and escape sequences. Each attempt permits up to 256 pending
+messages. Cancellation remains available while the inbox is full. OMP has
+additional input limits. The worker uses the hub's task timeout or 24 hours
+if unspecified.
 
 ## 한국어 운영 가이드
 
@@ -168,12 +178,17 @@ CatDori 버전, OpenSSH 서버, Git, OMP, 프로젝트 의존성, 해당 서버�
    위의 `restrict,command=` 예시로 프로젝트 루트를 제한할 수 있습니다.
 3. 사용자 지정 OMP 경로를 쓰면 위 실행 스크립트를 강제 명령으로 지정합니다.
    표준 출력으로 배너를 쓰지 않아야 합니다. 선택 확장은
-   `CATDORI_SUPERKIT_PATH`로 지정합니다.
+   `CATDORI_SUPERKIT_PATH`로 지정합니다. 선택 경로가 없어도 기본 OMP 탐색은
+   진행되며 Superkit 워크플로에는 실제로 로드된 확장과 명령이 필요합니다.
 4. 위의 `catdori project add`와 `catdori worker add`를 순서대로 실행합니다.
-   `--remote-only`는 상대 경로를 워커 루트 아래로 해석합니다. 로컬 절대 경로를
-   등록한 경우 원격에서는 마지막 디렉터리 이름을 사용합니다.
-   `--path-on 워커ID=상대경로`로 변경할 수 있습니다.
-   `--project` 제한이 없으면 모든 등록 프로젝트를 허용합니다.
+   `--remote-only`는 상대 경로를 워커 루트 아래로 해석합니다. 절대 경로는
+   로컬 전용입니다. SSH에서도 실행하려면 프로젝트 등록 시 워커별로
+   `--path-on 워커ID=상대경로`를 지정합니다. 루트 자체에는 심볼릭 링크를
+   사용할 수 있지만 그 아래 중간 경로와 최종 디렉터리에는 사용할 수 없습니다.
+   별칭, 바인드 마운트와 경로가 겹치는 체크아웃을 피하세요. 각 서버에서
+   저장소와 시작 리비전을 확인하세요. `--project` 제한이 없으면 해당 워커에
+   경로가 지정된 모든 프로젝트를 허용합니다. 로컬에서는 등록할 때 실제 경로를
+   기록합니다. 이후 경로를 심볼릭 링크로 교체했다면 프로젝트 정보를 갱신하세요.
 5. `catdori worker status`와 `catdori model list`로 상태와 모델을 확인하고
    읽기 전용 질문부터 실행합니다. `catdori worker probe 워커ID`로 갱신을 요청합니다.
    CPU, 메모리, 디스크, 도구와 실행 수를 확인하며, Linux는 cgroup v2 상위
@@ -204,3 +219,8 @@ CatDori 버전, OpenSSH 서버, Git, OMP, 프로젝트 의존성, 해당 서버�
   중복 방지 기록과 재개용 OMP 세션은 유지합니다. 허브 백업은 원격 파일을
   포함하지 않습니다. 워커를 정지한 상태에서 세션, 작업 트리, Git 메타데이터,
   워커 DB와 WAL을 함께 안전하게 백업하세요.
+- 제어 메시지는 식별자와 이스케이프 문자를 포함해 JSON 기준 최대 64 KiB입니다.
+  시도별로 최대 256개를 대기시킬 수 있습니다. 가득 찬 경우에도 취소할 수
+  있습니다. 프레임은 16 MiB, 개별 이벤트는 2 MiB, 시도별 이벤트는 128 MiB,
+  최종 결과는 8 MiB까지 저장합니다. 작업 제한 시간은 허브 설정을 따르며
+  미지정 시 기본값은 24시간입니다.

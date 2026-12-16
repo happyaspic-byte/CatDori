@@ -5,9 +5,20 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"time"
 )
+
+// An optional installation may disappear after an upgrade. Base OMP
+// discovery must still work, while explicit Superkit turns require proof.
+func installedSuperkit(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && (st.IsDir() || st.Mode().IsRegular())
+}
 
 func sample(ctx context.Context, t Target) (HostInfo, error) {
 	dir := t.StateDir
@@ -34,8 +45,10 @@ func sample(ctx context.Context, t Target) (HostInfo, error) {
 			h.Tools[name] = path
 		}
 	}
-	if st, err := os.Stat(t.SuperkitPath); err == nil && (st.IsDir() || st.Mode().IsRegular()) {
+	if installedSuperkit(t.SuperkitPath) {
 		h.Tools["superkit"] = t.SuperkitPath
+	} else if t.SuperkitPath != "" {
+		h.Warnings = append(h.Warnings, "optional Superkit path unavailable; using base OMP")
 	}
 	if total, avail, ok := disk(dir); ok {
 		h.DiskMB, h.DiskFreeMB = int64(total>>20), int64(avail>>20)

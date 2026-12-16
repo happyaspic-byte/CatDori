@@ -160,6 +160,47 @@ func TestIdentityScopeAndProtocol(t *testing.T) {
 	}
 }
 
+func TestProjectPathRejectsAliasesBelowRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires an unprivileged POSIX symlink")
+	}
+	root := tmp(t)
+	alias := filepath.Join(tmp(t), "root-link")
+	must(t, os.Symlink(root, alias))
+	project := filepath.Join(root, "team", "project")
+	must(t, os.MkdirAll(project, 0700))
+	must(t, os.Symlink("team", filepath.Join(root, "team-link")))
+	must(t, os.Symlink(project, filepath.Join(root, "project-link")))
+	for _, dir := range []string{"team/project", project, filepath.Join(alias, "team", "project")} {
+		got, err := projectPath(alias, dir)
+		must(t, err)
+		if got != project {
+			t.Fatalf("root alias produced %q instead of %q", got, project)
+		}
+	}
+	for _, dir := range []string{"project-link", "team-link/project", filepath.Join(alias, "project-link"), filepath.Join(root, "team-link", "project")} {
+		if _, err := projectPath(alias, dir); err == nil || !strings.Contains(err.Error(), "symlinks") {
+			t.Fatalf("project alias %q was not rejected: %v", dir, err)
+		}
+	}
+	if _, err := projectPath("", filepath.Join(root, "project-link")); err == nil {
+		t.Fatal("accepted a symlink at a previously canonicalized local path")
+	}
+	if got, err := projectPath("", project); err != nil || got != project {
+		t.Fatalf("canonical local path rejected: %q %v", got, err)
+	}
+	t.Setenv("CATDORI_WORKER_STATE", filepath.Join(tmp(t), "state"))
+	data, err := json.Marshal(request{Version: protocol, Op: "probe", Root: alias})
+	must(t, err)
+	var buf bytes.Buffer
+	must(t, serve(bytes.NewReader(data), &buf, root))
+	var r response
+	must(t, decode(buf.Bytes(), &r))
+	if r.Error != "" || r.Host.Identity == "" {
+		t.Fatalf("forced command rejected configured root alias: %s", r.Error)
+	}
+}
+
 func TestConcurrentFirstConnection(t *testing.T) {
 	target := local(t)
 	errs := make(chan error, 16)
@@ -277,6 +318,77 @@ func TestEventLedgerAndRetention(t *testing.T) {
 	}
 }
 
+func TestValidateControl(t *testing.T) {
+	for _, c := range []omp.Control{
+		{Kind: "state"}, {Kind: "cancel"}, {Kind: "compact"},
+		{Kind: "steer", Text: "Please report progress"},
+		{Kind: "model", Model: "provider/name"}, {Kind: "model", Thinking: "high"},
+		{Kind: "answer", ID: "원격 선택지", Approved: true, Text: "답변"},
+	} {
+		must(t, ValidateControl(c))
+	}
+	c := omp.Control{Kind: "answer", ID: "dialog", Text: "a"}
+	body, err := json.Marshal(c)
+	must(t, err)
+	c.Text += strings.Repeat("x", (64<<10)-len(body))
+	must(t, ValidateControl(c))
+	c.Text += "x"
+	for _, invalid := range []omp.Control{
+		c, {Kind: "unknown"}, {Kind: "answer"}, {Kind: "steer", Text: "/model"},
+		{Kind: "model", Model: "missing-provider"}, {Kind: "model", Thinking: "unknown"},
+		{Kind: "answer", ID: "dialog", Text: strings.Repeat("<", 11_000)},
+		{Kind: "cancel", ID: strings.Repeat("a", 64<<10)},
+	} {
+		if err := ValidateControl(invalid); !errors.Is(err, ErrRejected) {
+			t.Fatalf("invalid %q control was not rejected: %v", invalid.Kind, err)
+		}
+	}
+}
+
+func checkControlReplay(t *testing.T, target Target, id string) {
+	t.Helper()
+	c := omp.Control{Kind: "steer", ID: "note", Text: "progress"}
+	must(t, Control(t.Context(), target, id, c))
+	must(t, Control(t.Context(), target, id, c))
+	c.Text = "changed"
+	if err := Control(t.Context(), target, id, c); !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRejected) {
+		t.Fatal("conflicting command was not permanently rejected", err)
+	}
+	if err := Control(t.Context(), target, id, omp.Control{Kind: "answer"}); !errors.Is(err, ErrRejected) {
+		t.Fatal("invalid command was not permanently rejected", err)
+	}
+}
+
+func TestControlLifecycle(t *testing.T) {
+	ctx := t.Context()
+	target := local(t)
+	l := open(t, target)
+	j := Job{ID: token(), TaskID: token(), Dir: ".", Prompt: "hello"}
+	c := omp.Control{Kind: "state", ID: "status"}
+	if err := Control(ctx, target, j.ID, c); !errors.Is(err, ErrNotFound) {
+		t.Fatal("missing attempt", err)
+	}
+	must(t, l.reserve(ctx, target, j))
+	if err := Control(ctx, target, j.ID, c); err == nil || errors.Is(err, ErrRejected) {
+		t.Fatal("queued command should be retried", err)
+	}
+	_, err := l.db.Exec("UPDATE attempts SET state='running' WHERE id=?", j.ID)
+	must(t, err)
+	checkControlReplay(t, target, j.ID)
+	// The replayed note occupies one slot. Repeat delivery did not
+	// consume a slot, and cancellation must bypass a full inbox.
+	for i := range 255 {
+		must(t, l.control(ctx, j.ID, omp.Control{Kind: "state", ID: strconv.Itoa(i)}))
+	}
+	if err := Control(ctx, target, j.ID, c); err == nil || errors.Is(err, ErrRejected) {
+		t.Fatal("full inbox should cause a retry", err)
+	}
+	must(t, Control(ctx, target, j.ID, omp.Control{Kind: "cancel"}))
+	if err := Control(ctx, target, j.ID, c); !errors.Is(err, ErrRejected) {
+		t.Fatal("new command for canceled attempt should not be retried", err)
+	}
+}
+
 func TestCancelFencesLateLaunch(t *testing.T) {
 	ctx := t.Context()
 	target := local(t)
@@ -289,9 +401,8 @@ func TestCancelFencesLateLaunch(t *testing.T) {
 	}
 }
 
-func fixture(t *testing.T, target Target) Job {
+func initTestRepo(t *testing.T, root string) {
 	t.Helper()
-	root := target.Root
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.name", "CatDori tests"}, {"config", "user.email", "test@example.invalid"}, {"commit", "--allow-empty", "--no-gpg-sign", "-qm", "seed"}} {
 		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = root
@@ -300,6 +411,12 @@ func fixture(t *testing.T, target Target) Job {
 			t.Fatalf("git %s: %v %s", args[0], err, out)
 		}
 	}
+}
+
+func fixture(t *testing.T, target Target) Job {
+	t.Helper()
+	root := target.Root
+	initTestRepo(t, root)
 	trees := filepath.Join(target.StateDir, "trees", digest([]byte(root)))
 	w, err := gitops.Prepare(t.Context(), root, trees, "job", "HEAD")
 	must(t, err)

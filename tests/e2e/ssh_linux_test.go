@@ -75,8 +75,15 @@ func TestCompiledHubSSHReconnection(t *testing.T) {
 	}
 	ssh.Start()
 	s.call("POST", "workers/"+remote.ID+"/probe", nil, nil, "")
-	final := s.await("reconnected remote result", func(state hub.Snapshot) bool {
-		return len(state.Tasks) == 1 && state.Tasks[0].Status == hub.Completed
+	// Reconciliation and OMP discovery run independently. Wait for both,
+	// including the fresh capability probe, before tearing down SSH.
+	final := s.await("reconnected worker and remote result", func(state hub.Snapshot) bool {
+		for _, w := range state.Workers {
+			if w.ID == remote.ID && w.Status == "online" && w.Error == "" && w.OMPVersion != "" {
+				return len(state.Tasks) == 1 && state.Tasks[0].Status == hub.Completed
+			}
+		}
+		return false
 	})
 	done := final.Tasks[0]
 	if done.WorkerID != remote.ID || done.Attempts != 1 || done.Result != "completed while disconnected" ||

@@ -10,6 +10,10 @@ import (
 	"strings"
 )
 
+// ErrRevisionChanged permanently invalidates the published evidence. A
+// temporary read failure must not be confused with observing a different head.
+var ErrRevisionChanged = errors.New("remote revision changed; invalidate earlier evidence")
+
 type pullRef struct {
 	SHA  string `json:"sha"`
 	Ref  string `json:"ref"`
@@ -170,7 +174,7 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 			return Pull{}, err
 		}
 		if ref.Ref != "refs/heads/"+branch || ref.Object.SHA != sha || ref.Object.Type != "commit" {
-			return Pull{}, errors.New("remote task branch does not match approved head")
+			return Pull{}, ErrRevisionChanged
 		}
 		var created pullRow
 		payload := map[string]string{"base": base, "head": branch, "title": title, "body": body}
@@ -190,7 +194,7 @@ func (g GitHub) EnsurePR(ctx context.Context, repo, base, branch, sha, title, bo
 		return Pull{}, err
 	}
 	if p.SHA != sha || p.Base != base || p.Branch != branch {
-		return Pull{}, errors.New("task pull request changed; invalidate earlier evidence")
+		return Pull{}, ErrRevisionChanged
 	}
 	return p, nil
 }

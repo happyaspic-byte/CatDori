@@ -4,6 +4,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ func TestSSHDropAndReconcile(t *testing.T) {
 	if os.Getenv("CATDORI_SSH_TEST") != "1" {
 		t.Skip("set CATDORI_SSH_TEST=1")
 	}
+	omptest.ReapHelpers(t)
 	local := local(t)
 	j := fixture(t, local)
 	server, target := newSSH(t, local, "")
@@ -62,12 +64,16 @@ func TestSSHDropAndReconcile(t *testing.T) {
 	if s.State != Running {
 		t.Fatalf("unexpected reconnected state %q: %s", s.State, s.Error)
 	}
+	checkControlReplay(t, target, j.ID)
 	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
 	s = await(ctx, t, target, j, true)
 	if s.State != Succeeded || s.Test == nil || !s.Test.Passed || s.Test.SHA != j.SHA {
 		t.Fatalf("unexpected receipt %+v", s)
 	}
 	must(t, Ack(ctx, target, j.ID, s.Cursor))
+	if err := Control(ctx, target, j.ID, omp.Control{Kind: "state"}); !errors.Is(err, ErrRejected) {
+		t.Fatal("terminal SSH attempt accepted a new command", err)
+	}
 	starts(t, j)
 	t.Log("OpenSSH pinned-host rejection, lost Start response, stopped sshd, continuation, reconnect and exactly one verification confirmed")
 }

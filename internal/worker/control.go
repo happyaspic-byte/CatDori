@@ -5,21 +5,45 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 )
 
 var errCanceled = errors.New("worker canceled by hub")
+var errControlConflict = fmt.Errorf("%w: %w", ErrRejected, ErrConflict)
+
+// ValidateControl checks the actual encoded payload, including the dialog
+// or message ID and JSON escaping. Call it after assigning the ID and before
+// persisting a hub command. The worker repeats this check on receipt.
+func ValidateControl(c omp.Control) error {
+	_, err := encodeControl(c)
+	return err
+}
+
+func encodeControl(c omp.Control) ([]byte, error) {
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRejected, err)
+	}
+	body, err := json.Marshal(c)
+	if err != nil || len(body) > 64<<10 {
+		return nil, fmt.Errorf("%w: encoded worker control exceeds 64 KiB", ErrRejected)
+	}
+	return body, nil
+}
 
 func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
-	switch c.Kind {
-	case "cancel":
+	body, err := encodeControl(c)
+	if err != nil {
+		return err
+	}
+	if c.Kind == "cancel" {
 		// A lost start may be delayed in transit. A cancellation received
 		// first reserves a tombstone, so even that delayed start cannot
 		// run. A completed receipt wins over a late cancellation.
 		ts := now()
-		_, err := l.db.ExecContext(ctx, `INSERT INTO attempts
+		_, err = l.db.ExecContext(ctx, `INSERT INTO attempts
 			(id,digest,task,session,state,stage,heartbeat,progress,cancel)
 			VALUES(?,'','','','canceled','queued',?,?,1)
 			ON CONFLICT(id) DO UPDATE SET cancel=1,
@@ -27,17 +51,6 @@ func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
 			payload=CASE WHEN state='queued' THEN NULL ELSE payload END
 			`, id, ts, ts)
 		return err
-	case "answer":
-		if c.ID == "" {
-			return errors.New("answer requires dialog ID")
-		}
-	case "steer", "model", "state", "compact":
-	default:
-		return errors.New("unsupported worker control")
-	}
-	body, err := json.Marshal(c)
-	if err != nil || len(body) > 64<<10 {
-		return errors.New("invalid or oversized worker control")
 	}
 	key := c.Kind + ":" + c.ID
 	if c.ID == "" {
@@ -54,7 +67,7 @@ func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
 		if prev == digest(body) {
 			return nil
 		}
-		return ErrConflict
+		return errControlConflict
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -67,7 +80,21 @@ func (l *ledger) control(ctx context.Context, id string, c omp.Control) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("worker inbox is closed or full")
+		// A queued executor or full inbox may accept the control later.
+		// A canceled or completed attempt can never consume a new one.
+		var state string
+		var canceled bool
+		err := tx.QueryRowContext(ctx, "SELECT state,cancel FROM attempts WHERE id=?", id).Scan(&state, &canceled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if canceled || state != Running && state != Queued {
+			return fmt.Errorf("%w: worker inbox is closed", ErrRejected)
+		}
+		return errors.New("worker inbox is not ready or full")
 	}
 	return tx.Commit()
 }

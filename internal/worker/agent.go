@@ -57,6 +57,9 @@ func handle(ctx context.Context, target Target, q request) (response, error) {
 		if err != nil {
 			return r, err
 		}
+		if !installedSuperkit(t.SuperkitPath) {
+			t.SuperkitPath = ""
+		}
 		r.OMP, err = omp.ProbeWithSuperkit(ctx, t.OMP, dir, t.SuperkitPath)
 		return r, err
 	}
@@ -68,7 +71,7 @@ func handle(ctx context.Context, target Target, q request) (response, error) {
 		return r, l.ack(ctx, q.ID, q.After)
 	case "control":
 		if q.Control == nil {
-			return r, errors.New("missing worker control")
+			return r, fmt.Errorf("%w: missing worker control", ErrRejected)
 		}
 		return r, l.control(ctx, q.ID, *q.Control)
 	case "start":

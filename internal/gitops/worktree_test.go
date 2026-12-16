@@ -259,6 +259,10 @@ func TestRollbackCreatesSeparateReviewableCommit(t *testing.T) {
 	if err != nil || again.SHA != r.SHA {
 		t.Fatal("rollback not idempotent", again, err)
 	}
+	local(t, r.Path, "commit", "--allow-empty", "-m", "Revert CatDori merge "+merge)
+	if _, err := revertTask(ctx, repo, root, "original", merge, tip); err == nil {
+		t.Fatal("accepted unexpected rollback history based on commit subject alone")
+	}
 }
 
 func TestRemoteIdentity(t *testing.T) {
@@ -360,6 +364,14 @@ func TestCleanupPublishedPair(t *testing.T) {
 	check := prepare(t, repo, root, "regression-paired")
 	if err := cleanPair(t.Context(), repo, root, "paired", sha, w.Base); err == nil {
 		t.Fatal("unconfirmed target accepted")
+	}
+	ignored := filepath.Join(check.Path, "generated")
+	write(t, ignored, "preserve test output")
+	if err := cleanPair(t.Context(), repo, root, "paired", sha, check.Base); err == nil {
+		t.Fatal("ignored files in regression checkout were discarded")
+	}
+	if err := os.Remove(ignored); err != nil {
+		t.Fatal(err)
 	}
 	if err := cleanPair(t.Context(), repo, root, "paired", sha, check.Base); err != nil {
 		t.Fatal(err)
