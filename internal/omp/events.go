@@ -168,6 +168,10 @@ func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 		return nil // Startup failed before CatDori submitted this turn.
 	}
 	switch f := frame.(type) {
+	case rpc.ManualCompactionStartEvent, rpc.AutoCompactionStartEvent, rpc.ManualCompactionEndEvent, rpc.AutoCompactionEndEvent:
+		if t.journal != nil {
+			t.journal.pending = true
+		}
 	case rpc.AutoRetryEndEvent:
 		// A late failure can stop a commit, but a late success cannot
 		// reverse a failure without an accepted response.

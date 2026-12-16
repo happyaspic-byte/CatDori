@@ -3,7 +3,9 @@ package e2e
 import (
 	"math"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/happyaspic-byte/CatDori/internal/hub"
 	"github.com/happyaspic-byte/CatDori/internal/omp/omptest"
@@ -63,4 +65,105 @@ func TestCompiledEmptyRetryBudget(t *testing.T) {
 		t.Fatalf("expected one more call, got %d total", provider.Count())
 	}
 	t.Logf("restored charges=%d tokens=%d cost=%.5f next estimate=%.5f calls=%d", len(restored.Usage), restored.Sessions[0].Tokens, restored.Tasks[0].Cost, next.EstimateUSD, provider.Count())
+}
+
+// A shrinking context must not free a reservation for already incurred costs.
+// Hold the model reply until the CLI's compact command reaches the worker.
+func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
+	bin := binary(t)
+	waiting, ready := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(ready) })
+	defer release()
+	provider := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		switch req.Number {
+		case 1:
+			return omptest.Reply{Text: "first answer"}
+		case 2:
+			close(waiting)
+			select {
+			case <-ready:
+			case <-t.Context().Done():
+			}
+			return omptest.Reply{Text: "second answer"}
+		default:
+			return omptest.Reply{Text: "condensed context"}
+		}
+	})
+	omptest.WriteConfig(t, provider.AgentDir, map[string]any{
+		"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+	})
+	s := launch(t, bin)
+	var p hub.Project
+	s.call("POST", "projects", map[string]any{"name": "context", "path": temp(t)}, &p, "")
+	var task hub.Task
+	s.call("POST", "tasks", request(p.ID, "question", strings.Repeat("region ", 3000)), &task, "")
+	first := s.await("first answer", func(v hub.Snapshot) bool {
+		return len(v.Tasks) == 1 && v.Tasks[0].Status == hub.Completed
+	})
+	if provider.Count() != 1 || len(first.Sessions) != 1 || first.Sessions[0].Tokens != 15 {
+		t.Fatal("unexpected first turn")
+	}
+	sid := first.Sessions[0].ID
+	s.cli("session", "send", sid, "finalize")
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Minute):
+		t.Fatal("follow-up request missing")
+	}
+	s.cli("session", "compact", sid)
+	s.await("queued compaction", func(hub.Snapshot) bool {
+		var messages []hub.Message
+		s.call("GET", "sessions/"+sid+"/messages", nil, &messages, "")
+		for _, m := range messages {
+			if m.Kind == "system" && m.Text == "OMP compact queued for end of turn" {
+				return true
+			}
+		}
+		return false
+	})
+	release()
+	done := s.await("completed compaction", func(v hub.Snapshot) bool {
+		return v.Tasks[0].Status == hub.Completed && v.Tasks[0].Attempts == 2
+	})
+	calls := provider.Count()
+	cost := float64(calls) * 0.00002
+	check := func(v hub.Snapshot) {
+		t.Helper()
+		if len(v.Tasks) != 1 || len(v.Sessions) != 1 {
+			t.Fatal("expected the same single task and session")
+		}
+		if calls < 3 || int64(len(v.Usage)) != calls || v.Sessions[0].ID != sid ||
+			v.Sessions[0].Tokens != 15*calls || v.Tasks[0].ID != task.ID || !v.Tasks[0].CostKnown ||
+			math.Abs(v.Tasks[0].Cost-cost) > 1e-12 {
+			t.Fatalf("calls=%d charges=%d tokens=%d cost=%.5f", calls, len(v.Usage), v.Sessions[0].Tokens, v.Tasks[0].Cost)
+		}
+	}
+	check(done)
+	s.shutdown()
+	s.start()
+	var after hub.Snapshot
+	s.call("GET", "snapshot", nil, &after, "")
+	check(after)
+	const daily = 0.001
+	s.call("PATCH", "settings", map[string]any{"daily_budget": daily}, nil, "")
+	input := request(p.ID, "question", "Can this start?")
+	input.EstimateUSD = daily - cost + 0.00001
+	var next hub.Task
+	s.call("POST", "tasks", input, &next, "")
+	s.await("over-budget hold", func(v hub.Snapshot) bool {
+		for _, q := range v.Tasks {
+			if q.ID == next.ID {
+				if q.Attempts != 0 {
+					t.Fatal("over-budget task dispatched")
+				}
+				return q.Status == hub.Blocked && strings.Contains(q.Reason, "budget limit")
+			}
+		}
+		return false
+	})
+	s.shutdown()
+	if provider.Count() != calls {
+		t.Fatal("unexpected model request while held")
+	}
+	t.Logf("read-only restored calls=%d charges=%d tokens=%d cost=%.5f next estimate=%.5f held=true", calls, len(after.Usage), after.Sessions[0].Tokens, after.Tasks[0].Cost, input.EstimateUSD)
 }

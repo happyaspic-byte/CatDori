@@ -19,11 +19,16 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/routing"
 )
 
-func realOMP(t *testing.T) (context.Context, Request) {
+func requireRealOMP(t *testing.T) {
 	t.Helper()
 	if os.Getenv("CATDORI_OMP_TEST") != "1" {
 		t.Skip("set CATDORI_OMP_TEST=1 with OMP " + TestedVersion + " on PATH")
 	}
+}
+
+func realOMP(t *testing.T) (context.Context, Request) {
+	t.Helper()
+	requireRealOMP(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	return ctx, Request{
@@ -744,6 +749,7 @@ func TestRealOMPIncompleteSuperkit(t *testing.T) {
 // Empty replies are still billed. OMP moves their previous measurements
 // into discarded-turn records while recovering the conversation.
 func TestRealOMPEmptyRetries(t *testing.T) {
+	requireRealOMP(t)
 	for _, mode := range []string{"recovered", "exhausted"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, r := realOMP(t)
@@ -783,5 +789,112 @@ func TestRealOMPEmptyRetries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Read-only OMP cannot load the observer. Active-window totals alone lose
+// part of the cost when compaction drops the previous conversation.
+func TestRealOMPReadOnlyCompaction(t *testing.T) {
+	requireRealOMP(t)
+	for _, tc := range []struct {
+		name  string
+		empty int64
+	}{{"ordinary", 0}, {"recovered", 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			empty := tc.empty
+			ctx, r := realOMP(t)
+			r.ReadOnly = true
+			mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+				switch {
+				case req.Number == 1:
+					return omptest.Reply{Text: "initial"}
+				case req.Number <= empty+1:
+					return omptest.Reply{}
+				case req.Number == empty+2:
+					return omptest.Reply{Text: "finished"}
+				default:
+					return omptest.Reply{Text: "short summary"}
+				}
+			})
+			omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+				"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+			})
+			r.Prompt = strings.Repeat("region ", 3000)
+			first, err := Run(ctx, r, nil, nil)
+			if err != nil || mock.Count() != 1 || first.Usage.Total != 15 {
+				t.Fatalf("initial turn usage=%+v err=%v", first.Usage, err)
+			}
+			r.Prompt, r.RequireHistory = "finish", true
+			inbox := make(chan Control, 1)
+			var committed bool
+			var streamed int64
+			res, err := Run(ctx, r, func(e Event) error {
+				if e.Kind == "ready" {
+					inbox <- Control{Kind: "compact"}
+				}
+				if e.Kind == "notice" && e.Text == "OMP compact committed" {
+					committed = true
+				}
+				if e.Usage != nil {
+					if e.Model != omptest.Model {
+						t.Errorf("wrong attribution %q", e.Model)
+					}
+					streamed += e.Usage.Total
+				}
+				return nil
+			}, inbox)
+			calls := mock.Count() - 1
+			t.Logf("read-only compact empty=%d calls=%d streamed=%d tokens=%d cost=%.5f known=%t", empty, calls, streamed, res.Usage.Total, res.Usage.CostUSD, res.Usage.CostKnown)
+			if err != nil || !committed || res.Text != "finished" || !res.State.Settled || calls < empty+2 || streamed != 15*calls || res.Usage.Total != streamed || !res.Usage.CostKnown || math.Abs(res.Usage.CostUSD-float64(calls)*0.00002) > 1e-12 {
+				t.Fatalf("compaction committed=%t usage=%+v err=%v", committed, res.Usage, err)
+			}
+			r.Prompt = "continue after compaction"
+			next, err := Run(ctx, r, nil, nil)
+			if err != nil || mock.Count() != calls+2 || next.Usage.Total != 15 || !next.Usage.CostKnown || math.Abs(next.Usage.CostUSD-0.00002) > 1e-12 {
+				t.Fatalf("resumed turn usage=%+v err=%v", next.Usage, err)
+			}
+		})
+	}
+}
+
+// OMP 19.7.0 makes two summary calls for this conversation. Cancel while
+// the second one is in flight, before get_entries can run on the serial queue.
+func TestRealOMPInterruptedCompaction(t *testing.T) {
+	ctx, r := realOMP(t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.ReadOnly = true
+	mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
+		if q.Number == 4 {
+			cancel()
+			return omptest.Reply{Text: "pending", Delay: time.Minute}
+		}
+		return omptest.Reply{Text: "answer"}
+	})
+	omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+		"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+	})
+	r.Prompt = strings.Repeat("region ", 3000)
+	first, err := Run(ctx, r, nil, nil)
+	if err != nil || first.Usage.Total != 15 || mock.Count() != 1 {
+		t.Fatalf("initial turn err=%v", err)
+	}
+	r.Prompt, r.RequireHistory = "finish", true
+	inbox := make(chan Control, 1)
+	var streamed int64
+	res, err := Run(ctx, r, func(e Event) error {
+		if e.Kind == "ready" {
+			inbox <- Control{Kind: "compact"}
+		}
+		if e.Usage != nil {
+			streamed += e.Usage.Total
+		}
+		return nil
+	}, inbox)
+	t.Logf("interrupted compact calls=%d streamed=%d total=%d cost=%.5f known=%t missing=%t", mock.Count()-1, streamed, res.Usage.Total, res.Usage.CostUSD, res.Usage.CostKnown, res.Usage.TokensMissing)
+	if mock.Count() != 4 || !errors.Is(err, context.Canceled) || streamed != 15 || res.Usage.Total != 30 ||
+		math.Abs(res.Usage.CostUSD-.00004) > 1e-12 || res.Usage.CostKnown || !res.Usage.TokensMissing ||
+		len(res.Unstreamed) == 0 || res.Unstreamed[0].Model != omptest.Model || res.Unstreamed[0].Usage.Total != 15 {
+		t.Fatalf("lost completed summary or treated partial cost as final: %+v err=%v", res.Usage, err)
 	}
 }

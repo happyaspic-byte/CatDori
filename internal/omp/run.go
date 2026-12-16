@@ -59,6 +59,9 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 		// the operator's callback again after cancellation or a log error.
 		t.emit = nil
 		shutdownErr := p.shutdown(err != nil, t.collectPending)
+		if t.journal != nil && t.journal.pending {
+			err = errors.Join(err, t.recoverCompaction(r))
+		}
 		result, err = t.outcome(err, shutdownErr)
 	}()
 	err = t.run(ctx, r, cmd)
@@ -75,6 +78,11 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 	if err == nil && t.retryFailed {
 		t.result.Code, t.result.Retryable = RetryExhaustedCode, false
 		err = errors.New("OMP retries ended without a successful response. Inspect the session and workspace before retrying")
+	}
+	if t.journal != nil && t.journal.pending {
+		// No trustworthy boundary for a read-only compaction. Retain
+		// measured amounts while marking the final cost incomplete.
+		err = errors.Join(err, t.addUsage("", "", Usage{TokensMissing: true}))
 	}
 	if t.window != nil {
 		// Only supplement what is still missing after the final frames.
@@ -179,6 +187,7 @@ type turn struct {
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
 	window                         *usageWindow
+	journal                        *compactionCursor
 	requestID                      string
 	result                         Result
 	lastUpdate                     time.Time
@@ -240,6 +249,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 		if err = t.setModel(ctx, "", r.Thinking); err != nil {
 			return err
 		}
+	}
+	if r.ReadOnly {
+		t.beginJournal(ctx, r, state)
 	}
 	before, err := t.GetSessionStats(ctx)
 	if err != nil {
@@ -342,6 +354,9 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 		case frame, ok := <-t.Frames():
 			if !ok {
 				return t.Err()
+			}
+			if err := t.trackCompaction(ctx, frame.Value); err != nil {
+				return err
 			}
 			if err := t.receive(frame.Value); err != nil {
 				return err
