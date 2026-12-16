@@ -17,6 +17,17 @@ type dialog struct {
 	options []string
 }
 
+func (t *turn) observedUsage(o observation) error {
+	var entry struct {
+		Model string
+		Usage rpc.Usage
+	}
+	if err := json.Unmarshal(o.Value, &entry); err != nil || entry.Model == "" {
+		return errors.New("invalid usage from OMP observer")
+	}
+	return t.addUsage(entry.Model, "", usage(entry.Usage))
+}
+
 func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
 	event := Event{Kind: "question"}
 	var d dialog
@@ -24,14 +35,7 @@ func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
 	case rpc.NotifyUiRequest:
 		observation := t.observe(v.Message)
 		if observation.Key == "usage" {
-			var entry struct {
-				Model string
-				Usage rpc.Usage
-			}
-			if err := json.Unmarshal(observation.Value, &entry); err != nil || entry.Model == "" {
-				return errors.New("invalid usage from OMP observer")
-			}
-			return t.addUsage(entry.Model, "", usage(entry.Usage))
+			return t.observedUsage(observation)
 		}
 		if (observation.Key == "super" || observation.Key == "superstack") && string(observation.Value) == "true" {
 			return t.proof(observation.Key)

@@ -59,6 +59,62 @@ func TestRealOMPProbe(t *testing.T) {
 		caps.Version, caps.Protocol, len(caps.Tools), len(caps.Commands), len(caps.Models), caps.Superkit)
 }
 
+// Hold the journal callback until OMP saves a second reply, then cancel
+// before the adapter gets to its message_end. The peer and RPC are unmodified.
+func TestRealOMPLateUsage(t *testing.T) {
+	ctx, r := realOMP(t)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	const marker = "final-reply-in-native-session"
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		if req.Number == 1 {
+			return omptest.Reply{Tool: "read", Args: map[string]any{"path": "README.md"}}
+		}
+		return omptest.Reply{Text: marker}
+	})
+	if err := os.WriteFile(filepath.Join(r.Dir, "README.md"), []byte("loopback only"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.Prompt = "Read README and summarize it"
+	var session string
+	var streamed int64
+	var saved bool
+	result, err := Run(ctx, r, func(e Event) error {
+		if saved {
+			t.Fatal("callback invoked again after cancellation")
+		}
+		if e.Usage != nil {
+			streamed += e.Usage.Total
+		}
+		switch e.Kind {
+		case "ready":
+			session = e.State.SessionFile
+		case "tool_end":
+			deadline := time.Now().Add(20 * time.Second)
+			for time.Now().Before(deadline) && ctx.Err() == nil {
+				data, err := os.ReadFile(session)
+				if err == nil && strings.Contains(string(data), marker) {
+					saved = true
+					cancel()
+					return ctx.Err()
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			return errors.New("timed out waiting for the native reply")
+		}
+		return nil
+	}, nil)
+	if !errors.Is(err, context.Canceled) || !saved || mock.Count() != 2 || streamed != 15 {
+		t.Fatalf("late cancellation err=%v saved=%t calls=%d streamed=%d", err, saved, mock.Count(), streamed)
+	}
+	u, tail := result.Usage, result.Unstreamed
+	t.Logf("calls=%d streamed=%d total=%d cost=%.5f", mock.Count(), streamed, u.Total, u.CostUSD)
+	if u.Input != 20 || u.Output != 10 || u.Total != 30 || !u.CostKnown || math.Abs(u.CostUSD-0.00004) > 1e-12 ||
+		len(tail) != 1 || tail[0].Model != omptest.Model || tail[0].Usage.Total != 15 || strings.Contains(result.Text, marker) {
+		t.Fatalf("unexpected accounting or late text %#v", result)
+	}
+}
+
 func TestRealOMPResume(t *testing.T) {
 	ctx, r := realOMP(t)
 	var history atomic.Bool

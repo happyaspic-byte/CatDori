@@ -126,13 +126,21 @@ type Control struct {
 	Thinking string `json:"thinking,omitempty"`
 }
 
+// ModelUsage attributes a charge that could not reach the live event log.
+// It is part of the final total, never an additional bill.
+type ModelUsage struct {
+	Model string `json:"model"`
+	Usage Usage  `json:"usage"`
+}
+
 type Result struct {
-	State     State    `json:"state"`
-	Text      string   `json:"text,omitempty"`
-	Usage     Usage    `json:"usage"`
-	Workflows []string `json:"workflows,omitempty"` // observed in this turn
-	Retryable bool     `json:"retryable,omitempty"`
-	Code      string   `json:"code,omitempty"`
+	State      State        `json:"state"`
+	Text       string       `json:"text,omitempty"`
+	Usage      Usage        `json:"usage"`
+	Unstreamed []ModelUsage `json:"unstreamed_usage,omitempty"`
+	Workflows  []string     `json:"workflows,omitempty"` // observed in this turn
+	Retryable  bool         `json:"retryable,omitempty"`
+	Code       string       `json:"code,omitempty"`
 }
 
 // HistoryUncertain reports whether the last turn may be missing from a

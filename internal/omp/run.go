@@ -50,18 +50,27 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 			p.kill()
 		}
 	}()
-	defer func() {
-		err = result.finish(err, p.close(err != nil))
-	}()
 	if emit == nil {
 		emit = func(Event) error { return nil }
 	}
-	t := turn{runtime: p, emit: emit, inbox: inbox, dialogs: make(map[string]dialog), requestID: uuid.NewString()}
+	t := turn{runtime: p, emit: emit, inbox: inbox, dialogs: make(map[string]dialog)}
+	defer func() {
+		// The SDK keeps unread frames available after Close. Do not call
+		// the operator's callback again after cancellation or a log error.
+		t.emit = nil
+		shutdownErr := p.shutdown(err != nil, t.collectUsage)
+		if t.window != nil {
+			// Only supplement what is still missing after the final frames.
+			err = errors.Join(err, t.reconcileUsage(t.window.before, t.window.after))
+		}
+		result = t.result
+		err = result.finish(err, shutdownErr)
+	}()
 	err = t.run(ctx, r, cmd)
 	if ctx.Err() != nil && !errors.Is(err, errSessionPersistence) {
 		err = ctx.Err()
 	}
-	return t.result, err
+	return result, err
 }
 
 func (r *Result) finish(err, shutdownErr error) error {
@@ -148,12 +157,17 @@ func validThinking(level string) bool {
 	return false
 }
 
+type usageWindow struct {
+	before, after rpc.SessionStats
+}
+
 type turn struct {
 	*runtime
 	emit                           func(Event) error
 	inbox                          <-chan Control
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
+	window                         *usageWindow
 	requestID                      string
 	result                         Result
 	lastUpdate                     time.Time
@@ -229,6 +243,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	// Acknowledgement can arrive after an extension dialog, or even after
 	// prompt_result. The SDK's PromptAndWait retains every event. Consume
 	// Frames instead so multi-hour runs do not retain a second transcript.
+	t.requestID = uuid.NewString()
 	ack := make(chan error, 1)
 	go func() {
 		response, err := t.Prompt(rpc.WithRequestID(ctx, t.requestID), cmd)
@@ -250,9 +265,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	if err != nil {
 		return err
 	}
-	if err = t.reconcileUsage(before, after); err != nil {
-		return err
-	}
+	t.window = &usageWindow{before, after}
 	return routing.ValidateProof(r.Workflow, t.result.Workflows)
 }
 

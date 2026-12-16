@@ -335,6 +335,10 @@ func (p *runtime) connect(ctx context.Context, stdout io.Reader, stdin io.WriteC
 }
 
 func (p *runtime) close(abort bool) error {
+	return p.shutdown(abort, nil)
+}
+
+func (p *runtime) shutdown(abort bool, collect func(rpc.RpcServerFrameVariant) error) error {
 	defer os.RemoveAll(p.scratch)
 	// Bound writes as well as reads. A peer that stops reading can block an
 	// in-progress command even after its own context deadline.
@@ -346,13 +350,20 @@ func (p *runtime) close(abort bool) error {
 		cancel()
 	}
 	err := p.Close()
+	var storageErr, usageErr error
 	for frame := range p.Frames() {
 		if notice, ok := frame.Value.(rpc.NoticeEvent); ok && persistenceError(notice) {
-			err = errors.Join(err, errSessionPersistence)
+			storageErr = errSessionPersistence
+		}
+		if collect != nil {
+			// Still collect later valid measurements after a malformed one.
+			if e := collect(frame.Value); e != nil && usageErr == nil {
+				usageErr = e
+			}
 		}
 	}
 	<-p.done
-	return errors.Join(err, p.waitErr)
+	return errors.Join(err, storageErr, usageErr, p.waitErr)
 }
 
 func persistenceError(notice rpc.NoticeEvent) bool {

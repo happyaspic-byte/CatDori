@@ -56,10 +56,15 @@ func serveReceiptRPC(dir string) error {
 		return os.WriteFile(filepath.Join(dir, file), nil, 0600)
 	}
 	done := 0
+	scenario := os.Getenv("TEST_HUB_RPC_SCENARIO")
+	var late frame
 	for {
 		var req frame
 		if err := recv(&req); err != nil {
 			if errors.Is(err, io.EOF) {
+				if late != nil {
+					return send(late)
+				}
 				return nil
 			}
 			return err
@@ -71,7 +76,7 @@ func serveReceiptRPC(dir string) error {
 		case "set_cache_warming":
 			data["mode"] = "off"
 		case "get_state":
-			if done > 0 && os.Getenv("TEST_HUB_RPC_SCENARIO") == "hold" {
+			if done > 0 && scenario == "hold" {
 				if err := mark("settled"); err != nil {
 					return err
 				}
@@ -122,7 +127,7 @@ func serveReceiptRPC(dir string) error {
 			continue
 		}
 		done = 1
-		if os.Getenv("TEST_HUB_RPC_SCENARIO") == "meter" {
+		if scenario == "meter" || scenario == "late" {
 			done = 2
 		}
 		for n := range done {
@@ -130,7 +135,15 @@ func serveReceiptRPC(dir string) error {
 				"usage": frame{"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2,
 					"cost": frame{"input": 0.125, "output": 0.125, "cacheRead": 0, "cacheWrite": 0, "total": 0.25}},
 				"stopReason": "stop", "timestamp": n + 1}
-			if err := send(frame{"type": "message_end", "message": msg}); err != nil {
+			event := frame{"type": "message_end", "message": msg}
+			if scenario == "late" && n == 1 {
+				// Both messages appear in the session statistics above.
+				// Hold the second event until the worker closes stdin.
+				msg["model"] = "other"
+				late = event
+				continue
+			}
+			if err := send(event); err != nil {
 				return err
 			}
 		}
@@ -308,5 +321,38 @@ func TestInterruptedMeterProcess(t *testing.T) {
 	t.Logf("worker=4 tokens/$0.50, hub=%d tokens/$%.2f, admitted=%d", v.Sessions[0].Tokens, v.Tasks[0].Cost, len(runs))
 	if len(runs) != 0 || v.Tasks[0].Status != Failed || v.Tasks[0].Cost != 0.50 || v.Sessions[0].Tokens != 4 {
 		t.Fatal("expected the terminal spend to count exactly once and exhaust the budget")
+	}
+}
+
+func TestLateMeterProcess(t *testing.T) {
+	h, ctx, _ := receiptProcess(t, "late")
+	p := h.project(t)
+	check(t, h.change(t, "PATCH", "settings", "", "", map[string]any{"daily_budget": 0.50}))
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Review the report", Model: "local/fixture", EstimateUSD: 0.50})
+	r := h.take(t)[0]
+	waitForReceipt(t, ctx, h, r)
+	snap, err := worker.Poll(ctx, r.Target, r.ID, 0)
+	check(t, err)
+	if snap.State != worker.Succeeded || snap.Result.Usage.Total != 4 || snap.Result.Usage.CostUSD != 0.50 ||
+		len(snap.Result.Unstreamed) != 1 || snap.Result.Unstreamed[0].Model != "local/other" {
+		t.Fatalf("overlapping stats and final frame state=%s usage=%+v late=%+v err=%s",
+			snap.State, snap.Result.Usage, snap.Result.Unstreamed, snap.Error)
+	}
+	// A retried poll must not add a third charge.
+	check(t, h.run(ctx, func(q *transaction) error { return q.receipt(r, snap, true) }))
+	v := h.view(t)
+	models := map[string]int64{}
+	for _, item := range v.Usage {
+		if !item.CostKnown || item.Cost != 0.25 || item.AttemptID != r.ID {
+			t.Fatalf("unexpected charge %+v", item)
+		}
+		models[item.Model] += item.Total
+	}
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "One more update", Model: "local/fixture", EstimateUSD: 0.25})
+	runs := h.take(t)
+	t.Logf("worker=%d tokens, hub=%v cost=$%.2f, admitted=%d", snap.Result.Usage.Total, models, v.Tasks[0].Cost, len(runs))
+	if len(v.Usage) != 2 || models["local/fixture"] != 2 || models["local/other"] != 2 ||
+		v.Tasks[0].Status != Completed || v.Tasks[0].Cost != 0.50 || v.Sessions[0].Tokens != 4 || len(runs) != 0 {
+		t.Fatal("expected each model to count once and exhaust the budget")
 	}
 }

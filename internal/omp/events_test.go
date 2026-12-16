@@ -102,6 +102,14 @@ func TestUsageWindow(t *testing.T) {
 	if err := tr.addUsage("p/m", "", usage(rpc.Usage{TokensMissing: rpc.Ptr(true)})); err != nil || tr.result.Usage.CostKnown || !tr.result.Usage.TokensMissing {
 		t.Fatalf("missing token handling: %#v %v", tr.result.Usage, err)
 	}
+	partial := usage(rpc.Usage{Input: 2, Output: 1, CacheRead: 3, CacheWrite: 2, Cost: rpc.UsageCost{Total: 0.1}})
+	var aggregate Usage
+	if err := aggregate.Add(partial); err != nil || aggregate.Total != 8 || !aggregate.TokensMissing || aggregate.CostKnown {
+		t.Fatal("expected partial tokens to be retained with unknown cost")
+	}
+	if err := aggregate.Add(usage(rpc.Usage{Input: math.MaxInt64, Output: 1})); err == nil || aggregate.Total != 8 {
+		t.Fatal("accepted overflowing usage without a total")
+	}
 	if usage(rpc.Usage{Input: 1, TotalTokens: 1}).CostKnown {
 		t.Fatal("zero price treated as free")
 	}
@@ -138,5 +146,102 @@ func TestPromptCompletion(t *testing.T) {
 	notice := rpc.NoticeEvent{Source: rpc.Ptr("session-persistence"), Level: "error", Message: "private diagnostic"}
 	if err := tr.receive(notice); !errors.Is(err, errSessionPersistence) || strings.Contains(err.Error(), "private") {
 		t.Fatalf("persistence diagnostic: %v", err)
+	}
+}
+
+// Live and pending frames share a per-agent identity. Late content cannot
+// change the transcript, dialogs, or evidence for a requested workflow.
+func TestCollectUsageOnShutdown(t *testing.T) {
+	tr, events := collectingTurn()
+	m := rpc.AssistantMessage{Provider: "p", Model: "m", Usage: rpc.Usage{
+		Input: 10, Output: 5, TotalTokens: 15, Cost: rpc.UsageCost{Total: 0.01},
+	}}
+	first := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: m}, MessageID: rpc.Ptr("same")}
+	tr.requestID = ""
+	if err := tr.collectUsage(first); err != nil || len(*events) != 0 || tr.result.Usage.Total != 0 {
+		t.Fatal("charged an event before the prompt")
+	}
+	tr.requestID = "request"
+	if err := tr.receive(first); err != nil {
+		t.Fatal(err)
+	}
+	tr.emit = nil
+	child := rpc.SubagentEvent{Payload: rpc.SubagentEventPayload{ID: "sub", Event: rpc.RpcAgentEvent{Value: first}}}
+	m.Content = []rpc.AssistantContent{{Value: rpc.TextContent{Text: "ignored"}}}
+	late := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: m}, MessageID: rpc.Ptr("late")}
+	anonymous := rpc.MessageEndEvent{Message: late.Message}
+	notify := func(body string) rpc.ExtensionUiRequest {
+		return rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{Message: body}}
+	}
+	const compact = `{"key":"usage","value":{"model":"p/compact","usage":{"input":2,"output":1,"totalTokens":3,"cost":{"total":0.005}}}}`
+	for _, frame := range []rpc.RpcServerFrameVariant{
+		first, child, child, late, late, anonymous, anonymous, notify("catdori:other:" + compact), notify(tr.prefix + compact),
+		notify(tr.prefix + `{"key":"super","value":true}`), rpc.ToolExecutionEndEvent{},
+		rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: rpc.CustomMessage{CustomType: "workflow-notice"}}},
+		rpc.ExtensionUiRequest{Value: rpc.ConfirmUiRequest{}},
+	} {
+		if err := tr.collectUsage(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*events) != 1 || len(tr.dialogs) != 0 || tr.result.Text != "" || len(tr.result.Workflows) != 0 {
+		t.Fatalf("accepted non-metering input during shutdown %#v", tr.result)
+	}
+	u, tail := tr.result.Usage, tr.result.Unstreamed
+	if u.Total != 78 || math.Abs(u.CostUSD-0.055) > 1e-12 || !u.CostKnown || len(tail) != 5 ||
+		tail[0].Model != "p/m" || tail[4].Model != "p/compact" || tail[4].Usage.Total != 3 {
+		t.Fatalf("incorrect pending usage %#v", tr.result)
+	}
+}
+
+func TestCollectUsageAfterJournalError(t *testing.T) {
+	tr, _ := collectingTurn()
+	unavailable := errors.New("journal stopped")
+	tr.emit = func(e Event) error {
+		e.Usage.Total = 999
+		return unavailable
+	}
+	known := Usage{Input: 1, Total: 1, CostUSD: 0.25, CostKnown: true}
+	if err := tr.addUsage("p/m", "", known); !errors.Is(err, unavailable) {
+		t.Fatalf("lost callback error %v", err)
+	}
+	tr.emit = nil
+	if err := tr.collectUsage(rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{
+		Message: tr.prefix + `{"key":"usage","value":{"model":"p/bad","usage":{"input":-1}}}`,
+	}}); err == nil {
+		t.Fatal("accepted invalid late usage")
+	}
+	unpriced := rpc.AssistantMessage{Provider: "p", Model: "unknown", Usage: rpc.Usage{TokensMissing: rpc.Ptr(true)}}
+	if err := tr.collectUsage(rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: unpriced}}); err != nil {
+		t.Fatal(err)
+	}
+	// The session window covers the failed event and one additional token.
+	before := rpc.SessionStats{SessionID: "s"}
+	after := rpc.SessionStats{SessionID: "s", Tokens: rpc.TokenUsage{Input: 2, Total: 2}, Cost: 0.50}
+	if err := tr.reconcileUsage(before, after); err != nil {
+		t.Fatal(err)
+	}
+	u, tail := tr.result.Usage, tr.result.Unstreamed
+	if u.Total != 2 || u.CostUSD != 0.50 || u.CostKnown || !u.TokensMissing || len(tail) != 3 ||
+		tail[0].Usage != known || tail[1].Model != "p/unknown" || tail[2].Usage != known {
+		t.Fatalf("invalid receipt after journal error %#v", tr.result)
+	}
+}
+
+func TestPendingUsageBound(t *testing.T) {
+	tr, _ := collectingTurn()
+	tr.emit = nil
+	u := Usage{Total: 1, CostUSD: 0.25, CostKnown: true}
+	if err := tr.addUsage(strings.Repeat("m", 513), "", u); err != nil {
+		t.Fatal(err)
+	}
+	for range 300 {
+		if err := tr.addUsage("p/m", "", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(tr.result.Unstreamed) != 256 || tr.result.Unstreamed[0].Model != "p/m" ||
+		tr.result.Usage.Total != 301 || tr.result.Usage.CostUSD != 75.25 {
+		t.Fatal("receipt bound affected usage totals")
 	}
 }

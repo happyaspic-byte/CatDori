@@ -134,20 +134,10 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 			}
 		}
 	case rpc.AssistantMessage:
-		if id := value(f.MessageID); id != "" {
-			if t.messages == nil {
-				t.messages = make(map[messageKey]struct{})
-			}
-			key := messageKey{agent, id}
-			if _, exists := t.messages[key]; exists {
-				return nil
-			}
-			t.messages[key] = struct{}{}
-		}
-		model := m.Provider + "/" + m.Model
-		if err := t.addUsage(model, agent, usage(m.Usage)); err != nil {
+		if fresh, err := t.meterMessage(f, agent); !fresh || err != nil {
 			return err
 		}
+		model := m.Provider + "/" + m.Model
 		var visible strings.Builder
 		for _, b := range m.Content {
 			if c, ok := b.Value.(rpc.TextContent); ok {
@@ -163,6 +153,49 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 		}
 	}
 	return nil
+}
+
+// The shutdown path only accounts for measurements. It never projects
+// text, responds to a dialog, or accepts a late workflow or tool event.
+func (t *turn) collectUsage(frame rpc.RpcServerFrameVariant) error {
+	if t.requestID == "" {
+		return nil // Startup failed before CatDori submitted this turn.
+	}
+	switch f := frame.(type) {
+	case rpc.MessageEndEvent:
+		_, err := t.meterMessage(f, "")
+		return err
+	case rpc.SubagentEvent:
+		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
+			_, err := t.meterMessage(m, f.Payload.ID)
+			return err
+		}
+	case rpc.ExtensionUiRequest:
+		if n, ok := f.Value.(rpc.NotifyUiRequest); ok {
+			if o := t.observe(n.Message); o.Key == "usage" {
+				return t.observedUsage(o)
+			}
+		}
+	}
+	return nil
+}
+
+func (t *turn) meterMessage(f rpc.MessageEndEvent, agent string) (bool, error) {
+	m, ok := f.Message.Value.(rpc.AssistantMessage)
+	if !ok {
+		return false, nil
+	}
+	if id := value(f.MessageID); id != "" {
+		if t.messages == nil {
+			t.messages = make(map[messageKey]struct{})
+		}
+		key := messageKey{agent, id}
+		if _, exists := t.messages[key]; exists {
+			return false, nil
+		}
+		t.messages[key] = struct{}{}
+	}
+	return true, t.addUsage(m.Provider+"/"+m.Model, agent, usage(m.Usage))
 }
 
 func (t *turn) proof(name string) error {
@@ -184,12 +217,35 @@ func (t *turn) addUsage(model, agent string, delta Usage) error {
 	if err := t.result.Usage.Add(delta); err != nil {
 		return err
 	}
-	return t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &delta})
+	var err error
+	if t.emit != nil {
+		record := delta
+		err = t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &record})
+		if err == nil {
+			return nil
+		}
+	}
+	// Keep the terminal receipt bounded. If attribution is incomplete,
+	// the hub can still reconcile the full aggregate against its journal.
+	if len(t.result.Unstreamed) < 256 && len(model) <= 512 {
+		t.result.Unstreamed = append(t.result.Unstreamed, ModelUsage{Model: model, Usage: delta})
+	}
+	return err
 }
 
 // Add accumulates one attempt in stream order. The worker and hub use
 // identical arithmetic to reconcile an interrupted final event.
 func (u *Usage) Add(delta Usage) error {
+	// Apply the same fallback on both sides of the journal. If a provider
+	// omitted a total, retain its components and the uncertainty flag.
+	if delta.Total == 0 {
+		for _, n := range []int64{delta.Input, delta.Output, delta.CacheRead, delta.CacheWrite} {
+			if n < 0 || n > math.MaxInt64-delta.Total {
+				return errors.New("invalid OMP token usage")
+			}
+			delta.Total += n
+		}
+	}
 	for _, pair := range [][2]int64{
 		{u.Input, delta.Input}, {u.Output, delta.Output}, {u.CacheRead, delta.CacheRead},
 		{u.CacheWrite, delta.CacheWrite}, {u.Total, delta.Total}, {u.Reasoning, delta.Reasoning},
