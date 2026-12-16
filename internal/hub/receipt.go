@@ -143,6 +143,16 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		return errors.New("invalid worker cursor")
 	}
 	r.State = snap.State
+	if !snap.Heartbeat.IsZero() {
+		r.Heartbeat = snap.Heartbeat
+	}
+	if snap.Progress.After(r.LastProgress) {
+		r.LastProgress = snap.Progress
+		r.NudgeStage = 0
+	}
+	if snap.Stage != "" {
+		r.Stage = snap.Stage
+	}
 	if !snap.Terminal() || snap.More {
 		if r.Cursor != prev {
 			a.Progress = min(90, 10+int(r.Cursor))
@@ -209,7 +219,12 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		}
 	}
 	// Save a minimal receipt, not another copy of the request or transcript.
-	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, SHA: r.Job.SHA}
+	r.Finished, r.SHA, r.Test = q.now, snap.SHA, snap.Test
+	if snap.Result.State.Model != "" {
+		r.ObservedModel = snap.Result.State.Model
+	}
+	r.Target = worker.Target{}
+	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, Session: r.Job.Session, Role: r.Job.Role, Workflow: r.Job.Workflow}
 	r.Error = short(redact.Text(snap.Error), 2048)
 	q.put("receipt", r.ID, t.ID, r)
 	interrupted := t.Status == Paused || terminal(t.Status)
@@ -236,6 +251,8 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		proofErr = q.verify(&t, &a, p, snap)
 	}
 	if proofErr != nil {
+		r.Error = "verification: " + short(redact.Text(proofErr.Error()), 2048)
+		q.put("receipt", r.ID, t.ID, r)
 		if interrupted {
 			a.Status = t.Status
 			q.saveAgent(&a)
@@ -284,10 +301,6 @@ func (q *transaction) progress(t *Task) {
 func (q *transaction) watch(t *Task, r *attempt, snap worker.Snapshot) {
 	if terminal(t.Status) || t.Status == Paused {
 		return
-	}
-	if snap.Progress.After(r.LastProgress) {
-		r.LastProgress = snap.Progress
-		r.NudgeStage = 0
 	}
 	watch := routing.Watch{Started: r.Started, Heartbeat: snap.Heartbeat, Progress: r.LastProgress, Stage: r.NudgeStage, Waiting: t.Status == Waiting || snap.Stage == "approval", LongRunning: snap.Stage != "omp"}
 	switch routing.Evaluate(q.now, watch) {
@@ -359,6 +372,9 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 		return
 	}
 	if v.State != nil {
+		if v.State.Model != "" {
+			r.ObservedModel = v.State.Model
+		}
 		q.state(a.SessionID, *v.State)
 	}
 	if v.Usage != nil {

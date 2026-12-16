@@ -139,6 +139,9 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 				task := must[Task](q, "task", key)
 				task.Prompt = redact.Text(task.Prompt)
 				out = task
+			case "tasks/attempts":
+				must[Task](q, "task", key)
+				out = q.attempts(key)
 			case "tasks/evidence":
 				must[Task](q, "task", key)
 				e, _ := get[evidence](q, "evidence", key)
