@@ -21,7 +21,7 @@ VERIFIED names the checks that passed, and DONE means integrated.
 | 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
 | 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
 | 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
-| 14 · release | REVIEW | Independent reviews led to corrective commits. [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) merged at 03fd07c. Recheck the slow-start correction at its exact SHA. The [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) tracks the final approvals, merge and platform checks |
+| 14 · release | REVIEW | Independent reviews led to corrective commits. [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) and [PR #2](https://github.com/happyaspic-byte/CatDori/pull/2) merged. Recheck provider isolation, session persistence and cancellation accounting on the exact head. The [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) tracks the final approvals, merge and platform checks |
 
 The development runs above apply to individual working snapshots. They do not
 certify a release or a specific final SHA. Live paid model calls, real bot
@@ -132,3 +132,16 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   a storage notice or if an uncertain write raced a pause. The focused
   receipt and retry checks passed. Require independent review, a fresh
   full run on the exact head and a separate run on the next merge.
+
+## Cancellation accounting
+
+- BLOCKED · [PR #3](https://github.com/happyaspic-byte/CatDori/pull/3) at
+  `e008e59` passed its [CI checks](https://github.com/happyaspic-byte/CatDori/actions/runs/49814738049).
+  Independent review found that a reply already saved by OMP could be missing
+  from the final usage after cancellation. The earlier head was withheld.
+- VERIFIED · `c722cd6` preserves 30 fixture tokens for two calls even when
+  only 15 reached the callback. The hub attributed two delayed model charges
+  once each, rejected a duplicate receipt and held the next task on budget.
+  See [reproduction and scope](docs/testing/results.ko.md#취소-직전의-사용량).
+- REVIEW · Bind new reviews, build and full tests to the updated head.
+  Repeat on the integrated default branch before publishing.

@@ -56,3 +56,9 @@
 15. Make provider isolation explicit in tests. OMP can select models without
     a configured profile using host metadata or a local server. Keep those
     sources available to real workers and exclude them from test fixtures.
+16. Drain measured usage before reconciling OMP session statistics. The SDK
+    can deliver an already saved reply after a callback returns an error.
+    Never call that callback again. Retain the original per-agent message
+    identities during shutdown. The hub restores model detail only when
+    journaled and pending charges sum to the worker's terminal totals.
+    This covers a lost journal acknowledgement and keeps replay idempotent.

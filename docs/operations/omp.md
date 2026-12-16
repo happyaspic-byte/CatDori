@@ -186,6 +186,14 @@ catdori usage
   gateway model. These can incur charges beyond session statistics. The OMP
   cost limit stops subsequent calls once the session cap is reached. A single
   request can exceed the remaining budget. Reconcile charges with the provider.
+- On cancellation, the worker still collects usage reported during OMP
+  shutdown. Late answers, tool events and workflow notices are ignored.
+  The hub compares its journal with the final total before adding missing
+  charges. A receipt carries up to 256 pending items with model identifiers
+  of up to 512 bytes each. When those items cannot explain the difference,
+  the hub attributes only the remaining total to the session's final model.
+  In that case model-level attribution may be approximate. A process killed
+  before it reports usage may leave additional charges with the provider.
 - Hub retries count worker attempts. OMP can also retry a turn and its
   provider transport can retry individual requests. In local tests of OMP
   19.7.0's OpenAI-compatible chat transport, a persistent HTTP 429 or 503
@@ -332,6 +340,13 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
   상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
   초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+- 취소 후에도 OMP가 종료 중에 보낸 사용량은 기록한다. 늦게 도착한 답변,
+  도구 이벤트, 워크플로 공지는 반영하지 않는다. 허브는 이미 기록한 사용량과
+  최종 합계를 대조한다. 종료 영수증에는 모델 식별자가 512바이트 이하인
+  미전달 항목을 최대 256개 담는다. 이 항목으로 차액을 설명할 수 없으면
+  남은 차액만 세션의 마지막 모델에 반영하므로 모델별 금액은 근사치일 수
+  있다. 사용량을 보고하기 전에 프로세스가 강제 종료되면 공급자에만
+  추가 비용이 기록될 수 있다.
 - 허브는 워커 실행 단위로 재시도 횟수를 센다. OMP는 턴을, 공급자 전송
   계층은 개별 요청을 추가로 재시도할 수 있다. OMP 19.7.0의 OpenAI 호환
   채팅 전송을 로컬에서 시험했을 때 `retry.enabled`를 `false`로 설정해도

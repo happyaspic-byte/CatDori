@@ -17,7 +17,7 @@ comparisons[4]{project,sha,change}:
   Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
   oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
   omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
-development_checks[23]{scope,result,evidence}:
+development_checks[25]{scope,result,evidence}:
   45b3e64,통과,"빌드, 타입 검사, 웹 단위 16건, go vet, Go 경쟁 상태 검사, 설치와 복구"
   45b3e64,통과,"Chromium 시뮬레이션 19건과 컴파일된 허브 1건, 6종 교차 빌드"
   45b3e64,통과,"실제 OMP와 Superkit, MCP, OpenSSH 단절·복구, 병렬 상담, 승인 중 허브 강제 종료, 세션 재개와 취소"
@@ -41,6 +41,8 @@ development_checks[23]{scope,result,evidence}:
   766164e,재현 및 회귀 통과,루프백 전용 Ubuntu 게스트에 EC2 제조사 정보를 설정했다. 변경 전 모델 256개와 빈 프로필 기동 성공을 재현했다. 변경 후 명시한 2개 모델만 발견하고 빈 프로필 오류와 탐색 서버 요청 0건을 확인했다.
   bc4943f,실제 프로세스와 모의 모델,"카탈로그 확인 후 40.002초 대기하고 작업 종료까지 같은 데몬을 확인했다. OMP와 9router-go를 거쳐 모의 서버 호출 1건, 15토큰, 질문과 답변을 담은 이력 파일을 확인했다."
   c3b2ec3,표적 시험 통과,"세션 저장 실패 및 비정상 종료와 HTTP 503, 일시정지 경합을 모의 시험했다. 자동 재배정과 일반 재개를 차단하고 명시적 재시도만 새 실행 ID로 배정했다."
+  e008e59,추가 수정,실제 OMP 대화 파일에 15토큰짜리 응답이 두 건 있지만 기록 콜백 중 취소한 경우 15토큰만 집계되는 현상을 재현했다.
+  c722cd6,표적 시험 통과,실제 OMP 19.7.0과 모의 공급자에서 취소 시 30토큰과 0.00004달러를 보존했다. 모의 RPC 별도 프로세스로 두 모델과 통계가 겹쳐도 각 2토큰과 0.25달러씩 한 번만 반영하고 일일 한도에서 다음 작업이 보류됨을 확인했다.
 development_measurements:
   platform: "Debian 13 linux/amd64, AMD EPYC 9V74, CPU 할당량 4코어, 메모리 한도 32 GiB"
   sample: 개발 중 측정. 허브 RSS에는 별도 워커와 OMP 프로세스가 포함되지 않는다.
@@ -63,7 +65,7 @@ development_measurements:
     admission: 2.516123
     event: 0.60489
     local_poll: 0.38077
-milestones[33]{sha,change}:
+milestones[35]{sha,change}:
   62df5be96914bb7339676e523c4896bc80ca7aff,"원작 소스와 실행 흐름, 라이선스 및 재사용 범위 조사"
   2053b80d29a00f57b1417564d65b81a69b1742b1,"OMP RPC와 작업 배정, 워커 및 Git 검증"
   37cf80152ee717356071e2024e33c35819c26b04,"SQLite 허브 상태, 메신저, 예산과 복구"
@@ -97,6 +99,8 @@ milestones[33]{sha,change}:
   766164e883e8591ea25bd1fd2ed32ea16fbd01b1,시험용 OMP 프로필을 호스트의 EC2 및 로컬 모델 탐색에서 격리하고 실제 SSH 모델 목록도 대조
   bc4943fbc45aa291a005fa1c51ae7df67a3c93c1,새 OMP 데몬의 기본 유휴 유예를 120초로 조정하고 세션 저장 오류를 일시적 제공자 오류보다 우선 처리
   c3b2ec391105690954f1d8581943cefe55b44fc5,저장 알림을 받기 전 비정상 종료나 일시정지와 겹친 저장 실패에도 자동 재시도와 일반 재개 차단
+  e008e59a66b04116e6b7e6999b76440cd4c45bc1,세션 이력과 프로필 격리 검수. CI 통과 뒤 독립 검수에서 이미 저장된 답변의 사용량이 취소와 겹쳐 누락되는 문제 확인
+  c722cd667da1db7b6e7b4ec1a9d388fac6bfcac8,종료 중 도착한 사용량을 합산하고 세션 통계와 워커 기록이 겹칠 때 모델별 중복 계상 방지
 integration:
   first:
     base: c255107a960e207a5f788b74e8c39869d6c08d01
@@ -118,8 +122,8 @@ integration:
   main_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49806093817"
   release_check_failed: "https://github.com/happyaspic-byte/CatDori/actions/runs/49806377204"
   status: 두 번째 병합 뒤 프로필 격리와 세션 재시도 정책을 보완했다. 최종 병합과 실행 검증은 배포 보고서에 기록한다.
-open_items[1]: 프로필 격리와 세션 보호를 포함한 최신 검수본과 병합본의 검증을 각각 완료하고 배포 파일을 대조한다.
-limitations[5]: "실제 유료 모델 계정, 공급자 청구서와 할당량, 사용자의 9router-go 인스턴스는 검증하지 않았다. 모델 응답은 로컬 서버에서 생성했다.",Discord·Telegram·Slack 실계정과 제품 내부의 GitHub 자동 병합은 모의 서비스로 시험했다. CatDori 개발 PR 자체의 실제 GitHub 작업은 별도다.,실제 OpenSSH는 루프백과 별도 Ubuntu 가상 머신 두 대에서 확인했다. 물리 서버 간 장거리 네트워크와 물리 장애는 검증하지 않았다.,Ubuntu amd64와 arm64에서 systemd 등록과 재부팅 뒤 로그인 전 기동을 확인했다. 주간 타이머의 설치를 확인했으며 일주일의 경과는 관찰하지 않았다.,코드 서명과 macOS 공증은 제공하지 않는다. 워커는 신뢰하는 프로젝트 및 운영 계정으로 분리해야 한다.
+open_items[1]: "프로필 격리와 세션 보호, 취소 시 사용량 수정을 포함한 최신 검수본과 병합본을 각각 검증하고 배포 파일을 대조한다."
+limitations[6]: "실제 유료 모델 계정, 공급자 청구서와 할당량, 사용자의 9router-go 인스턴스는 검증하지 않았다. 모델 응답은 로컬 서버에서 생성했다.",Discord·Telegram·Slack 실계정과 제품 내부의 GitHub 자동 병합은 모의 서비스로 시험했다. CatDori 개발 PR 자체의 실제 GitHub 작업은 별도다.,실제 OpenSSH는 루프백과 별도 Ubuntu 가상 머신 두 대에서 확인했다. 물리 서버 간 장거리 네트워크와 물리 장애는 검증하지 않았다.,Ubuntu amd64와 arm64에서 systemd 등록과 재부팅 뒤 로그인 전 기동을 확인했다. 주간 타이머의 설치를 확인했으며 일주일의 경과는 관찰하지 않았다.,코드 서명과 macOS 공증은 제공하지 않는다. 워커는 신뢰하는 프로젝트 및 운영 계정으로 분리해야 한다.,공급자가 보고하기 전 프로세스가 종료되면 사용량이 누락될 수 있다. 종료 영수증의 모델별 측정과 워커 기록이 일치하지 않으면 남은 차액은 세션의 마지막 모델에 합산한다.
 install[6]: Ubuntu 일반 사용자로 릴리스의 install.sh와 SHA256SUMS 및 CPU에 맞는 바이너리를 같은 디렉터리에 받는다.,"awk '$2 == \"install.sh\" {print $1 \"  install.sh\"}' SHA256SUMS | sha256sum --check --strict -","bash ./install.sh --from-dir \"$PWD\"","export PATH=\"$HOME/.local/bin:$PATH\"",omp --version,기존 프로필이 없으면 omp에서 공급자 로그인 또는 로컬 모델을 설정한다.
 run[5]: catdori setup,catdori start,catdori health,catdori doctor,catdori dashboard
 next[4]: 장기 이력 보관과 쿼리 비용 개선,새 OMP와 Superkit 조합별 호환 시험 확대,실제 운영 계정 연동과 가용성 측정,격리된 워커 및 서명된 배포 출처 검증 강화

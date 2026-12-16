@@ -27,7 +27,9 @@
 - Isolated OMP test profiles from EC2 and local provider discovery.
 - A rejected worker request cannot run again if a delayed copy arrives.
   An unconfirmed control produces a warning. Terminal usage receipts recover
-  metering gaps without charging the same interval twice.
+  metering gaps without charging the same interval twice. Pending replies
+  at cancellation count toward model usage and the next budget decision.
+  Late text, approvals and workflow notices cannot change the closed turn.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

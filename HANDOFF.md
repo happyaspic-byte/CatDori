@@ -114,3 +114,13 @@ check the daemon identity, the saved native conversation, the provider
 request count and measured usage. Recheck the failure path with a storage
 notice or abnormal exit after a transient provider error, including a
 concurrent pause. Ordinary resume must be blocked for uncertain history.
+
+## Cancellation and usage
+
+The first review of PR #3 at `e008e59` found a lost final measurement.
+Use [the cancellation check](docs/testing/e2e.md#check-late-usage) from
+`c722cd6` onward. A turn may be canceled after OMP saved a reply. Preserve
+reported costs without projecting late content. Reconcile session statistics
+after reading the remaining frames. Verify that two models each contribute a
+single charge and the same terminal receipt cannot consume more budget.
+Use the final release record for approvals and tests after this checkpoint.

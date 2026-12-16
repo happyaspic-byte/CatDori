@@ -69,6 +69,23 @@ exit without a notice and a failure that races a pause. Require explicit
 retry after an uncertain shutdown. A provider failure alone still supports a
 configured fallback.
 
+### Check late usage
+
+```sh
+CATDORI_OMP_TEST=1 go test -mod=readonly -race -count=1 -v \
+  -run '^TestRealOMPLateUsage$' ./internal/omp
+go test -mod=readonly -race -count=1 -v \
+  -run '^Test(UsageWindow|CollectUsage.*|PendingUsageBound|UsageReceiptAlreadyJournaled|LateMeterProcess|CandidateIncompleteUsageAfterCancellation|InterruptedMeterProcess)$' \
+  ./internal/omp ./internal/hub
+```
+
+The real OMP test holds a tool completion callback until the native session
+contains the second response from a local provider fixture. Cancellation must
+return 30 tokens even though only 15 reached the callback. The Linux process
+test uses a scripted peer. Its statistics include both messages before the
+second model's usage arrives at EOF. Expect two 2-token rows, a total of
+$0.50 after replay, and no additional work admitted under a $0.50 daily limit.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -149,6 +166,12 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 각각 모의 모델 두 개로 한정되는지, 빈 프로필이 모의 탐색 서버에 접속하지 않고
 시작을 거부하는지 확인합니다. 종료 시 저장 실패가 일시적인 공급자 오류와
 겹치면 사용량을 보존하고 대체 모델 재호출을 막아야 합니다.
+
+[취소 직전 사용량 검사](#check-late-usage)에서는 실제 OMP가 답변을 저장한 뒤
+기록 콜백을 중단합니다. 콜백이 받은 15토큰과 종료 중의 15토큰을 합산합니다.
+모의 워커 검사에서는 세션 통계에 이미 포함된 두 번째 모델의 응답을 늦게
+전달합니다. 두 모델의 기록이 각각 한 건이어야 하며 결과를 다시 전송해도
+사용량과 예산 계산이 유지돼야 합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와
