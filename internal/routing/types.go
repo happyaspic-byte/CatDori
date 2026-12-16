@@ -13,6 +13,7 @@ type Role struct {
 }
 
 type Input struct {
+	RequireReview       bool            `json:"-"` // Operator policy requires review for a writable Git worktree.
 	Prompt              string          `json:"prompt"`
 	Kind                string          `json:"kind,omitempty"`
 	Model               string          `json:"model,omitempty"`

@@ -111,15 +111,40 @@ func (q *transaction) plan(t *Task) error {
 	if !limited {
 		left = 0
 	}
-	var tools []string
-	hasKit := false
-	for _, w := range all[node](q, "worker") {
-		if w.Status == "online" && w.Error == "" && projectDir(p, w) != "" && (len(w.Projects) == 0 || slices.Contains(w.Projects, p.ID)) {
-			tools = append(tools, w.Caps.Tools...)
-			hasKit = hasKit || w.Caps.Superkit
+	request := routing.Input{Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles,
+		Superkit: s.Superkit, SuperkitUnavailable: true, RequireReview: p.Worktree, Agents: t.AgentCount,
+		DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD}
+	d := routing.Plan(request)
+	// Establish the principal and pinned review models before automatically
+	// enabling a worker-specific workflow. An explicit workflow is never
+	// replaced when a dependency is unavailable.
+	if d.Error == "" && d.Heavy && d.Workflow == "" && t.Workflow != "none" {
+		for _, n := range all[node](q, "worker") {
+			if n.Status != "online" || n.Error != "" || n.OMPVersion == "" || projectDir(p, n) == "" {
+				continue
+			}
+			writer, eligible := false, true
+			for _, step := range d.Steps {
+				writer = writer || !step.ReadOnly
+				if writer && !offersModel(n, step.Model) {
+					eligible = false
+					break
+				}
+			}
+			if !writer || !eligible {
+				continue
+			}
+			if n.Caps.Superkit {
+				request.SuperkitUnavailable = false
+			}
+			if slices.Contains(n.Caps.Tools, "task") {
+				request.Tools = []string{"task"}
+			}
+		}
+		if !request.SuperkitUnavailable || len(request.Tools) > 0 {
+			d = routing.Plan(request)
 		}
 	}
-	d := routing.Plan(routing.Input{Tools: tools, SuperkitUnavailable: !hasKit, Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles, Superkit: s.Superkit, Agents: t.AgentCount, DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD})
 	if d.Error != "" {
 		return invalid(d.Error)
 	}
@@ -136,23 +161,13 @@ func (q *transaction) plan(t *Task) error {
 	// Worktree publication always passes an independent review. Auxiliary steps
 	// never receive Git credentials through the review protocol.
 	writer := false
-	reviewed := false
 	for _, step := range d.Steps {
 		mode := "run"
 		if writer && p.Worktree {
 			mode = "review"
-			if step.Role == "reviewer" {
-				reviewed = true
-			}
 		}
-		if !step.ReadOnly {
-			writer = true
-		}
+		writer = writer || !step.ReadOnly
 		q.step(t, step, mode)
-	}
-	if writer && p.Worktree && !reviewed {
-		role := s.Roles["reviewer"]
-		q.step(t, routing.Step{Stage: d.Steps[len(d.Steps)-1].Stage + 1, Role: "reviewer", ReadOnly: true, Model: role.Model, Thinking: role.Thinking, Failover: role.Failover}, "review")
 	}
 	q.log("info", "route", t.ID, d.Reason)
 	return q.err
@@ -323,7 +338,14 @@ func (q *transaction) editTask(t *Task, in Input) error {
 				if a.Status == Completed || a.SessionID == "" {
 					continue
 				}
-				if err := q.changeModel(a.SessionID, in.Model, in.Thinking); err != nil {
+				model, thinking := a.Model, a.Thinking
+				if t.Model != in.Model {
+					model = in.Model
+				}
+				if t.Thinking != in.Thinking {
+					thinking = in.Thinking
+				}
+				if err := q.changeModel(a.SessionID, model, thinking); err != nil {
 					return err
 				}
 			}
@@ -349,6 +371,9 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 		return err
 	}
 	s := must[Session](q, "session", sid)
+	if s.Model != model {
+		s.Limit, s.ResetsAt = "", 0
+	}
 	s.Model = model
 	s.Thinking = thinking
 	s.UpdatedAt = stamp(q.now)
@@ -358,6 +383,7 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 			continue
 		}
 		a.Model = model
+		a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == model })
 		a.Thinking = thinking
 		q.saveAgent(&a)
 		if a.AttemptID != "" {

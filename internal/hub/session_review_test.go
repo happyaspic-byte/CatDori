@@ -25,13 +25,13 @@ func TestQAResumeExistingChatRetry(t *testing.T) {
 	h.finish(t, first, omp.Event{Kind: "assistant", Text: "I will remember."})
 	check(t, h.change(t, "POST", "sessions", first.Job.Session, "message", map[string]string{"text": "Which word was it?"}))
 	follow := h.take(t)[0]
-	if first.WorkerID != follow.WorkerID {
+	if first.WorkerID != follow.WorkerID || !follow.Job.RequireHistory || first.Job.RequireHistory {
 		t.Fatalf("follow not on original host")
 	}
 	h.job(t, "run", worker.Snapshot{State: worker.Failed, Error: "OMP http_503: Provider request failed", Result: omp.Result{Retryable: true, Code: "http_503"}})
 	now = now.Add(15 * time.Second)
 	retry := h.take(t)[0]
-	if first.WorkerID != retry.WorkerID {
+	if first.WorkerID != retry.WorkerID || !retry.Job.RequireHistory {
 		t.Fatalf("previous turn on %s, retry of same conversation on %s with no stored context and no prior messages in request: %q", first.WorkerID, retry.WorkerID, retry.Job.Prompt)
 	}
 }

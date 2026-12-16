@@ -212,6 +212,8 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	a.AttemptID = ""
 	a.Result = short(redact.Text(snap.Result.Text), 64000)
+	// OMP persists native messages for metered turns, even for a provider
+	// refusal with missing token counts. Pin their history on subsequent runs.
 	a.HasHistory = a.HasHistory || r.Measured || a.Result != "" || a.Prompt != ""
 	for _, name := range snap.Result.Workflows {
 		if !slices.Contains(a.Evidence, name) {
@@ -228,6 +230,12 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	r.Error = short(redact.Text(snap.Error), 2048)
 	q.put("receipt", r.ID, t.ID, r)
 	interrupted := t.Status == Paused || terminal(t.Status)
+	// Loss overrides a pause or cancellation. A routine resume must never
+	// replay work whose effects have not been confirmed.
+	if snap.State == worker.Lost {
+		q.failure(&t, &a, snap)
+		return q.err
+	}
 	if interrupted && snap.State != worker.Succeeded {
 		a.Status = t.Status
 		q.saveAgent(&a)
@@ -327,7 +335,7 @@ func (q *transaction) state(sid string, state omp.State) {
 	if state.ContextWindow != 0 || state.ContextPercent != 0 {
 		s.ContextPercent = state.ContextPercent
 	}
-	if state.UsageLimit != "" {
+	if state.Model != "" || state.SessionID != "" || state.UsageLimit != "" {
 		s.Limit = state.UsageLimit
 		s.ResetsAt = state.ResetsAt
 	}
@@ -405,6 +413,7 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 			a.Evidence = append(a.Evidence, v.Workflow)
 		}
 	case "tool_start", "tool_end":
+		a.HasHistory = true
 		q.message(a.SessionID, "tool", v.Kind+" "+v.Tool)
 	case "agent", "notice", "error":
 		q.message(a.SessionID, "system", strings.TrimSpace(v.Agent+" "+v.Text))
@@ -439,12 +448,15 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 	q.log("warn", "failure."+f.Class, t.ID, reason)
 	if snap.State == worker.Lost {
 		reason = "unconfirmed effects after executor loss; inspect before explicit retry"
-	} else if snap.State == worker.Failed && a.Mode == "run" && a.Tries <= t.MaxRetries && (f.Retry || f.Class == "unknown" && snap.Result.Retryable) {
+	} else if snap.State == worker.Failed && (a.Mode == "run" || a.Mode == "review") && a.Tries <= t.MaxRetries && (f.Retry || f.Class == "unknown" && snap.Result.Retryable) {
 		if f.Failover && len(a.Failover) > 0 {
 			a.Model = a.Failover[0]
 			a.Failover = a.Failover[1:]
+			s := must[Session](q, "session", a.SessionID)
+			s.Model, s.Limit, s.ResetsAt = a.Model, "", 0
+			q.put("session", s.ID, s.TaskID, s)
 		}
-		if a.ReadOnly && !a.HasHistory {
+		if a.Mode == "run" && a.ReadOnly && !a.HasHistory {
 			a.WorkerID = ""
 			if t.AgentCount == 1 {
 				t.WorkerID = ""

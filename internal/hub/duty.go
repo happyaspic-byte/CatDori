@@ -300,19 +300,19 @@ type capacity struct {
 
 // Exact model choices must be available where the work will run. OMP owns
 // role aliases and default selectors. A worktree review is pinned to its writer.
-func offersModels(n node, a planStep, steps []planStep) bool {
-	has := func(selector string) bool {
-		if !strings.Contains(selector, "/") || strings.HasPrefix(selector, "@") || len(n.Caps.Models) == 0 && n.Caps.DefaultModel == "" {
-			return true
-		}
-		return selector == n.Caps.DefaultModel || slices.ContainsFunc(n.Caps.Models, func(m omp.Model) bool { return m.Provider+"/"+m.ID == selector })
+func offersModel(n node, selector string) bool {
+	if !strings.Contains(selector, "/") || strings.HasPrefix(selector, "@") || len(n.Caps.Models) == 0 && n.Caps.DefaultModel == "" {
+		return true
 	}
-	if !has(a.Model) {
+	return selector == n.Caps.DefaultModel || slices.ContainsFunc(n.Caps.Models, func(m omp.Model) bool { return m.Provider+"/"+m.ID == selector })
+}
+func offersModels(n node, a planStep, steps []planStep) bool {
+	if !offersModel(n, a.Model) {
 		return false
 	}
 	if !a.ReadOnly && a.Mode == "run" {
 		for _, later := range steps {
-			if later.Stage > a.Stage && later.Status != Completed && (later.Mode == "run" || later.Mode == "review") && !has(later.Model) {
+			if later.Stage > a.Stage && later.Status != Completed && (later.Mode == "run" || later.Mode == "review") && !offersModel(n, later.Model) {
 				return false
 			}
 		}
@@ -392,7 +392,9 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				return
 			}
 			isOMP := a.Mode == "run" || a.Mode == "review"
-			if limited && isOMP && (left < 0.000001 || left < t.EstimateUSD) {
+			// Tolerate subtraction noise well below one microdollar. The actual
+			// reservation below is always clamped to the remaining balance.
+			if limited && isOMP && (left < 0.000001 || left+1e-12 < t.EstimateUSD) {
 				if !running {
 					q.hold(&t, "budget limit or active cost reservations")
 				}
@@ -466,6 +468,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []planStep, n node, s Settings, budget float64) {
 	j := worker.Job{ID: id(), TaskID: t.ID, Dir: projectDir(p, n), Session: a.SessionID, Model: a.Model, Thinking: a.Thinking, Role: a.Role, Workflow: a.Workflow, ApprovalMode: s.ApprovalMode, Superkit: routing.NeedsSuperkit(a.Workflow) && slices.Contains(n.Tools, "superkit"), MaxAgents: s.MaxAgents, ReadOnly: a.ReadOnly, TimeoutSec: s.TimeoutSec, Mode: a.Mode, Base: p.Base, Repo: p.Repo, SHA: t.Commit}
 	if a.SessionID != "" {
+		j.RequireHistory = a.HasHistory
 		session := must[Session](q, "session", a.SessionID)
 		if budget > 0 {
 			j.MaxCost = budget + session.Cost

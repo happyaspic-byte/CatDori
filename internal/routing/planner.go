@@ -68,6 +68,8 @@ func Plan(in Input) Decision {
 		// Even an unaffordable task needs a plan. Leave it queued for the
 		// Hub's budget gate rather than silently dropping the task.
 		affordable := in.BudgetUSD / in.EstimateUSD
+		// Decimal USD fractions can make a whole slot one ULP too small.
+		affordable = math.Nextafter(affordable, math.Inf(1))
 		if affordable < float64(maxSteps) {
 			maxSteps = max(1, int(affordable))
 		}
@@ -158,7 +160,7 @@ func Plan(in Input) Decision {
 		effort = "high"
 	}
 	d.Steps = append(d.Steps, step(in, main, stage, readonly, request, effort))
-	if review {
+	if review || in.RequireReview && !readonly {
 		d.Steps = append(d.Steps, step(in, "reviewer", stage+1, true, "", "high"))
 	}
 	d.Reason = fmt.Sprintf("%s · %s · %d agents · %d MiB per slot · %d dependencies", kind, cmp.Or(request, "OMP"), len(d.Steps), d.MemoryMB, in.DependencyCount)
