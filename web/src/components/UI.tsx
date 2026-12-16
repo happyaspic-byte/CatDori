@@ -193,9 +193,9 @@ export function Status({ value }: { value: string }) {
   const status = (value || "unknown").toLowerCase();
   let tone = "neutral";
   if (["running", "active", "info", "open", "review"].includes(status)) tone = "blue";
-  if (["completed", "enabled", "online", "success", "approved", "ready", "available", "merged"].includes(status)) tone = "green";
+  if (["completed", "succeeded", "enabled", "online", "success", "approved", "ready", "available", "merged"].includes(status)) tone = "green";
   if (["queued", "pending", "waiting", "blocked", "warn", "draining"].includes(status)) tone = "amber";
-  if (["failed", "failure", "offline", "error", "rejected"].includes(status)) tone = "red";
+  if (["failed", "lost", "failure", "offline", "error", "rejected"].includes(status)) tone = "red";
   return <span className={"badge " + tone}><span className="dot" />{term(status)}</span>;
 }
 

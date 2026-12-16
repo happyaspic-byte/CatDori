@@ -1,4 +1,5 @@
 import { TaskEvidence } from "./GitHub.tsx";
+import { AttemptHistory } from "./AttemptHistory.tsx";
 import { useState } from "react";
 import {
   ArrowRight, Ban, Bot, ChevronRight, Flag, GitBranch, ListChecks, Network, Pause, Pencil, Play, RotateCcw,
@@ -115,6 +116,7 @@ function TaskDetail({ item }: { item: Task }) {
             <Progress label={term(a.role)} value={a.progress} /><Status value={a.status} />
           </a>)}</div> : <Empty title={t("배정된 에이전트가 없습니다", "No agents assigned")} />}
         </Panel>
+        <AttemptHistory task={item} />
         <DependencyGraph task={item} />
         {item.commit && <TaskEvidence task={item} />}
       </div>

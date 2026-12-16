@@ -493,6 +493,24 @@ a.graph-node:hover { text-decoration: none; border-color: var(--accent); }
 .lesson > div { padding-top: 16px; overflow-wrap: anywhere; }
 .lesson .over-limit { color: var(--red); }
 
+/* Task execution history */
+.attempt { border-top: 1px solid var(--line); font-size: 13px; }
+.attempt > summary { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; gap: 6px 10px; align-items: start; padding: 14px var(--pad); }
+.attempt > summary::-webkit-details-marker { display: none; }
+.attempt > summary:hover { background: var(--hover); }
+.attempt > summary > svg { color: var(--muted); margin-top: 3px; }
+.attempt[open] > summary > svg { transform: rotate(180deg); }
+.attempt > summary .row { gap: 5px 9px; }
+.attempt > summary .tag { white-space: normal; overflow-wrap: anywhere; }
+.attempt-foot { grid-column: 2 / -1; }
+.attempt-foot:empty { display: none; }
+.attempt-foot .inline { flex-wrap: wrap; row-gap: 0; }
+.attempt-foot .passed { color: var(--green); }
+.attempt-foot .failed { color: var(--red); }
+.attempt-note { padding: 12px var(--pad); background: var(--hover); }
+.attempt-note pre { margin-top: 5px; }
+.attempt-history .toolbar .search-box { flex: 1; min-width: min(215px,100%); }
+
 /* Responsive */
 @media (min-width: 1550px) {
   :root { --sidebar: 250px; --pad: 24px; --gap: 23px; }

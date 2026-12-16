@@ -1,6 +1,6 @@
 // Test-only transport fixtures. The application does not import this directory.
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { Lesson, Snapshot, Task, User, Worker } from "../src/types.ts";
+import type { Attempt, Lesson, Snapshot, Task, User, Worker } from "../src/types.ts";
 
 function timestamp(hours = 0) {
   return new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -79,6 +79,26 @@ function makeSnapshot(role: User["role"]): Snapshot {
 
 export async function simulator(page: Page, role: User["role"] = "admin") {
   const state = makeSnapshot(role);
+  const baseAttempt: Attempt = {
+    id: "a1-run", task_id: "t1", agent_id: "a1", session_id: "s1", worker_id: "local",
+    role: "backend", mode: "omp", model: "fixture/example", workflow: "ultrathink", state: "running",
+    stage: "approval", started_at: timestamp(1), heartbeat: timestamp(), last_progress: timestamp(0.1),
+    finished_at: "", error: "", sha: "", attempt_number: 2, cursor: 7, misses: 0,
+  };
+  const test = { sha: "a".repeat(40), passed: false, exit_code: 1, duration_ms: 3500,
+    output_sha256: "b".repeat(64), command_sha256: "c".repeat(64) };
+  const previous = { ...baseAttempt, attempt_number: 1, started_at: timestamp(3), finished_at: timestamp(2), stage: "verify" };
+  const attempts: Attempt[] = [
+    { ...previous, id: "a1-old", state: "failed", error: "Validation failed", test, sha: test.sha },
+    { ...previous, id: "remote", agent_id: "a2", state: "lost", worker_id: "w2", role: "planner",
+      error: "Worker disconnected", misses: 4 },
+    { ...previous, id: "stopped", agent_id: "a3", state: "canceled", error: "Stopped by operator" },
+    { ...previous, id: "passed", agent_id: "a4", state: "succeeded", test: { ...test, passed: true, exit_code: 0 } },
+    { ...baseAttempt, id: "waiting", agent_id: "a5", role: "tester", state: "queued",
+      attempt_number: 1, heartbeat: "", last_progress: "", stage: "" },
+    baseAttempt,
+  ];
+  let attemptReads = 0;
   const lessons: Lesson[] = [{ id: "L1", project_id: "p1", task_id: "t1", agent_id: "a1", role: "backend",
     kind: "development", class: "test", reason: "Missing <script> import", occurrence: 2, created_at: timestamp(1),
     resolved_at: "", resolution: "" }];
@@ -113,6 +133,10 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
       return;
     }
     if (path === "snapshot") return route.fulfill({ json: state });
+    if (path.startsWith("tasks/") && path.endsWith("/attempts")) {
+      attemptReads++;
+      return route.fulfill({ json: attempts.filter(row => row.task_id === path.split("/")[1]) });
+    }
     if (path === "workers/local/samples") return route.fulfill({ json: [4, 3, 2, 1].map(n => ({
       ...state.workers[0], cpu: n * 10, updated_at: timestamp(n),
     })) });
@@ -133,5 +157,5 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
     errors.push("Unhandled route " + path);
     return route.fulfill({ status: 404, json: { error: "Unexpected route" } });
   });
-  return { state, seen, errors, invalidate, sockets };
+  return { state, seen, errors, invalidate, sockets, attempts, attemptReads: () => attemptReads };
 }

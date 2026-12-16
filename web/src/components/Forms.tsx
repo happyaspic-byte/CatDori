@@ -4,7 +4,7 @@ import { CircleAlert, Plus, X } from "lucide-react";
 import { request, resource } from "../api.ts";
 import { useDashboard } from "../context.ts";
 import type { Overlay } from "../context.ts";
-import { changes, dependenciesOf, editable, link, matches } from "../domain.ts";
+import { changes, dependenciesOf, editable, hasRedaction, link, matches } from "../domain.ts";
 import { useAction } from "../live.ts";
 import { useLocale } from "../locale.tsx";
 import { taskKinds, thinkingLevels } from "../types.ts";
@@ -84,7 +84,10 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
   const [idempotency] = useState(() => crypto.randomUUID());
   const [title, setTitle] = useState(task?.title ?? issue?.title ?? "");
   // Never promote an issue body or a repository file into instructions.
-  const [prompt, setPrompt] = useState(task?.prompt ?? "");
+  const masked = !!task && hasRedaction(task.prompt);
+  const [replacePrompt, setReplacePrompt] = useState(false);
+  const keepPrompt = masked && !replacePrompt;
+  const [prompt, setPrompt] = useState(masked ? "" : task?.prompt ?? "");
   const [kind, setKind] = useState(task?.kind ?? "");
   const [model, setModel] = useState(task?.model ?? pre.model ?? "");
   const [thinking, setThinking] = useState(task?.thinking ?? "");
@@ -103,7 +106,9 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
   const stale = task && (!current || !editable.includes(current.status) || current.updated_at !== task.updated_at);
   const save = async () => {
     const common = {
-      prompt: prompt.trim(), title: title.trim(), priority: Number(priority),
+      // A masked snapshot is a display value. Never submit it as a replacement.
+      ...(!keepPrompt && prompt !== task?.prompt ? { prompt: prompt.trim() } : {}),
+      title: title === task?.title ? task.title : title.trim(), priority: Number(priority),
       workflow, model: model.trim(), thinking, dependencies,
     };
     if (task) await request(resource("tasks", task.id), "PATCH", changes(task, started
@@ -121,7 +126,8 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
   const selected = projects.get(projectId);
   return <EditorDialog title={task ? t("작업 수정", "Edit task") : t("작업 생성", "New task")}
     submit={task ? t("변경 저장", "Save changes") : t("대기열에 추가", "Enqueue task")}
-    save={save} disabled={!selected || !prompt.trim() || stale || !!(started && !title.trim()) || dependencies.length > 128}
+    save={save} disabled={!selected || (!keepPrompt && (!prompt.trim() || masked && hasRedaction(prompt))) ||
+      stale || !!(started && !title.trim()) || dependencies.length > 128}
     message={task ? t("작업을 수정했습니다.", "Task updated.") : t("작업을 대기열에 추가했습니다.", "Task queued.")}>
     <div className="form-grid">
       <ProjectPicker value={projectId} set={id => { setProject(id); setDependencies([]); }} disabled={!!task} />
@@ -134,10 +140,17 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
       {issue && <p className="notice wide"><CircleAlert size={16} />
         {t(`외부 이슈 #${issue.number}의 제목입니다. 신뢰할 수 있는 지시만 직접 입력하세요.`,
           `Title from external issue #${issue.number}. Enter only trusted instructions yourself.`)}</p>}
+      {masked && !started && <div className="wide"><CheckField checked={replacePrompt} set={setReplacePrompt}
+        label={t("가려진 작업 지시 전체 교체", "Replace masked instructions")}
+        hint={t("선택하지 않으면 원본을 유지합니다. 교체할 때는 비밀 정보를 제외하고 지시를 새로 작성하세요.",
+          "Leave unchecked to preserve the original. Write new instructions without secrets to replace it.")} /></div>}
       <Field label={t("작업 지시", "Instructions")} wide>
-        <textarea rows={4} required readOnly={started} placeholder={t("목표와 제약 조건, 완료 기준을 입력하세요.", "Describe goals, constraints and acceptance criteria.")}
-          value={prompt} onChange={e => setPrompt(e.target.value)} />
+        <textarea rows={4} required readOnly={started || keepPrompt} placeholder={t("목표와 제약 조건, 완료 기준을 입력하세요.", "Describe goals, constraints and acceptance criteria.")}
+          value={keepPrompt ? task?.prompt : prompt} onChange={e => setPrompt(e.target.value)} />
       </Field>
+      {masked && replacePrompt && hasRedaction(prompt) && <small className="wide" role="alert">
+        {t("가림 표시가 포함된 지시는 저장할 수 없습니다.", "Remove the redaction marker from the replacement.")}
+      </small>}
       {!task && <Field label={t("작업 유형", "Task type")}>
         <select value={kind} onChange={e => setKind(e.target.value)}>
           <option value="">{term("auto")}</option>
@@ -195,7 +208,10 @@ function ProjectEditor({ project }: { project?: Project }) {
   const [path, setPath] = useState(project?.path ?? "");
   const [repo, setRepo] = useState(project?.repo ?? "");
   const [base, setBase] = useState(project?.base ?? "main");
-  const [test, setTest] = useState(project?.test ?? []);
+  const masked = !!project?.test?.some(hasRedaction);
+  const [replaceTest, setReplaceTest] = useState(false);
+  const keepTest = masked && !replaceTest;
+  const [test, setTest] = useState(masked ? [] : project?.test ?? []);
   const [worktree, setWorktree] = useState(project?.worktree ?? true);
   const [autoPR, setAutoPR] = useState(project?.auto_pr ?? false);
   const [autoMerge, setAutoMerge] = useState(project?.auto_merge ?? false);
@@ -205,7 +221,8 @@ function ProjectEditor({ project }: { project?: Project }) {
   const stale = project && JSON.stringify(projects.get(project.id)) !== JSON.stringify(project);
   const save = async () => {
     const body = {
-      name: name.trim(), path: path.trim(), repo: repo.trim(), base: base.trim(), test: worktree ? test : [],
+      name: name.trim(), path: path.trim(), repo: repo.trim(), base: base.trim(),
+      ...(!keepTest ? { test: worktree ? test : [] } : {}),
       paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => value.trim())),
       worktree, auto_pr: worktree && autoPR, auto_merge: worktree && autoPR && autoMerge, required_checks: lines(checks),
     };
@@ -220,7 +237,9 @@ function ProjectEditor({ project }: { project?: Project }) {
   };
   return <EditorDialog title={project ? t("프로젝트 수정", "Edit project") : t("프로젝트 추가", "Add project")}
     submit={project ? t("변경 저장", "Save changes") : t("프로젝트 추가", "Add project")} save={save}
-    disabled={!name.trim() || !path.trim() || stale || (worktree && autoPR && (!test.length || (autoMerge && !checks.trim())))}>
+    disabled={!name.trim() || !path.trim() || stale || (keepTest && !worktree) ||
+      (masked && replaceTest && worktree && test.some(hasRedaction)) ||
+      (worktree && autoPR && ((!keepTest && !test.length) || (autoMerge && !checks.trim())))}>
     <Field label={t("프로젝트 이름", "Project name")}>
       <input data-focus required value={name} onChange={e => setName(e.target.value)} />
     </Field>
@@ -229,15 +248,24 @@ function ProjectEditor({ project }: { project?: Project }) {
     </Field>
     <CheckField label={t("Git worktree로 작업 격리", "Isolate tasks with Git worktrees")}
       hint={t("변경 내용은 자동 커밋됩니다. Git 저장소가 아니면 해제하세요.", "Changes are committed automatically. Disable for non-Git projects.")}
-      checked={worktree} set={setWorktree} />
+      checked={worktree} set={checked => { setWorktree(checked); setReplaceTest(false); }} />
     <div className="form-grid">
       <Field label={t("GitHub 저장소", "GitHub repository")}><input placeholder="owner/repo"
         value={repo} required={autoPR && worktree} onChange={e => setRepo(e.target.value)} /></Field>
       <Field label={t("기본 브랜치", "Base branch")}><input value={base} required={worktree} onChange={e => setBase(e.target.value)} /></Field>
     </div>
-    {worktree && <fieldset className="stack small">
+    {masked && <CheckField label={worktree ? t("가려진 테스트 명령 전체 교체", "Replace masked test command")
+      : t("가려진 테스트 명령 삭제", "Remove masked test command")}
+      checked={replaceTest} set={setReplaceTest} hint={worktree
+        ? t("기본적으로 원본을 유지합니다. 교체 시 비밀 정보를 제외하고 명령과 인수를 다시 입력하세요. 비워 두면 삭제됩니다.",
+          "Keep the original by default. To replace it, enter the full command without secrets. Leaving it empty removes it.")
+        : t("워크트리 격리를 끄려면 테스트 명령 삭제를 확인하세요.", "Confirm removal of the test command to disable worktree isolation.")} />}
+    {worktree && !keepTest && <fieldset className="stack small">
       <legend>{t("테스트 명령", "Test command")}</legend>
       <small>{t("실행 파일과 각 인수를 따로 입력하세요. 셸 문법은 해석되지 않습니다.", "Enter the executable and each argument separately. No shell expansion.")}</small>
+      {masked && test.some(hasRedaction) && <small role="alert">
+        {t("가림 표시가 포함된 명령은 저장할 수 없습니다.", "Remove the redaction marker from the replacement.")}
+      </small>}
       {test.map((arg, i) => <div key={i} className="row">
         <input className="mono" required={i === 0} value={arg} placeholder={i === 0 ? "go" : i === 1 ? "test" : "./..."}
           aria-label={i === 0 ? t("실행 파일", "Executable") : t(`인수 ${i}`, `Argument ${i}`)}

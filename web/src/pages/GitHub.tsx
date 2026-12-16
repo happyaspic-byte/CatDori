@@ -5,22 +5,19 @@ import { useLocale } from "../locale.tsx";
 import { gitURL, latest, link, matches, terminal } from "../domain.ts";
 import { useAction, useList } from "../live.ts";
 import { request, resource } from "../api.ts";
-import type { Issue, Project, Pull, Task } from "../types.ts";
+import type { Issue, Project, Pull, Task, TestReceipt } from "../types.ts";
 import {
-  Back, CopyButton, Empty, ErrorMessage, Field, Meta, NoResults, PageTitle, Paged, Panel,
+  Back, Empty, ErrorMessage, Field, Meta, NoResults, PageTitle, Paged, Panel,
   SearchBox, Spinner, Status,
 } from "../components/UI.tsx";
+import { ReceiptDetails, Sha } from "../components/Receipt.tsx";
 
-type Receipt = { sha: string; passed: boolean; exit_code: number; duration_ms: number; output_sha256: string; command_sha256: string };
 type Evidence = {
   author: string; reviewer: string; test_sha: string; review_sha: string; pushed_sha: string; merged_sha: string;
   pull_id: string;
-  test: null | Receipt; regression?: Receipt; revert?: Receipt; uncertain?: boolean;
+  test: null | TestReceipt; regression?: TestReceipt; revert?: TestReceipt; uncertain?: boolean;
 };
 
-function Sha({ sha }: { sha: string }) {
-  return sha ? <span className="row"><code>{sha}</code><CopyButton value={sha} /></span> : "—";
-}
 export function TaskEvidence({ task }: { task: Task }) {
   const { t } = useLocale();
   const { admin, show, all } = useDashboard();
@@ -59,14 +56,7 @@ export function TaskEvidence({ task }: { task: Task }) {
         [t("테스트 기록", "Test receipt"), e.test],
         [t("병합 후 회귀 테스트", "Post-merge regression"), e.regression],
         [t("로컬 되돌리기 테스트", "Local revert test"), e.revert],
-      ] as const).map(([label, receipt]) => receipt && <details key={label} className="advanced evidence-details">
-        <summary>{label} · {receipt.passed && receipt.exit_code === 0 ? t("통과", "Passed") : t("실패", "Failed")}</summary>
-        <Meta items={[
-          ["SHA", <Sha sha={receipt.sha} />],
-          ["Exit code", receipt.exit_code], [t("소요 시간", "Duration"), receipt.duration_ms + " ms"],
-          ["Output SHA256", <Sha sha={receipt.output_sha256} />], ["Command SHA256", <Sha sha={receipt.command_sha256} />],
-        ]} />
-      </details>)}
+      ] as const).map(([label, receipt]) => receipt && <ReceiptDetails key={label} label={label} receipt={receipt} />)}
       {e.revert && <p className="notice warn">{t("되돌리기는 로컬에만 적용됩니다. 최종 검증 전까지 상위 작업은 실패 상태로 유지됩니다.",
         "The revert is local only. The parent task stays failed until final verification.")}</p>}
       {canRevert && <div className="panel-body"><button type="button" className="btn outline-danger" onClick={() => show({

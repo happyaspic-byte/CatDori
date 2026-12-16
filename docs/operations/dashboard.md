@@ -11,6 +11,14 @@
 5. **작업 생성**에서 직접 검토한 지시를 입력하고 **대기열에 추가**를 누릅니다. 우선순위는 0~100이며 큰 수가 우선입니다. 선행 작업은 같은 프로젝트에서 선택합니다. 모델, 추론 수준, 워크플로를 비워 두면 자동 정책을 사용합니다. 워크트리 쓰기 작업에는 별도 검토 단계가 추가될 수 있습니다.
 6. **작업**이나 **칸반**에서 작업을 엽니다. 상태에 따라 일시 정지, 재개, 취소, 재시도가 제공됩니다. 대기열, 보류, 일시 정지 상태에서 우선순위를 바꿀 수 있습니다. 실행을 시작한 뒤에는 기존 지시와 의존성을 유지합니다. 원격 작업의 중단 결과가 아직 확인되지 않았다면 재개가 보류될 수 있습니다.
 
+### 실행 이력과 지시 수정
+
+**작업** 상세에서 **실행 이력**을 엽니다. 대기 중이거나 실행 중인 시도가 위에 표시되고 이전 시도는 최근 순으로 정렬됩니다. 항목을 펼치면 워커, 역할, 모델, 단계, 최근 하트비트와 진행 시각, 오류, 커밋 SHA를 볼 수 있습니다. 하트비트는 워커가 신호를 보낸 시각이고 최근 진행은 작업 진척이 보고된 시각입니다. 재시도에는 같은 에이전트의 직전 시도에서 보고한 오류가 표시됩니다. 미보고 값은 빈칸이나 대시로 표시됩니다. **결과 미확인** 상태라면 재시도 전에 워커에서 기존 변경이 적용됐는지 확인하세요.
+
+테스트 기록이 있으면 통과 여부, 종료 코드, 소요 시간과 명령·출력의 SHA256 해시를 확인하세요. 워커가 성공을 보고해도 최종 작업은 검토 또는 검증 중일 수 있습니다. 상단 진행 상황과 커밋 검증 근거를 함께 확인합니다. 상세 화면이 열려 있고 탭이 보일 때만 활성 이력을 약 5초 간격으로 조회합니다. 필요하면 이력의 새로고침 버튼으로 다시 조회하세요.
+
+`[redacted]` 표시가 있는 기존 작업 지시와 프로젝트 테스트 명령은 다른 필드를 변경해도 유지됩니다. 교체할 때는 해당 체크박스를 선택한 뒤 민감한 정보 없이 전체 내용을 새로 입력하세요. 실행을 시작한 작업은 지시를 교체할 수 없습니다. 가려진 테스트 명령이 있는 프로젝트에서 워크트리 격리를 해제하려면 명령 삭제를 직접 확인해야 합니다.
+
 ### 운영
 
 - **개요**에서 프로젝트 필터, 작업 추이, 최근 이벤트와 워커 부하를 확인합니다. 검색은 상단 버튼 또는 Ctrl+K / ⌘K를 사용하세요. 모바일에서는 왼쪽 위 메뉴를 엽니다. 표시 언어와 테마만 브라우저 저장소에 남습니다. 인증에는 허브가 발급한 HttpOnly 세션 쿠키를 사용합니다. 공용 장치에서는 사용자 이름 옆의 로그아웃 버튼을 누르세요.
@@ -39,6 +47,14 @@
 4. **Add project** registers an existing directory. An absolute path targets the local hub. To run the same project remotely, explicitly map a relative directory under **Remote worker paths** for each worker. A relative project path is SSH-only. Enable Git worktree isolation for a repository with committed history. Writer tasks commit changes on separate branches. Disabling isolation permits direct changes to the project directory. Enter a trusted test executable and each argument separately. For `go test ./...` enter `go`, `test` and `./...`. Keep auto-merge disabled until you verify permissions and CI requirements.
 5. Select **New task**, enter trusted instructions and **Enqueue task**. Higher numbers have priority on the 0–100 scale. Dependencies must belong to the same project. Leave model, thinking and workflow unset to use automatic routing. A worktree write can add an independent review step.
 6. Open the task in **Tasks** or **Kanban**. Pause, resume, cancel and retry depend on the current state. Queued, blocked and paused tasks support priority changes. Started tasks keep their instructions and dependencies. A pending worker receipt can delay resumption.
+
+### Execution history and masked edits
+
+Open a task and find **Execution history**. Queued and running attempts appear first, followed by the latest results. Expand an attempt for its worker, role, model, stage, recent heartbeat, progress time, error and commit SHA. A heartbeat records a signal from the worker. Last progress records the latest reported change in execution. A retry shows any reported error from the immediately preceding attempt by the same agent. Missing fields appear blank or as dashes. If an attempt is **Lost**, check the worker for changes before you retry.
+
+When available, expand the test receipt for pass or fail, exit code, duration and SHA256 hashes of the command and output. A successful worker report can still be followed by review or verification. Check the task’s **Progress** and **Commit evidence** before relying on a result. Active history refreshes about every five seconds while the detail tab is visible. Use the refresh button in the panel to check again.
+
+Editing other fields preserves existing instructions and project test commands containing `[redacted]`. To replace a masked value, select the corresponding checkbox and enter the complete new content without secrets. Instructions are fixed once execution starts. Disabling worktree isolation requires explicit confirmation to remove a masked test command.
 
 ### Operations
 

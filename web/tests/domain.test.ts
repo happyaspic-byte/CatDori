@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  actionsFor, activity, changes, day, dependenciesOf, divPct, gitURL, hasOMPWorker, link, matches, periodStart,
+  actionsFor, activity, attemptActive, attemptHistory, changes, day, dependenciesOf, divPct, gitURL, hasOMPWorker, hasRedaction, link, matches, periodStart,
   route, scopeByProject, summarize, usageBy, usageSince, workerStats,
 } from "../src/domain.ts";
 import { HubError, resource, validate } from "../src/api.ts";
-import type { Project, Snapshot, Task, Usage, Worker } from "../src/types.ts";
+import type { Attempt, Project, Snapshot, Task, Usage, Worker } from "../src/types.ts";
 
 test("route helpers preserve Korean keys, nested model ids and filter parameters", () => {
   const id = "공급자/model?#1";
@@ -159,4 +159,26 @@ test("reported totals take precedence, reasoning is not double counted and retry
   assert.deepEqual(usageBy(records, "attempt_id").map(row => [row.key, row.attempt?.attempt_number, row.tokens]),
     [["first", 1, 21], ["retry", 2, 10], ["historical", undefined, 10]]);
   assert.equal(usageBy(records, "task_id")[0].attempt, undefined);
+});
+
+test("execution history prioritizes live stages and links only consecutive retries from the same task and agent", () => {
+  const items = [
+    { task_id: "t", agent_id: "a1", id: "r1", attempt_number: 1, state: "failed", error: "tool unavailable" },
+    { task_id: "t", agent_id: "a2", id: "r2", attempt_number: 1, state: "lost", error: "worker disconnected" },
+    { task_id: "other", agent_id: "a1", id: "r3", attempt_number: 1, state: "failed", error: "unrelated" },
+    { task_id: "t", agent_id: "a1", id: "r4", attempt_number: 2, state: "running" },
+    { task_id: "t", agent_id: "a2", id: "r5", attempt_number: 3, state: "queued" },
+    { task_id: "t", agent_id: "a3", id: "r6", attempt_number: 1, state: "succeeded" },
+  ] as Attempt[];
+  const history = attemptHistory(items, "t");
+  assert.deepEqual(history.map(row => row.item.id), ["r5", "r4", "r6", "r2", "r1"]);
+  assert.deepEqual(history.map(row => row.retryReason), ["", "tool unavailable", "", "", ""]);
+  assert.equal(items[0].id, "r1");
+  assert.deepEqual(history.filter(row => attemptActive(row.item)).map(row => row.item.state), ["queued", "running"]);
+});
+
+test("display masks are detected in partial prompts and individual command arguments", () => {
+  assert.equal(hasRedaction("  Start [redacted] and continue\n"), true);
+  assert.equal(["go", "test", "--key=[redacted]"].some(hasRedaction), true);
+  assert.equal(hasRedaction("redacted records"), false);
 });

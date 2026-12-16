@@ -80,6 +80,38 @@ export type Task = {
   source: string;
 };
 
+export type TestReceipt = {
+  sha: string;
+  passed: boolean;
+  exit_code: number;
+  duration_ms: number;
+  output_sha256: string;
+  command_sha256: string;
+};
+export type Attempt = {
+  id: string;
+  task_id: string;
+  attempt_number: number;
+  agent_id: string;
+  session_id: string;
+  worker_id: string;
+  role: string;
+  mode: string;
+  model: string;
+  workflow: string;
+  state: "queued" | "running" | "succeeded" | "failed" | "lost" | "canceled";
+  stage: string;
+  started_at: string;
+  heartbeat: string;
+  last_progress: string;
+  finished_at: string;
+  error: string;
+  sha: string;
+  cursor: number;
+  misses: number;
+  test?: TestReceipt;
+};
+
 export type Session = {
   id: string;
   task_id: string;

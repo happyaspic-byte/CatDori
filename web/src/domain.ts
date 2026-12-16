@@ -1,4 +1,4 @@
-import type { Project, Snapshot, Task, TaskState, Usage, Worker } from "./types.ts";
+import type { Attempt, Project, Snapshot, Task, TaskState, Usage, Worker } from "./types.ts";
 
 export const pages = [
   "overview", "projects", "tasks", "kanban", "sessions", "agents", "workers", "models",
@@ -211,4 +211,26 @@ export function changes<T extends object>(before: T, draft: Partial<T>): Partial
     if (JSON.stringify(before[key]) !== JSON.stringify(draft[key])) result[key] = draft[key];
   }
   return result;
+}
+
+export function hasRedaction(text: string) {
+  return text.includes("[redacted]");
+}
+
+export function attemptActive(item: Attempt) {
+  return item.state === "queued" || item.state === "running";
+}
+
+// The hub returns oldest first. Repeated steps from other agents may be interleaved.
+export function attemptHistory(items: Attempt[], taskId: string) {
+  const preceding = new Map<string, Attempt>();
+  const rows = items.filter(item => item.task_id === taskId).map(item => {
+    const previous = item.agent_id && preceding.get(item.agent_id);
+    preceding.set(item.agent_id, item);
+    const retryReason = item.attempt_number > 1 && previous && previous.attempt_number === item.attempt_number - 1
+      ? previous.error : "";
+    return { item, retryReason };
+  });
+  // Keep live stages in view, then show the latest results first.
+  return rows.reverse().sort((a, b) => Number(attemptActive(b.item)) - Number(attemptActive(a.item)));
 }
