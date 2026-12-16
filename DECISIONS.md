@@ -89,3 +89,10 @@
     submitted prompt. Only a confirmed empty journal can start at the
     header. Otherwise require the confirmed ID within the bounded tail.
     Retain individual charges even when the full cost remains unknown.
+
+21. Settle native task charges using each child's own session UUID and
+    entry ID. OMP may save a summary before the start notice or replace
+    a resumed file. Capture positions before sending the prompt. Read
+    new auxiliary records only for RPC-reported children with a verified
+    parent chain. Bound both directory reads and journal scans. Mark
+    uncertain totals and keep measured amounts on cancellation.

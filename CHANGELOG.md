@@ -17,6 +17,10 @@
 
 ### Reliability checks
 
+- Included background charges from nested and resumed OMP tasks. Retained
+  measured usage when a child was interrupted and tested the remaining
+  daily budget after a hub restart.
+
 - Allowed for a slow OMP cold start followed by protocol negotiation. Kept
   caller deadlines and cancellation, and identified startup timeouts that
   occur before CatDori sends the task prompt.

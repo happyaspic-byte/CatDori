@@ -199,3 +199,16 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   leaf ID. All 208 default Go tests passed with the race detector.
 - REVIEW · Require new head-specific evidence for the 44 opt-in tests,
   CI, two independent reviews and the deployment checks. Repeat on main.
+
+### Native OMP task charges
+
+- BLOCKED · Both reviewers held `0f96ad2`. Two summaries in a child
+  session went uncounted. After restart two separate over-budget
+  requests ran with estimates of $0.00087 and $0.00088.
+- VERIFIED · At `4a4d633` both OMP distributions recorded 150 tokens on
+  two levels of delegation and 75 measured tokens with an incomplete
+  total on cancellation. The compiled hub retained seven charges and
+  held the next job on restart. All 209 default Go tests passed under
+  the race detector, including 23 journal cases also run 100 times.
+- REVIEW · Repeat the 46 opt-in checks and the independent, CI and
+  deployment checks for the precise candidate and integrated revisions.

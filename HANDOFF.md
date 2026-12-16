@@ -159,3 +159,11 @@ tokens on interruption before the reply, and a hold after hub restart.
 Keep asynchronous compaction at its default. Recheck the single-core
 SSH stress case with the original timeouts. The [earlier results](docs/testing/results.ko.md#이전-단일-코어-부하-시험)
 cover timeouts while waiting for all three requests and a cleanup failure.
+
+Both reviewers held `0f96ad2` for charges missing from native task
+sessions. From `4a4d633`, run [the child checks](docs/testing/e2e.md#check-native-task-summaries).
+Check actual subagent notifications and wait for the resumed task.
+Sending an asynchronous message alone does not prove that the child ran.
+Expect 150 tokens for nested tasks, 75 measured on interruption, and a
+hold after restart with $0.00086 remaining. Keep the exact release and
+review records with the corresponding GitHub release.

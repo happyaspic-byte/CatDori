@@ -148,6 +148,24 @@ and an unknown final cost. The next ordinary turn after success should
 bill only 15 tokens. Check the compiled hub after a restart as well.
 A $0.00095 estimate must be held when $0.00094 remains.
 
+### Check native task summaries
+
+```sh
+go test -race -count=100 -run '^TestChildJournalSettlement$' ./internal/omp
+CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
+  go test -race -count=1 -p 1 -v \
+  -run '^Test(RealOMPChildSummaries|CompiledChildBudget)$' \
+  ./internal/omp ./tests/e2e
+```
+
+Keep the parent under its compaction threshold and let a native OMP
+task read a long file. Count both background summaries in the leaf
+session, including when a second delegation separates it from the
+parent. Cancel after both summaries are saved with a reply still pending.
+Keep the completed charges, flag the total as unknown and suppress late
+callbacks. The compiled hub should retain all seven charges on restart
+and hold the next task when its estimate exceeds the remaining budget.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -261,6 +279,12 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 답변 전 취소 시 확인된 30토큰과 총액 미확인 표시가 남아야 합니다.
 허브 재시작 후 잔액 0.00094달러에서 예상 비용 0.00095달러인 후속 작업이
 추가 호출 없이 보류되는지 확인합니다.
+
+[하위 작업 검사](#check-native-task-summaries)에서는 하위 작업만 압축
+임계값을 넘도록 설정합니다. 두 단계로 위임해도 최하위 세션의 요약 두
+건이 합계에 들어가야 합니다. 두 요약을 저장한 뒤 답변을 기다리는 중에
+취소하면 확인한 비용은 남기고 총액은 미확인으로 표시합니다. 허브 재시작
+후에도 호출 7건과 잔액을 보존하고 예산을 초과하는 작업은 보류합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

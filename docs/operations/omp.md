@@ -203,6 +203,15 @@ catdori usage
   A lost cursor, a response beyond the 64 MiB RPC limit or an incomplete
   summary can leave the total uncertain. Check provider usage before
   allocating the remaining budget. The worker never edits that file.
+- Native OMP tasks can save summary charges in their own session files.
+  The worker records the last entry ID before the prompt, then checks
+  only tasks reported over RPC. It verifies each link to the parent
+  session and counts a charge once per session and entry ID, even on
+  repeated wakeups. The initial scan covers up to 4,096 directory entries
+  and 256 journals, with a 64 KiB tail per existing file. The final check
+  reads up to 8 MiB per child and 32 MiB across all children. If the
+  worker cannot verify a boundary or a child does not finish, the total
+  may be incomplete. Check the provider's records before resuming work.
 - On cancellation, the worker still collects usage reported during OMP
   shutdown. Late answers, tool events and workflow notices are ignored.
   The hub compares its journal with the final total before adding missing
@@ -379,6 +388,15 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   사라지거나 RPC 응답이 64 MiB를 넘거나 요약이 끝나지 않으면 총액이
   미확인으로 남을 수 있다. 남은 예산을 배정하기 전에 공급자 사용량과
   대조한다. 워커는 OMP 기록 파일을 편집하지 않는다.
+- OMP 하위 작업의 요약 비용은 별도 세션 파일에 남을 수 있다. 워커는
+  입력 전에 마지막 항목 ID를 기록하고 종료 후 RPC로 확인한 작업만
+  대조한다. 상위 세션과의 관계를 단계별로 검증한다. 같은 하위 작업을
+  여러 번 재개해도 세션 ID와 항목 ID가 같은 비용은 한 번만 집계한다.
+  처음에는 디렉터리 항목 4,096개, 기록 파일 256개까지 확인한다. 기존
+  파일은 끝에서 64 KiB까지 읽는다. 종료 후에는 하위 파일마다 최대
+  8 MiB, 전체 32 MiB까지 읽는다. 기준 위치가 불분명하거나 하위 작업이
+  완료되지 않으면 총액이 미확인으로 남을 수 있다. 작업을 재개하기 전에
+  공급자 사용량과 대조한다.
 - 취소 후에도 OMP가 종료 중에 보낸 사용량은 기록한다. 늦게 도착한 답변,
   도구 이벤트, 워크플로 공지는 반영하지 않는다. 허브는 이미 기록한 사용량과
   최종 합계를 대조한다. 종료 영수증에는 모델 식별자가 512바이트 이하인
