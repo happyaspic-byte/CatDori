@@ -41,7 +41,9 @@ jobs:
             web/package-lock.json
             scripts/omp-tests/package-lock.json
       - name: Build dashboard from the locked manifest
-        run: make web
+        run: |
+          make web
+          web/node_modules/.bin/playwright install --only-shell chromium
       - name: Repeat source, installation and dashboard checks on manual runs
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -49,7 +51,6 @@ jobs:
           go vet -mod=readonly ./...
           go test -mod=readonly -race -count=1 ./...
           ./scripts/install-smoke.sh
-          web/node_modules/.bin/playwright install --only-shell chromium
           npm --prefix web run test:e2e
       - name: Build all platforms and exercise the native Linux binary
         env:
@@ -59,7 +60,12 @@ jobs:
           node scripts/smoke.mjs
           CATDORI_E2E_BIN="$PWD/dist/catdori-linux-amd64" npm --prefix web run test:hub
       - name: Exercise real OMP, Superkit and loopback SSH with a local model fixture
-        run: ./scripts/verify-integrations.sh
+        run: |
+          if ! test -x /usr/sbin/sshd; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          ./scripts/verify-integrations.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: catdori-${{ github.sha }}
