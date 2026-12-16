@@ -101,8 +101,15 @@
   제외되면서 이번 요약의 비용 일부가 통계 차이에서 사라졌다.
 - `modes/rpc/rpc-mode.ts`의 입력 처리기는 수동 압축과 기록 조회를
   직렬로 실행한다. 두 번째 요약 도중 프로세스가 종료되면 첫 요약 비용은
-  저장돼 있어도 RPC로 회수하지 못할 수 있다. CatDori는 이때만 종료된
-  워커의 같은 세션에서 확정된 기준 항목 뒤의 기록을 복구한다. 세션
+  저장돼 있어도 RPC로 회수하지 못할 수 있다. 조회 자체가 취소된 경우도
+  마찬가지다. CatDori는 OMP가 종료된 뒤 같은 워커의 같은 세션에서
+  마지막으로 확인한 기준 항목 뒤의 비용을 복구한다. 세션
   저장소 형식은 `session/session-manager.ts`와 `session/session-entries.ts`를
   대조했다. [실측 및 한계](../testing/results.ko.md#읽기-전용-대화의-압축)를
   참조한다.
+- `session/session-maintenance.ts`의 `compaction:<method>` 사용량 기록은
+  압축이 끝나기 전에 남을 수 있다. 편집 시 CatDori의 관찰 확장은
+  `session_start`에서 마지막 항목의 ID를 확인한다. `session_compact`와
+  `agent_end`에서 읽은 보조 호출의 ID를 RPC 및 종료 후 기록과 대조한다.
+  금액과 모델이 같은 별도 호출은 서로 다른 ID로 구분된다.
+  [중단 시점별 결과](../testing/results.ko.md#압축-중-취소와-기록-조회)를 참조한다.

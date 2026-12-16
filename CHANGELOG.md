@@ -33,9 +33,10 @@
 - Count each billed empty reply once across native retries. If OMP
   exhausts recovery, the worker retains any edits for inspection and stops
   before committing or starting the project's tests.
-- Preserve the costs of summary calls when a question or review compacts
-  its context. Read-only sessions keep the same tool restrictions. A
-  partially recovered summary leaves the total marked incomplete.
+- Track summary costs by native entry ID during questions, reviews and
+  edits. If cancellation interrupts a summary or its usage lookup, retain
+  confirmed charges and mark the total incomplete. Read-only sessions
+  keep their original tool restrictions.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

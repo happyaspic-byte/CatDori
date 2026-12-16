@@ -75,3 +75,10 @@
     serial command queue stops mid-summary, read only a bounded tail of
     the same worker session after process exit. Require the recorded cursor
     and retain uncertainty. Never alter the native journal.
+
+19. Use the native entry ID to reconcile model charges from OMP's
+    extension, `get_entries` and recovery after exit. Two equally priced
+    summaries may be separate calls. The observer can miss a completed
+    summary when the process stops before `session_compact`. Remember its
+    initial append position and preserve the last confirmed position if a
+    lookup is interrupted. Stop operator callbacks on cancellation.

@@ -109,25 +109,32 @@ available for inspection, the Git head unchanged and the test command unrun.
 
 ```sh
 go test -mod=readonly -race -v -count=1 \
-  -run '^Test(CompactionCursor|CompactionInterruptedBatch|CompactionIncomplete|InterruptedCompactionJournal)$' ./internal/omp
+  -run '^Test(CompactionCursor|CompactionInterruptedBatch|CompactionIncomplete|CompactionLookupCancellation|CompactionChargeIdentity|InterruptedCompactionJournal)$' ./internal/omp
 CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
   go test -mod=readonly -race -v -count=1 -p 1 \
-  -run '^Test(RealOMP(ReadOnly|Compaction|ReadOnlyCompaction|InterruptedCompaction)|CompiledReadOnlyCompactionBudget)$' \
+  -run '^Test(RealOMP(ReadOnly|Compaction|ReadOnlyCompaction|InterruptedCompaction)|Compiled(ReadOnlyCompactionBudget|SummaryCancellation))$' \
   ./internal/omp ./tests/e2e
 ```
 
 Use a fresh build. A question can use only `read`, `grep` and `glob`.
 Check that a profile extension never runs. Compare normal compaction with
 a retry followed by compaction. Each model charge must count once, and a
-later turn must report only its own costs. Cancel during the second summary.
-The first summary and the reply should survive with the total marked unknown.
-The compiled test holds the follow-up reply until `session compact` is queued,
-then restarts the hub and checks that an unaffordable job makes no model call.
+later turn must report only its own costs. The budget test holds the
+follow-up reply until `session compact` is queued, then restarts the hub
+and checks that an unaffordable job makes no model call.
+
+Cancel a pending `get_entries` call after the SDK sends the last confirmed
+ID. Ensure the cursor survives for recovery. Exercise both questions and
+edits with the compiled CLI. Hold the second summary through the shutdown
+deadline. With OMP 19.7.0 the resulting forced exit means `failed` with a
+history warning. After restart expect one attempt, two measured calls
+(30 tokens and $0.00004), and one record for the unconfirmed remainder.
 
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
 |---|---|
+| `TestCompiledSummaryCancellation` | Cancel a question and an edit during the second summary. After an unconfirmed OMP shutdown and a hub restart, retain one attempt, the history warning, both charges and the uncertainty record. |
 | `TestCompiledHubCrashDuringApproval` | Initialize a temporary hub through the CLI, submit a staged task over authenticated HTTP, then kill the foreground process while the writer waits for approval. Restart, replay the same idempotency key, approve the original dialog and observe exactly one planner, writer and reviewer session. Check the unmodified original checkout, the exact committed file, test output and command hashes, independent reviewer evidence, CLI and API agreement and four provider requests totaling 60 fixture tokens. |
 | `TestCompiledParallelAdvisors` | Observe two distinct OMP processes making overlapping model requests. Release the barrier and verify the lead receives both advisor outputs before synthesis. |
 | `TestCompiledConversationRecovery` | Complete a real turn, restart with the worker transcript displaced, see the missing-history failure before another inference and retrieve both attempt receipts. Restore the transcript and explicitly retry with the prior native response present. |
@@ -223,6 +230,13 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 요약 중에 중단하면 첫 요약과 답변의 사용량이 보존되고 총액은 미확인으로
 남아야 합니다. 실제 CLI에서 압축을 요청하고 허브를 재시작한 뒤 남은 예산을
 초과하는 후속 요청이 모델을 호출하기 전에 보류되는지도 확인합니다.
+
+`CompactionLookupCancellation` 시험에서는 SDK가 마지막 기준 ID를 전송한
+뒤 응답을 받기 전에 취소해도 그 ID를 유지해야 합니다. `CompiledSummaryCancellation`
+시험에서는 질문과 편집 양쪽에서 CLI로 압축을 요청한 후 두 번째 요약이
+끝나기 전에 취소합니다. OMP 19.7.0의 종료 제한 시간을 넘겨 강제 종료되면
+작업은 이력 경고와 함께 `failed`로 끝납니다. 허브를 다시 시작한 뒤에도
+시도 1회, 사용량이 확인된 호출 2건과 나머지 비용 미확인 기록 1건이 남습니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

@@ -50,7 +50,8 @@ the same delay. Resource checks for workers with current catalogs continue.
 If OMP reports a session storage error or exits abnormally during shutdown,
 CatDori records the failure and any measured usage. The hub stops automatic
 retries and model failover for that attempt, even if the provider also
-reported a transient error. If this overlaps a pause, ordinary resume is
+reported a transient error. If this overlaps a pause or cancellation,
+the task can end as `failed` with a history warning. Ordinary resume is
 blocked. An older transcript can exist without the last turn. A model call
 or tool action may already have taken effect. Inspect `catdori task attempts ID`,
 the original worker's OMP history, disk space, daemon health, workspace changes
@@ -190,8 +191,11 @@ catdori usage
   compaction. CatDori reads summary charges with OMP's `get_entries`.
   For a resumed session it can use an ID from the last 64 KiB of the
   worker's private file. OMP confirms the starting point before input.
-  If compaction is interrupted, the worker can recover complete charges
-  after that ID from the final 8 MiB of the same file after OMP exits.
+  For edits, the observer reports the starting ID and individual charges.
+  CatDori counts each native entry ID once, even when both the observer
+  and RPC report it. If a summary or the lookup itself is interrupted,
+  the worker can recover completed charges after the last confirmed ID
+  from the final 8 MiB of that session file after OMP exits.
   A lost cursor, a response beyond the 64 MiB RPC limit or an incomplete
   summary can leave the total uncertain. Check provider usage before
   allocating the remaining budget. The worker never edits that file.
@@ -254,7 +258,8 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 
 OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
 실패와 측정된 사용량을 기록한다. 공급자의 일시 오류가 함께 발생해도 허브는
-자동 재시도와 대체 모델 전환을 중단한다. 일시정지와 겹치면 일반 재개도 막는다.
+자동 재시도와 대체 모델 전환을 중단한다. 일시정지나 취소와 겹치면 작업이
+이력 경고와 함께 `failed`로 끝날 수 있다. 이때 일반 재개도 막는다.
 이전 이력이 남아 있어도 마지막 대화가 빠졌을 수 있다. 모델 호출이나 도구 실행은
 이미 이뤄졌을 수 있으므로 `catdori task attempts ID`, 원래 워커의 OMP 기록과
 디스크 여유 공간, 데몬 상태, 작업 경로의 변경 사항과 공급자 사용량을 대조한다.
@@ -359,8 +364,11 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
 - 읽기 전용 질문과 검토는 압축 중에도 도구 제한을 유지한다. OMP의
   `get_entries`로 요약 비용을 조회한다. 재개 시에는 워커 전용 세션
   파일의 마지막 64 KiB에서 가져온 ID를 활용할 수 있다. 입력 전에 OMP와
-  기준 위치를 대조한다. 압축이 중단되면 OMP 종료 후 같은 파일의 마지막
-  8 MiB에서 기준 항목 뒤에 저장된 비용만 복구할 수 있다. 기준 항목이
+  기준 위치를 대조한다. 편집 작업에서는 관찰 확장이 시작 ID와 각 호출의
+  사용량을 전달한다. 확장과 RPC가 같은 기록을 전달해도 항목 ID로 대조해
+  한 번만 집계한다. 요약 실행 또는 비용 조회 중에 취소하면 OMP 종료 후
+  같은 세션 파일의 마지막 8 MiB에서 확인된 기준 항목 뒤에
+  저장된 비용을 복구할 수 있다. 기준 항목이
   사라지거나 RPC 응답이 64 MiB를 넘거나 요약이 끝나지 않으면 총액이
   미확인으로 남을 수 있다. 남은 예산을 배정하기 전에 공급자 사용량과
   대조한다. 워커는 OMP 기록 파일을 편집하지 않는다.

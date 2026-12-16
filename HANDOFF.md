@@ -145,3 +145,9 @@ one-hour runs for the exact proposed and integrated revisions. A queue
 waiting for host capacity can outlast the fixture's three-minute timeout.
 Preserve host admission limits and avoid saturating this shared host during
 the sustained run. Refer to the release report for later verification.
+
+The `bc96406` review held two additional interruption cases. From
+`94dc7ee`, [exercise both kinds of session](docs/testing/e2e.md#check-read-only-compaction).
+Verify a forced exit produces a history warning, one attempt and an
+incomplete total even after restarting the hub. Preserve the difference
+between two equally priced charges and two deliveries of one entry.

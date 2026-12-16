@@ -172,3 +172,16 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   incomplete. [Reproduction](docs/testing/e2e.md#check-read-only-compaction).
 - REVIEW · Repeat on the final PR and main commits. Use the GitHub release
   record to identify the reviewed revision, approvals and packaged binaries.
+
+## Cancellation during a summary or its usage lookup
+
+- DONE · Both independent reviewers held `bc96406` after reproducing
+  missing charges during a pending lookup and an interrupted edit.
+  [Measurements](docs/testing/results.ko.md#압축-중-취소와-기록-조회).
+- VERIFIED · At `94dc7ee` each OMP distribution retained 45 measured
+  tokens when a lookup was canceled and 30 when the second summary was
+  interrupted. Restarting the compiled hub preserved two charges and
+  the incomplete total with one attempt. Six Go tests passed 100 times
+  each under the race detector.
+- REVIEW · Rebind approvals, CI, integration and release checks to the
+  exact final revisions. The release report records these results.
