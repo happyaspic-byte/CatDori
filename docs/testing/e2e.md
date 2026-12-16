@@ -56,8 +56,10 @@ multiple compilers and OMPs at once can lengthen an end-to-end test.
 | `TestCompiledConcurrentSSHRecovery` | Receive simultaneous calls through three isolated OpenSSH servers. Kill and restart the hub with one server offline. Require two independent results before reconnecting. Check the higher-priority dependent job stays blocked and all four tasks have exactly one attempt and usage record on the assigned worker. |
 | `TestCompiledHubSSHReconnection` | Queue an SSH-only project while the remote worker is offline. Start the fixture, disconnect it during an actual OMP request, observe transport failure and continued ownership, reconnect, finish fresh OMP discovery and collect the result with a single attempt, request and usage entry. |
 | `TestRealWorkerOMP` | Invoke actual OMP through a detached executor. Approve a write, verify and resume the worktree, and confirm the independent read-only reviewer receives the exact diff without the writer's transcript. |
+| `TestSSHConcurrentFirstConnection` | Release 16 simultaneous probes to a new worker through isolated OpenSSH, then reconnect and require the same nonempty identity. |
+| `TestLedgerInitializationWait` | Bound a blocked first open by the caller deadline, then verify an initialized ledger can be read while the initialization lock is held. |
 | `TestSSHDropAndReconcile` | Reject an unexpected SSH host key. Lose a successful remote launch reply, stop the SSH server, confirm the verification process keeps running, then restart, resend the original request and observe a single execution and final receipt. |
-| `TestRealSSHOMP` | Discover OMP capabilities via SSH without a model request. Approve a file write through the remote inbox and verify the actual file contents. |
+| `TestRealSSHOMP` | Check that SSH resolves the same OMP executable as the caller. Discover OMP capabilities without a model request. Approve a file write through the remote inbox and verify the actual file contents. |
 | `TestWorkerCrashNeverReplays` | Kill a test-owned executor during a verification command. Observe an uncertain `lost` receipt and prove that the same ID cannot start it again. |
 | `TestConcurrentDispatchAndExactCommit` | Submit twelve concurrent starts for the same ID. Verify the exact commit once. A subsequent request for a different SHA must fail before the test command starts. |
 | `TestConcurrentToolStagesAndLease` | Overlap tools and dialogs. A short subtask cannot make a busy tool look stalled. An old heartbeat alone cannot mark a live executor lost. |
@@ -110,7 +112,10 @@ CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 CATDORI_SOAK=1h \
 
 허브 강제 종료와 재기동, 대기 중이던 승인 처리, 같은 요청의 중복 방지, Git
 워크트리와 커밋별 검증, 독립 세션 리뷰, 일시 정지와 재개·취소, SSH 장애 중
-실행권 유지와 재연결을 실제 프로세스에서 검증합니다. 모델 응답과 사용량은
+실행권 유지와 재연결을 실제 프로세스에서 검증합니다. 새 워커에 SSH 접속
+16개를 동시에 요청하고 재접속 후에도 워커 식별자가 유지되는지 확인합니다.
+OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 파일 경로가 의도한
+설치본인지 각 실행에서 확인하세요. 모델 응답과 사용량은
 루프백 모의 제공자가 생성합니다. 유료 제공자, 실제 외부 서버와의 네트워크,
 운영 조직의 접근 정책은 별도 검증 대상입니다.
 

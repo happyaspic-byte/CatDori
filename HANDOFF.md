@@ -67,3 +67,10 @@ The follow-up review at `0784d07` also required corrections. Confirm
 the revision being evaluated. The last two need actual OMP. Use Linux with
 OpenSSH for the three-worker case. Avoid inferring the current PR state from
 this historical checkpoint.
+
+For the third review at `1aa1360`, reproduce concurrent ledger initialization
+and cold npm OMP starts with the [commands and results](docs/testing/results.ko.md).
+The subsequent fixes are `978c054`, `ee7a776`, `71f6afc` and `1bd2c87`. Check
+`TestRealSSHOMP` for the actual remote executable path in each installation
+mode. Require four attempts, four model requests and four usage rows after
+recovery in `TestCompiledConcurrentSSHRecovery`.

@@ -20,11 +20,15 @@ for heartbeats, idle checks, scheduling, metrics, budget checks or Git polling.
 ## Identities and retention
 
 A project declares the allowed local path and relative remote overrides.
-A worker identity is created in its private ledger. Reusing a hostname with a
-different ledger cannot retrieve an earlier receipt. In-flight SSH calls use
-the stored target. New dispatch is distinct from retransmission, even after a
-hub crash. A unique attempt digest, a worker session constraint and an execution
-lease prevent replay. Worker deletion is denied while it owns outstanding work.
+A worker identity is created in its private ledger. On first use, the worker
+serializes WAL conversion and schema initialization with an OS file lock.
+Waiters honor caller cancellation and a five-second bound on lock acquisition,
+then reread the schema version. Opening an initialized ledger skips this lock.
+Reusing a hostname with a different ledger cannot retrieve an earlier receipt.
+In-flight SSH calls use the stored target. New dispatch is distinct from
+retransmission, even after a hub crash. A unique attempt digest, a worker
+session constraint and an execution lease prevent replay. Worker deletion
+is denied while it owns outstanding work.
 An explicit admission rejection is recorded before the worker replies. When
 a previous start may still be in flight, a rejected replay makes the hub
 request cancellation of the original ID and poll for its definitive receipt.

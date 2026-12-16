@@ -32,3 +32,11 @@
     binary also supports foreground use on macOS and Windows. A cross build
     is recorded separately from native execution. A fresh restore is frozen
     until explicitly activated to avoid replaying old external effects.
+11. Serialize first-use WAL conversion across worker processes. SQLite can
+    reject competing journal mode upgrades without waiting for busy_timeout.
+    The worker checks the schema again after obtaining an OS lock. Ordinary
+    ledger reads and writes need no additional application lock.
+12. Limit concurrent catalog discovery to the hub's Go CPU budget, capped at
+    four. Keep OMP's daemon available between discovery and the first turn
+    for 30 idle seconds by default. Explicit worker settings take precedence.
+    A failed session write remains a failure even after a provider reply.

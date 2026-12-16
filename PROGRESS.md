@@ -21,7 +21,7 @@ VERIFIED names the checks that passed, and DONE means integrated.
 | 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
 | 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
 | 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
-| 14 · release | IN_PROGRESS | Initial independent acceptance reviews led to corrective commits. Final SHA review, CI, default-branch regression, target runs and release record pending |
+| 14 · release | REVIEW | Independent reviews led to corrective commits. The [PR](https://github.com/happyaspic-byte/CatDori/pull/1) and [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) track final approval, the integrated SHA and native tests |
 
 The development runs above apply to individual working snapshots. They do not
 certify a release or a specific final SHA. Live paid model calls, real bot
@@ -70,3 +70,15 @@ inference shown as a known zero. Both defects were reproduced and tested after
 repair. The browser distinguishes conversational reviews from independent
 verdicts. A new three-worker SSH test combines a hub crash, a disconnected
 worker and a higher-priority dependent task. See the [repeat results](docs/testing/results.ko.md).
+
+## Concurrent worker acceptance
+
+The third [CI verification](https://github.com/happyaspic-byte/CatDori/actions/runs/49761498898)
+passed at `1aa1360`, but stress tests exposed contention during initial WAL
+conversion and slow npm OMP starts. The operator review also found an
+ambiguous executable search path in the SSH fixture. `978c054` serializes
+only initial conversion, `ee7a776` checks remote executable selection and
+16 simultaneous logins, and `71f6afc` bounds discovery and keeps the OMP
+daemon warm. A follow-up test at one CPU exposed a session lease timeout
+under competing load. In `1bd2c87`, new turns take bounded priority over
+background catalog work. See [the reproduction commands](docs/testing/results.ko.md).

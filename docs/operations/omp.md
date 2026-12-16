@@ -28,9 +28,23 @@ omp models
 Ensure the corresponding PATH is set for systemd or the [SSH worker](workers.md).
 In a container, run with an init process that reaps child processes, e.g.
 `docker run --init`. OMP manages a shared per-user daemon. When no clients
-or units remain it exits after a default three-second idle grace period. Units
-such as language servers can hold it longer. Avoid killing the daemon during
-a normal turn or health probe.
+or units remain, upstream defaults to three seconds before exit. When starting
+OMP RPC, CatDori defaults `OMP_DAEMON_IDLE_GRACE_MS` to `30000` to keep a newly
+started daemon available between catalog discovery and the first turn.
+An explicit value in the worker environment takes precedence. An already
+running daemon keeps its own lifecycle. Language servers can hold it longer.
+Avoid killing the daemon during a turn or health probe.
+
+On a CPU-constrained worker prefer the standalone executable. Loading several
+copies of the npm CLI can delay version detection and the session lease.
+Version detection allows up to 30 seconds, within the caller's deadline.
+The hub limits concurrent catalog probes to the Go CPU budget, capped at four.
+When as many turns are starting, the hub gives them priority over new catalog
+launches for up to 30 seconds. A turn stops counting as soon as OMP is ready
+or the worker stops responding. A continuous stream of new tasks cannot extend
+the same delay. Resource checks for workers with current catalogs continue.
+If a persistence error occurs, check the worker's OMP history before retrying.
+A provider may have received a request even when a session could not be saved.
 
 Check the active OMP profile in a trusted directory. Run `omp` and select a
 provider with `/login` or an available local model with `/model`. Complete any
@@ -166,9 +180,21 @@ catdori usage
 
 컨테이너에서는 `docker run --init` 등으로 종료한 자식 프로세스를 수거할
 수 있는 init 프로세스를 실행한다. OMP는 사용자별 공유 데몬을 관리한다.
-접속한 클라이언트와 작업 단위가 모두 없어지면 기본 3초 후 종료한다.
-언어 서버가 남아 있으면 더 오래 유지될 수 있다. 일반 턴 실행이나
-상태 점검 때 공유 데몬을 강제로 종료하지 않는다.
+클라이언트와 작업 단위가 모두 없어지면 OMP의 기본 종료 유예 시간은 3초다.
+CatDori에서 RPC를 시작할 때는 모델 조회 직후 첫 작업이 같은 데몬을 쓸 수
+있도록 `OMP_DAEMON_IDLE_GRACE_MS`의 기본값을 `30000`으로 정한다. 워커 환경에
+이미 지정된 값이 우선하며 실행 중인 데몬의 설정은 유지된다. 언어 서버가 남아
+있으면 더 오래 유지될 수 있다. 작업 중이나 상태 점검 때 공유 데몬을 강제 종료하지 않는다.
+
+CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여러 개가 동시에
+시작하면 버전 확인과 세션 쓰기 권한 확보가 지연될 수 있다. 버전 확인은 호출자의
+시간 제한 안에서 최대 30초간 진행한다. 동시에 모델 목록을 조회할 수 있는 워커 수는
+허브의 Go 실행 코어 수에 따라 최대 4개로 제한한다. 한도만큼 작업이 시작 중이면
+새 목록 조회를 최대 30초 미뤄 작업을 우선한다. OMP가 준비되거나 워커가 응답하지
+않으면 해당 작업은 제한에서 빠진다. 새 작업이 계속 들어와도 같은 대기 시간을
+연장하지 않는다. 목록이 최신인 워커의 자원 점검은 계속한다.
+저장에 실패해도 공급자가 요청을 받았을 수 있으므로 재시도 전
+워커의 OMP 대화 이력을 확인한다.
 
 신뢰하는 디렉터리에서 `omp`를 실행하고 `/login`으로 공급자에 로그인하거나
 `/model`로 로컬 모델을 선택한다. MCP의 최초 인증도 여기서 완료한다.
