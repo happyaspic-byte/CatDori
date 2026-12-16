@@ -44,6 +44,7 @@ type Hub struct {
 	wg          sync.WaitGroup
 	kick        chan struct{}
 	inspections chan struct{}
+	deferredAt  time.Time // owned by the single duty loop
 }
 
 func New(ctx context.Context, home string, cfg instance.Config) (*Hub, error) {

@@ -64,3 +64,35 @@ func TestDiscoveryBackpressure(t *testing.T) {
 		t.Fatal("could not discover the worker after the interrupted probe")
 	}
 }
+
+func TestDiscoveryDuringStartup(t *testing.T) {
+	h := newTestHub(t)
+	h.inspections = make(chan struct{}, 1)
+	now := h.clock()
+	first := attempt{Job: worker.Job{Mode: "run"}, Started: now}
+	if !h.deferCatalog([]attempt{first}, now) {
+		t.Fatal("started a competing catalog before the pending turn was ready")
+	}
+	// A stream of new jobs cannot renew the same deferral forever.
+	review := attempt{Job: worker.Job{Mode: "review"}, Started: now.Add(29 * time.Second)}
+	if !h.deferCatalog([]attempt{review}, review.Started) || h.deferCatalog([]attempt{review}, now.Add(30*time.Second)) {
+		t.Fatal("continuous start pressure did not have a bounded discovery delay")
+	}
+	for _, r := range []attempt{
+		{Job: first.Job, Started: now, InferenceReady: true},
+		{Job: first.Job, Started: now, Misses: 1},
+		{Job: first.Job, Started: now.Add(-time.Minute)},
+		{Job: worker.Job{Mode: "verify"}, Started: now},
+	} {
+		if h.deferCatalog([]attempt{r}, now) || !h.deferredAt.IsZero() {
+			t.Fatal("an established, unreachable, old or non-inference job held discovery")
+		}
+		if !h.deferCatalog([]attempt{first}, now) {
+			t.Fatal("the next start window was not armed")
+		}
+	}
+	h.inspections = make(chan struct{}, 2)
+	if h.deferCatalog([]attempt{first}, now) || !h.deferCatalog([]attempt{first, review}, review.Started) {
+		t.Fatal("did not account for available startup capacity")
+	}
+}

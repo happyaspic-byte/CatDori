@@ -140,7 +140,12 @@ func (h *Hub) duty(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := h.clock()
+	deferCatalog := h.deferCatalog(runs, now)
 	for _, w := range probes {
+		if deferCatalog && needsCatalog(w, now) {
+			continue
+		}
 		h.launch(ctx, "probe/"+w.ID, 100*time.Second, func(c context.Context) error { return h.probe(c, w) })
 	}
 	for _, r := range runs {
@@ -182,10 +187,38 @@ func (h *Hub) target(n node) worker.Target {
 	}
 	return t
 }
+func needsCatalog(w node, now time.Time) bool {
+	age := now.Sub(w.Inspected)
+	return (w.OMPVersion == "" || w.Error != "") && age > time.Minute || age > 30*time.Minute
+}
+
+// Give newly dispatched turns time to establish their OMP session before
+// starting another catalog process. Missed polls and a steady stream of
+// short turns must not suppress discovery indefinitely.
+func (h *Hub) deferCatalog(runs []attempt, now time.Time) bool {
+	const window = 30 * time.Second
+	starting := 0
+	for _, r := range runs {
+		if r.Job.Mode != "run" && r.Job.Mode != "review" {
+			continue
+		}
+		if !r.InferenceReady && r.Misses == 0 && now.Sub(r.Started) < window {
+			starting++
+		}
+	}
+	if starting < cap(h.inspections) {
+		h.deferredAt = time.Time{}
+		return false
+	}
+	if h.deferredAt.IsZero() || h.deferredAt.After(now) {
+		h.deferredAt = now
+	}
+	return now.Sub(h.deferredAt) < window
+}
+
 func (h *Hub) probe(ctx context.Context, w node) error {
 	target := h.target(w)
-	age := h.clock().Sub(w.Inspected)
-	inspect := (w.OMPVersion == "" || w.Error != "") && age > time.Minute || age > 30*time.Minute
+	inspect := needsCatalog(w, h.clock())
 	if inspect {
 		// Bound expensive OMP cold starts. A busy hub can defer a new
 		// catalog until the next duty tick without delaying a warm probe.
