@@ -1,0 +1,258 @@
+package maintenance
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func updateSum(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func writeUpdateFile(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, data, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readUpdateFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Compile a tiny isolated command at the production import path. This exercises
+// real Go build metadata without downloading packages or depending on the UI.
+func updateBuilds(t *testing.T) ([]byte, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "cmd", "catdori"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeUpdateFile(t, filepath.Join(dir, "go.mod"), []byte("module github.com/happyaspic-byte/CatDori\n\ngo 1.25\n"), 0600)
+	writeUpdateFile(t, filepath.Join(dir, "cmd", "catdori", "main.go"), []byte("package main\nvar version string\nfunc main(){println(version)}\n"), 0600)
+	build := func(label string) []byte {
+		name := filepath.Join(dir, label+".exe")
+		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -buildid= -X main.version="+label, "-o", name, "./cmd/catdori")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=", "GOPROXY=off", "GOWORK=off", "CGO_ENABLED=0")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("fixture build: %v %s", err, output)
+		}
+		return readUpdateFile(t, name)
+	}
+	return build("before"), build("after")
+}
+
+func updateInstallation(t *testing.T, data []byte) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	name := "catdori"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(dir, name)
+	writeUpdateFile(t, path, data, 0700)
+	return path, filepath.Join(dir, "."+name+".updates")
+}
+
+func checkInstalled(t *testing.T, path, label string, data []byte) {
+	t.Helper()
+	if !bytes.Equal(readUpdateFile(t, path), data) {
+		t.Fatalf("installed bytes differ from %s", label)
+	}
+	out, err := exec.Command(path).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != label {
+		t.Fatalf("installed fixture failed: %v %s", err, out)
+	}
+}
+
+func TestUpdateAndRollback(t *testing.T) {
+	before, after := updateBuilds(t)
+	newDigest := updateSum(after)
+	source := filepath.Join(t.TempDir(), "local")
+	writeUpdateFile(t, source, after, 0600)
+	t.Run("local idempotent install and one rollback", func(t *testing.T) {
+		exe, state := updateInstallation(t, before)
+		for i := 0; i < 2; i++ {
+			if err := Update(t.Context(), exe, "latest", source, strings.ToUpper(newDigest)); err != nil {
+				t.Fatal(err)
+			}
+			checkInstalled(t, exe, "after", after)
+		}
+		receipt := filepath.Join(state, newDigest+".rollback")
+		if got := readUpdateFile(t, receipt); !bytes.Equal(got, append([]byte(updateSum(before)+"\n"), before...)) {
+			t.Fatal("rollback receipt does not bind old bytes")
+		}
+		if err := Rollback(exe); err != nil {
+			t.Fatal(err)
+		}
+		checkInstalled(t, exe, "before", before)
+		if err := Rollback(exe); err == nil {
+			t.Fatal("a rollback must not toggle versions")
+		}
+		if _, err := os.Stat(receipt); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("obsolete rollback file left behind")
+		}
+	})
+	t.Run("release simulation and offline rollback", func(t *testing.T) {
+		for _, version := range []string{"latest", "v1.2.3", "v1.2.3-rc.2"} {
+			exe, _ := updateInstallation(t, before)
+			sim := newReleaseSimulation(after, version)
+			if err := update(t.Context(), exe, version, "", newDigest, sim.client(t)); err != nil {
+				t.Fatal(err)
+			}
+			checkInstalled(t, exe, "after", after)
+			if err := Rollback(exe); err != nil {
+				t.Fatal(err)
+			}
+			checkInstalled(t, exe, "before", before)
+		}
+	})
+	t.Run("tampered or truncated download", func(t *testing.T) {
+		exe, _ := updateInstallation(t, before)
+		for _, bad := range [][]byte{append([]byte{0}, after[1:]...), after[1:], append(bytes.Clone(after), 0)} {
+			sim := newReleaseSimulation(after, "latest")
+			sim.binary = bad
+			sim.chunked = true
+			if err := update(t.Context(), exe, "latest", "", "", sim.client(t)); err == nil {
+				t.Fatal("incorrect binary accepted")
+			}
+		}
+		checkInstalled(t, exe, "before", before)
+	})
+	t.Run("invalid local input", func(t *testing.T) {
+		exe, state := updateInstallation(t, before)
+		for _, args := range [][3]string{{"", source, ""}, {"", source, "zz"}, {"", source, strings.Repeat("f", 64)}, {"v1.2.3", source, newDigest}, {"", filepath.Dir(source), newDigest}, {"", exe + ".missing", newDigest}} {
+			if err := Update(t.Context(), exe, args[0], args[1], args[2]); err == nil {
+				t.Fatalf("accepted %q", args)
+			}
+		}
+		foreign := bytes.ReplaceAll(after, []byte("GOARCH="+runtime.GOARCH), []byte("GOARCH="+strings.Repeat("x", len(runtime.GOARCH))))
+		wrongCommand := bytes.ReplaceAll(after, []byte(commandPath), []byte(strings.Repeat("x", len(commandPath))))
+		for _, data := range [][]byte{nil, []byte("invalid program"), foreign, wrongCommand} {
+			path := filepath.Join(t.TempDir(), "test")
+			writeUpdateFile(t, path, data, 0600)
+			if err := Update(t.Context(), exe, "", path, updateSum(data)); err == nil {
+				t.Fatal("invalid binary accepted despite correct digest")
+			}
+		}
+		checkInstalled(t, exe, "before", before)
+		files, err := os.ReadDir(state)
+		if err != nil || len(files) != 1 || files[0].Name() != "lock" {
+			t.Fatalf("unexpected staged files %v %v", files, err)
+		}
+	})
+	t.Run("corrupt backup and mismatched current", func(t *testing.T) {
+		exe, state := updateInstallation(t, before)
+		if err := Update(t.Context(), exe, "", source, newDigest); err != nil {
+			t.Fatal(err)
+		}
+		receipt := filepath.Join(state, newDigest+".rollback")
+		valid := readUpdateFile(t, receipt)
+		for _, invalid := range [][]byte{valid[:20], valid[:len(valid)-1], append([]byte("z"), valid[1:]...)} {
+			writeUpdateFile(t, receipt, invalid, 0600)
+			if err := Rollback(exe); err == nil {
+				t.Fatal("invalid backup accepted")
+			}
+		}
+		checkInstalled(t, exe, "after", after)
+		writeUpdateFile(t, receipt, valid, 0600)
+		writeUpdateFile(t, exe+".extern", before, 0700)
+		if err := os.Rename(exe+".extern", exe); err != nil {
+			t.Fatal(err)
+		}
+		if err := Rollback(exe); err == nil {
+			t.Fatal("rollback applied to another build")
+		}
+	})
+	t.Run("lock and cancellation", func(t *testing.T) {
+		exe, state := updateInstallation(t, before)
+		l, err := updateLock(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Update(t.Context(), exe, "", source, newDigest); err == nil || !strings.Contains(err.Error(), "another CatDori") {
+			t.Fatalf("concurrent update lock: %v", err)
+		}
+		if err := l.Unlock(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err = replaceCLI(ctx, exe, func() (updateSource, error) {
+			cancel()
+			return localUpdate(source, newDigest)
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("mid-update cancellation %v", err)
+		}
+		if err := Update(ctx, exe, "", source, newDigest); !errors.Is(err, context.Canceled) {
+			t.Fatalf("preflight cancellation %v", err)
+		}
+		checkInstalled(t, exe, "before", before)
+	})
+	if runtime.GOOS != "windows" {
+		t.Run("links and permissions", func(t *testing.T) {
+			exe, state := updateInstallation(t, before)
+			for _, item := range []struct{ from, to string }{{t.TempDir(), state}, {exe, exe + ".link"}, {source, source + ".link"}} {
+				if err := os.Symlink(item.from, item.to); err != nil {
+					t.Fatal(err)
+				}
+				target, path := exe, source
+				if item.from == source {
+					path = item.to
+				}
+				if item.from == exe {
+					target = item.to
+				}
+				if err := Update(t.Context(), target, "", path, newDigest); err == nil {
+					t.Fatal("update via symlink succeeded")
+				}
+				if err := os.Remove(item.to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, mode := range []os.FileMode{0600, 0720, 0702} {
+				if err := os.Chmod(exe, mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := Update(t.Context(), exe, "", source, newDigest); err == nil {
+					t.Fatal("unsafe executable mode accepted")
+				}
+			}
+			if err := os.Chmod(exe, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(state, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := Update(t.Context(), exe, "", source, newDigest); err == nil {
+				t.Fatal("public rollback directory accepted")
+			}
+			checkInstalled(t, exe, "before", before)
+		})
+	}
+}
+
+func TestUpdateInvalidSize(t *testing.T) {
+	_, err := stageCLI(t.TempDir(), updateSource{io.NopCloser(strings.NewReader("")), updateLimit + 1, strings.Repeat("a", 64)}, 0700)
+	if err == nil {
+		t.Fatal("oversized binary accepted")
+	}
+}

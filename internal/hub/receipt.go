@@ -1,0 +1,366 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/happyaspic-byte/CatDori/internal/omp"
+	"github.com/happyaspic-byte/CatDori/internal/redact"
+	"github.com/happyaspic-byte/CatDori/internal/routing"
+	"github.com/happyaspic-byte/CatDori/internal/worker"
+)
+
+// Reconcile by immutable identity. A failed call may mean that the remote
+// operation succeeded. Never replace such a job with a new attempt ID.
+func (h *Hub) reconcile(ctx context.Context, key string) error {
+	var r attempt
+	var commands []command
+	var stop bool
+	err := h.run(ctx, func(q *transaction) error {
+		a, ok := get[attempt](q, "active", key)
+		if !ok {
+			return nil
+		}
+		if a.NextPoll.After(q.now) {
+			return nil
+		}
+		r = a
+		commands = children[command](q, "command", key)
+		t := must[Task](q, "task", a.TaskID)
+		stop = t.Status == Paused || terminal(t.Status)
+		if !r.Sent && !r.Launching {
+			if stop {
+				r.ID = ""
+				return q.receipt(a, worker.Snapshot{ID: key, Identity: a.Target.Identity, State: worker.Canceled}, false)
+			}
+			r.Launching = true
+			q.put("active", r.ID, r.TaskID, r)
+		}
+		return q.err
+	})
+	if err != nil || r.ID == "" {
+		return err
+	}
+	var snap worker.Snapshot
+	if !r.Sent && !stop {
+		snap, err = h.transport.start(ctx, r.Target, r.Job)
+		if errors.Is(err, worker.ErrRejected) {
+			return h.run(ctx, func(q *transaction) error {
+				return q.receipt(r, worker.Snapshot{ID: key, Identity: r.Target.Identity, State: worker.Failed, Error: err.Error()}, false)
+			})
+		}
+	} else {
+		for _, c := range commands {
+			if stop && c.Control.Kind != "cancel" {
+				continue
+			}
+			if e := h.transport.control(ctx, r.Target, key, c.Control); e != nil {
+				break
+			}
+			if e := h.run(ctx, func(q *transaction) error { q.remove("command", c.ID); return nil }); e != nil {
+				return e
+			}
+		}
+		snap, err = h.transport.poll(ctx, r.Target, key, r.Cursor)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return h.run(ctx, func(q *transaction) error {
+			latest, ok := get[attempt](q, "active", key)
+			if !ok {
+				return nil
+			}
+			reason := short(redact.Text(err.Error()), 512)
+			if latest.Error != reason {
+				q.log("warn", "worker.reconcile", r.TaskID, reason)
+				q.notify(must[Task](q, "task", r.TaskID), "alert", "Awaiting original worker: "+reason, nil)
+			}
+			latest.Error = reason
+			latest.Misses++
+			latest.NextPoll = q.now.Add(time.Second << min(6, latest.Misses-1))
+			q.put("active", key, r.TaskID, latest)
+			return q.err
+		})
+	}
+	err = h.run(ctx, func(q *transaction) error { return q.receipt(r, snap, true) })
+	if err == nil && (snap.More || snap.Terminal()) {
+		h.wake()
+	}
+	return err
+}
+
+func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) error {
+	r, ok := get[attempt](q, "active", sent.ID)
+	if !ok || r.Cursor != sent.Cursor {
+		return q.err
+	}
+	if snap.ID != r.ID || snap.Identity != r.Target.Identity {
+		return worker.ErrIdentity
+	}
+	a := must[planStep](q, "agent", r.AgentID)
+	if a.AttemptID != r.ID {
+		return errors.New("attempt ownership changed")
+	}
+	t := must[Task](q, "task", r.TaskID)
+	if r.Error != "" {
+		q.log("info", "worker.recovered", t.ID, "Reconnected to original attempt "+r.ID)
+	}
+	r.Sent = true
+	r.Error = ""
+	r.Misses = 0
+	r.NextPoll = time.Time{}
+	prev := r.Cursor
+	for _, e := range snap.Events {
+		if e.Seq != r.Cursor+1 {
+			return errors.New("non-contiguous worker events")
+		}
+		r.Cursor = e.Seq
+		q.applyEvent(&t, &a, &r, e)
+	}
+	if snap.Cursor != r.Cursor {
+		return errors.New("invalid worker cursor")
+	}
+	r.State = snap.State
+	if !snap.Terminal() || snap.More {
+		if r.Cursor != prev {
+			a.Progress = min(90, 10+int(r.Cursor))
+			q.saveAgent(&a)
+			q.progress(&t)
+		}
+		q.watch(&t, &r, snap)
+		q.put("active", r.ID, t.ID, r)
+		return q.err
+	}
+	// Persist all deltas, evidence and terminal transitions in the same commit.
+	q.remove("active", r.ID)
+	q.exec("DELETE FROM records WHERE kind='command' AND parent=?", r.ID)
+	for _, d := range children[dialog](q, "dialog", t.ID) {
+		if d.Status == "pending" && d.AttemptID == r.ID {
+			d.Status = "expired"
+			q.put("dialog", d.ID, t.ID, d)
+		}
+	}
+	q.clearWaiting(&t)
+	if ack {
+		q.put("ack", r.ID, t.ID, attempt{ID: r.ID, Target: r.Target, Cursor: r.Cursor})
+	}
+	if a.SessionID != "" {
+		q.state(a.SessionID, snap.Result.State)
+		if !r.Measured {
+			u := snap.Result.Usage
+			if u.Total != 0 || u.Input+u.Output != 0 || u.CostKnown || snap.State == worker.Succeeded {
+				q.recordUsage(&t, &r, a.SessionID, snap.Result.State.Model, u, q.now)
+			}
+		}
+	}
+	a.AttemptID = ""
+	a.Result = short(redact.Text(snap.Result.Text), 64000)
+	for _, name := range snap.Result.Workflows {
+		if !slices.Contains(a.Evidence, name) {
+			a.Evidence = append(a.Evidence, name)
+		}
+	}
+	// Save a minimal receipt, not another copy of the request or transcript.
+	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, SHA: r.Job.SHA}
+	r.Error = short(redact.Text(snap.Error), 2048)
+	q.put("receipt", r.ID, t.ID, r)
+	if t.Status == Paused || terminal(t.Status) {
+		a.Status = t.Status
+		q.saveAgent(&a)
+		q.put("task", t.ID, t.ProjectID, t)
+		return q.err
+	}
+	if snap.State != worker.Succeeded {
+		q.failure(&t, &a, snap)
+		return q.err
+	}
+	if err := routing.ValidateProof(a.Workflow, a.Evidence); err != nil {
+		q.stop(&t, &a, err.Error())
+		return q.err
+	}
+	p := must[Project](q, "project", t.ProjectID)
+	if err := q.verify(&t, &a, p, snap); err != nil {
+		q.stop(&t, &a, err.Error())
+		return q.err
+	}
+	a.Progress = 100
+	a.Status = Completed
+	if a.Mode == "run" && (t.Result == "" || !a.ReadOnly || a.Role == "lead") {
+		t.Result = a.Result
+	}
+	q.saveAgent(&a)
+	q.log("info", "agent.complete", t.ID, a.Role+" · "+r.ID)
+	q.advance(&t, p)
+	return q.err
+}
+
+func (q *transaction) progress(t *Task) {
+	steps := children[planStep](q, "agent", t.ID)
+	if len(steps) == 0 {
+		return
+	}
+	sum := 0
+	for _, a := range steps {
+		sum += a.Progress
+	}
+	pct := min(99, sum/len(steps))
+	if pct/25 > t.Progress/25 {
+		q.notify(*t, "progress", fmt.Sprintf("%s · %d%%", t.Title, pct), nil)
+	}
+	t.Progress = max(t.Progress, pct)
+	t.UpdatedAt = stamp(q.now)
+	q.put("task", t.ID, t.ProjectID, t)
+}
+
+func (q *transaction) watch(t *Task, r *attempt, snap worker.Snapshot) {
+	if terminal(t.Status) || t.Status == Paused {
+		return
+	}
+	if snap.Progress.After(r.LastProgress) {
+		r.LastProgress = snap.Progress
+		r.NudgeStage = 0
+	}
+	watch := routing.Watch{Started: r.Started, Heartbeat: snap.Heartbeat, Progress: r.LastProgress, Stage: r.NudgeStage, Waiting: t.Status == Waiting || snap.Stage == "approval", LongRunning: snap.Stage != "omp"}
+	switch routing.Evaluate(q.now, watch) {
+	case routing.Nudge:
+		q.control(r.ID, omp.Control{Kind: "steer", Text: "Please report observable progress and any blocker before continuing."})
+		q.log("info", "freshness.nudge", t.ID, r.ID)
+		r.NudgeStage++
+	case routing.Dead, routing.Escalate:
+		if r.NudgeStage < 3 {
+			q.log("warn", "freshness.escalated", t.ID, "Awaiting a conclusive worker receipt for "+r.ID)
+			q.notify(*t, "alert", "No recent progress. Check worker "+r.WorkerID, nil)
+			r.NudgeStage = 3
+		}
+	}
+}
+func (q *transaction) state(sid string, state omp.State) {
+	s := must[Session](q, "session", sid)
+	if state.Model != "" {
+		s.Model = state.Model
+	}
+	if state.Thinking != "" {
+		s.Thinking = state.Thinking
+	}
+	if state.ContextWindow != 0 || state.ContextPercent != 0 {
+		s.ContextPercent = state.ContextPercent
+	}
+	if state.UsageLimit != "" {
+		s.Limit = state.UsageLimit
+		s.ResetsAt = state.ResetsAt
+	}
+	s.UpdatedAt = stamp(q.now)
+	q.put("session", sid, s.TaskID, s)
+}
+func (q *transaction) recordUsage(t *Task, r *attempt, sid, model string, u omp.Usage, when time.Time) {
+	s := must[Session](q, "session", sid)
+	if model == "" {
+		model = s.Model
+	}
+	provider, _, ok := strings.Cut(model, "/")
+	if !ok {
+		provider = ""
+	}
+	if when.IsZero() || when.After(q.now.Add(5*time.Minute)) {
+		when = q.now
+	}
+	if u.CostUSD < 0 || u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 {
+		q.fail(errors.New("negative usage delta"))
+		return
+	}
+	item := Usage{id(), t.ID, sid, t.ProjectID, r.WorkerID, r.ID, model, provider, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostUSD, u.CostKnown, stamp(when)}
+	q.put("usage", item.ID, t.ID, item)
+	t.Cost += u.CostUSD
+	t.CostKnown = t.CostKnown && u.CostKnown
+	s.Tokens += max(u.Total, u.Input+u.Output+u.CacheRead+u.CacheWrite)
+	s.Cost += u.CostUSD
+	s.CostKnown = s.CostKnown && u.CostKnown
+	r.Measured = true
+	r.Budget = max(0, r.Budget-u.CostUSD)
+	q.put("session", sid, t.ID, s)
+	q.put("task", t.ID, t.ProjectID, *t)
+}
+func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Event) {
+	v := e.Event
+	if a.SessionID == "" {
+		return
+	}
+	if v.State != nil {
+		q.state(a.SessionID, *v.State)
+	}
+	if v.Usage != nil {
+		q.recordUsage(t, r, a.SessionID, v.Model, *v.Usage, e.Time)
+	}
+	switch v.Kind {
+	case "approval", "question":
+		if t.Status == Paused || terminal(t.Status) {
+			return
+		}
+		d := dialog{Approval: Approval{ID: id(), TaskID: t.ID, SessionID: a.SessionID, Kind: v.Kind, Question: short(redact.Text(v.Text), 8192), Options: append([]string{}, v.Options...), Status: "pending", CreatedAt: stamp(q.now)}, AttemptID: r.ID, RemoteID: v.ID}
+		q.put("dialog", d.ID, t.ID, d)
+		q.transition(t, Waiting, "operator response required")
+		q.notify(*t, v.Kind, d.Question, &d)
+	case "dialog_closed":
+		for _, d := range children[dialog](q, "dialog", t.ID) {
+			if d.AttemptID == r.ID && d.RemoteID == v.ID && d.Status == "pending" {
+				d.Status = "expired"
+				q.put("dialog", d.ID, t.ID, d)
+			}
+		}
+		q.clearWaiting(t)
+	case "assistant":
+		q.message(a.SessionID, "assistant", v.Text)
+	case "workflow":
+		if v.Workflow != "" && !slices.Contains(a.Evidence, v.Workflow) {
+			a.Evidence = append(a.Evidence, v.Workflow)
+		}
+	case "tool_start", "tool_end":
+		q.message(a.SessionID, "tool", v.Kind+" "+v.Tool)
+	case "agent", "notice", "error":
+		q.message(a.SessionID, "system", strings.TrimSpace(v.Agent+" "+v.Text))
+		if v.Kind == "error" {
+			q.log("warn", "omp.error", t.ID, v.Text)
+		}
+	}
+}
+func (q *transaction) stop(t *Task, a *planStep, reason string) {
+	a.Status = Failed
+	q.saveAgent(a)
+	q.interrupt(t.ID)
+	q.transition(t, Failed, reason)
+}
+func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
+	reason := snap.Error
+	if reason == "" {
+		reason = snap.State
+	}
+	f := routing.Classify(errors.New(reason), a.Tries-1, t.MaxRetries)
+	q.log("warn", "failure."+f.Class, t.ID, reason)
+	if snap.State == worker.Lost {
+		reason = "unconfirmed effects after executor loss; inspect before explicit retry"
+	} else if snap.State == worker.Failed && a.Mode == "run" && a.Tries <= t.MaxRetries && (f.Retry || snap.Result.Retryable) {
+		if f.Failover && len(a.Failover) > 0 {
+			a.Model = a.Failover[0]
+			a.Failover = a.Failover[1:]
+		}
+		if a.ReadOnly && a.Result == "" {
+			a.WorkerID = ""
+			if t.AgentCount == 1 {
+				t.WorkerID = ""
+			}
+		}
+		a.Next = q.now.Add(max(f.Delay, 2*time.Second))
+		a.Status = Queued
+		a.Progress = 0
+		q.saveAgent(a)
+		q.transition(t, Queued, "backoff: "+f.Class)
+		return
+	}
+	q.stop(t, a, reason)
+}
