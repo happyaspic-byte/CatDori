@@ -36,9 +36,10 @@ func openRegular(root *os.Root, name string) (*os.File, os.FileInfo) {
 type journalHeader struct{ Type, ID, ParentSession, ForkTrigger string }
 
 func sessionHeader(file *os.File) journalHeader {
-	// Current OMP files may have a title record before the session header.
+	// Match OMP 19.7's 1 MiB prefix in session-header-id.ts, including
+	// the optional title slot. Multi-root sessions can have large headers.
 	var header journalHeader
-	decoder := json.NewDecoder(io.NewSectionReader(file, 0, 64<<10))
+	decoder := json.NewDecoder(io.NewSectionReader(file, 0, 1<<20))
 	if decoder.Decode(&header) != nil {
 		return journalHeader{}
 	}

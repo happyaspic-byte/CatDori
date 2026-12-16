@@ -15,17 +15,32 @@ let uncertain;
 let deductLabel;
 let canLabel;
 
-// On one core, OMP's npm runtime can accept a prompt before its session
-// daemon is listening. Join its normal connection before declaring ready.
-// The standalone build bundles its own client without this module export.
-async function awaitSessionDaemon(ctx) {
-  if (!ctx.sessionManager.getSessionFile()) return;
-  const {availableParallelism} = await import("node:os");
-  if (availableParallelism() !== 1) return;
+// The npm runtime can accept a prompt before its session daemon is
+// listening. The standalone build has its own bundled client.
+async function prepareSession(ctx) {
+  const manager = ctx.sessionManager;
+  const file = manager.getSessionFile();
+  if (!file) return;
   const {isCompiledBinary} = await import("@oh-my-pi/pi-utils");
-  if (isCompiledBinary()) return;
-  const {daemonClient} = await import("@oh-my-pi/pi-coding-agent/daemon/client");
-  await daemonClient();
+  if (!isCompiledBinary()) {
+    const {daemonClient, DaemonTimeoutError} = await import("@oh-my-pi/pi-coding-agent/daemon/client");
+    try {
+      await daemonClient();
+    } catch (error) {
+      // A busy worker can exceed OMP's launch window. Rejoin once
+      // before prompting. Respect access errors and launch backoff.
+      if (!(error instanceof DaemonTimeoutError) &&
+          !error?.message?.startsWith("The omp daemon did not answer at ")) throw error;
+      await daemonClient();
+    }
+  }
+  // Let OMP publish a new session before a billable request. A successful
+  // daemon handshake alone does not establish that it can save history.
+  const {existsSync} = await import("node:fs");
+  if (!existsSync(file)) {
+    await manager.ensureOnDisk();
+    if (!existsSync(file)) throw new Error("OMP session was not saved");
+  }
 }
 
 // OMP uses one cost gate for the agent tree and for each request in
@@ -291,7 +306,7 @@ export default function observe(pi) {
   }
   pi.on("session_start", async (_, ctx) => {
     if (ctx.agent.kind === "main") {
-      await awaitSessionDaemon(ctx);
+      await prepareSession(ctx);
       if (limit > 0) await bindLimit(ctx, report);
     }
     if (limit > 0) session = await watchCosts(ctx, pi.events);

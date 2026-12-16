@@ -98,6 +98,62 @@ func TestRPCDaemonGrace(t *testing.T) {
 	}
 }
 
+func TestSessionStorage(t *testing.T) {
+	for _, mode := range []string{"new", "missing", "resume", "matched", "mismatch", "outside", "directory", "symlink", "full-header", "oversized-header"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			r := Request{SessionDir: dir, SessionID: "example", ReadOnly: mode != "missing"}
+			s := State{SessionID: sessionID(r.SessionID)}
+			s.SessionFile = filepath.Join(dir, "example_"+s.SessionID+".jsonl")
+			switch mode {
+			case "new", "missing":
+			case "resume":
+				r.RequireHistory = true
+			case "outside":
+				s.SessionFile = filepath.Join(t.TempDir(), filepath.Base(s.SessionFile))
+			case "directory":
+				if err := os.Mkdir(s.SessionFile, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				if err := os.Symlink(filepath.Join(dir, "absent"), s.SessionFile); err != nil {
+					t.Skip(err)
+				}
+			default:
+				id := s.SessionID
+				if mode == "mismatch" {
+					id = "other"
+				}
+				header := `{"type":"session","id":"` + id + `"}`
+				if mode == "full-header" || mode == "oversized-header" {
+					// OMP counts the title slot and the header in the same window.
+					prefix := `{"type":"title","v":1,"title":"","updatedAt":"2026-12-01T00:00:00Z","pad":""}` + "\n"
+					n := 1<<20 - len(prefix) - len(header)
+					if mode == "oversized-header" {
+						n++
+					}
+					header = prefix + header[:len(header)-1] + strings.Repeat(" ", n) + "}"
+				}
+				if err := os.WriteFile(s.SessionFile, []byte(header), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode == "new" || mode == "matched" || mode == "full-header"
+			if ok := sessionStorageReady(r, s); ok != want {
+				t.Fatalf("session ready=%t, want %t", ok, want)
+			}
+			after, err := os.ReadDir(dir)
+			if err != nil || len(after) != len(before) {
+				t.Fatalf("unexpected directory change %v, err=%v", after, err)
+			}
+		})
+	}
+}
+
 func TestSessionIdentity(t *testing.T) {
 	id := sessionID("project/task1")
 	if id != sessionID(id) || id != sessionID("project/task1") || id == sessionID("project/task2") {

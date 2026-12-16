@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -227,6 +228,41 @@ type turn struct {
 	costRefused, costUnconfirmed   bool
 }
 
+// OMP owns the transcript. Verify the selected file's identity and
+// append access without writing any bytes to it. Read-only reviews run
+// without extensions, so a new journal may not exist until OMP replies.
+func sessionStorageReady(r Request, s State) bool {
+	if !ownSession(r, s) {
+		return false
+	}
+	root, err := os.OpenRoot(r.SessionDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	name := filepath.Base(s.SessionFile)
+	info, err := root.Lstat(name)
+	if os.IsNotExist(err) && r.ReadOnly && !r.RequireHistory {
+		// Probe creation with a unique empty file outside OMP's *.jsonl set.
+		probe := ".catdori-" + uuid.NewString()
+		f, err := root.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return false
+		}
+		return errors.Join(f.Close(), root.Remove(probe)) == nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := root.OpenFile(name, os.O_RDWR|os.O_APPEND, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	return err == nil && os.SameFile(info, st) && sessionHeader(f).ID == s.SessionID
+}
+
 func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error {
 	state, tools, err := t.startup(ctx)
 	if err != nil {
@@ -248,6 +284,9 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	}
 	if state.Model == nil {
 		return ErrNoModel
+	}
+	if !sessionStorageReady(r, projectState(state)) {
+		return errSessionPersistence
 	}
 	actual := state.Model.Provider + "/" + state.Model.ID
 	if strings.Contains(r.Model, "/") && actual != r.Model {

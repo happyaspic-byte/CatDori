@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -141,6 +142,14 @@ func TestRealOMPResume(t *testing.T) {
 	var ready bool
 	first, err := Run(ctx, r, func(e Event) error {
 		if e.Kind == "ready" && e.PID > 0 && e.State != nil && e.State.SessionFile != "" {
+			file, err := os.Open(e.State.SessionFile)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			if sessionHeader(file).ID != sessionID(r.SessionID) || mock.Count() != 0 {
+				t.Error("expected the saved session header before the first model request")
+			}
 			ready = true
 		}
 		return nil
@@ -177,6 +186,69 @@ func TestRealOMPResume(t *testing.T) {
 	}
 	if mock.Count() != 2 {
 		t.Fatalf("unexpected provider calls: %d", mock.Count())
+	}
+}
+
+// A session must be writable before a billable request. Read-only
+// reviews also need history, even though they disable all extensions.
+func TestRealOMPUnwritableHistory(t *testing.T) {
+	requireRealOMP(t)
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires POSIX directory mode bits")
+	}
+	for _, mode := range []string{"new", "read-only", "resume"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, r := realOMP(t)
+			r.ReadOnly = mode == "read-only"
+			mock := omptest.Start(t, func(omptest.Request) omptest.Reply {
+				return omptest.Reply{Text: "one saved response"}
+			})
+			path, deny, restore := r.SessionDir, os.FileMode(0500), os.FileMode(0700)
+			if mode == "resume" {
+				first, err := Run(ctx, r, nil, nil)
+				if err != nil || first.State.SessionFile == "" || mock.Count() != 1 {
+					t.Fatalf("preparing saved session: %v", err)
+				}
+				path, deny, restore = first.State.SessionFile, 0400, 0600
+				r.RequireHistory = true
+			}
+			if err := os.Chmod(path, deny); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(path, restore); err != nil {
+					t.Error(err)
+				}
+			})
+			var probe *os.File
+			var err error
+			if r.RequireHistory {
+				probe, err = os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+			} else {
+				probe, err = os.CreateTemp(path, "probe-")
+			}
+			if err == nil {
+				probe.Close()
+				t.Skip("worker bypasses POSIX write restrictions")
+			} else if !os.IsPermission(err) {
+				t.Fatal(err)
+			}
+			before := mock.Count()
+			ready := false
+			res, err := Run(ctx, r, func(e Event) error {
+				if e.Kind == "ready" {
+					ready = true
+				}
+				return nil
+			}, nil)
+			calls := mock.Count() - before
+			t.Logf("write refused: mode=%s ready=%t calls=%d unstreamed=%d tokens=%d code=%s",
+				mode, ready, calls, len(res.Unstreamed), res.Usage.Total, res.Code)
+			if err == nil || res.Code != SessionPersistenceCode || res.Retryable || ready ||
+				calls != 0 || res.Usage.Total != 0 || len(res.Unstreamed) != 0 {
+				t.Fatalf("expected a persistence failure before prompting, result=%+v err=%v", res, err)
+			}
+		})
 	}
 }
 
