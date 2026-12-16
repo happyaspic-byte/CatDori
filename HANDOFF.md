@@ -29,3 +29,21 @@ commit and package only from a clean checkout. Never publish a tag to reserve
 a name, bypass a failed check, or delete an unmerged branch. Use a separate
 release record for final merge and artifact hashes, which cannot be embedded
 in their own source commit.
+
+## Review checkpoint
+
+The [API contract](docs/api/README.md), [development setup](docs/development/README.md),
+[compiled process tests](docs/testing/e2e.md) and
+[release runbook](docs/releases/README.md) describe the current gates.
+Run the standalone OMP process tests with Superkit, then the locked npm
+integration script against the actual package. Record the candidate and
+merged runs separately. Include `TestCompiledConversationRecovery` and
+`TestCompiledParallelAdvisors`. Look at failed attempts with
+`catdori task attempts ID` before retrying. For a missing OMP history restore
+the original worker session before continuing.
+
+A version-file change on main triggers the cross-platform release verification
+after CI. Check every native job, artifact SHA and the latest remote base.
+On a fresh machine the package runner must install Chromium and OpenSSH
+independently of the first verification job. The release workflow does not
+create a tag or publish packages.
