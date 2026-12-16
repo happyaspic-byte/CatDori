@@ -319,6 +319,54 @@ func offersModels(n node, a planStep, steps []planStep) bool {
 	}
 	return true
 }
+
+// supports only checks assignment constraints. A busy worker remains a
+// valid destination for a queued retry, subject to admission at dispatch.
+func supports(n node, p Project, t Task, a planStep, steps []planStep, s Settings) bool {
+	if projectDir(p, n) == "" || a.WorkerID != "" && a.WorkerID != n.ID || t.WorkerID != "" && t.WorkerID != n.ID {
+		return false
+	}
+	if (a.Mode == "run" || a.Mode == "review") && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, a, steps)) {
+		return false
+	}
+	if routing.NeedsSuperkit(a.Workflow) && (!s.Superkit || !n.Caps.Superkit) {
+		return false
+	}
+	for _, tool := range routing.Requirements(a.Workflow) {
+		if !slices.Contains(n.Caps.Tools, tool) {
+			return false
+		}
+	}
+	return true
+}
+
+// Prefer the first configured failover which can run with the existing
+// session and worktree. If all workers are offline, retain the requested
+// order and let the queue wait for the original worker to reconnect.
+func (q *transaction) selectFailover(t Task, a *planStep) {
+	p := must[Project](q, "project", t.ProjectID)
+	s := must[Settings](q, "settings", "global")
+	steps := children[planStep](q, "agent", t.ID)
+	nodes := all[node](q, "worker")
+	selected := 0
+	for i, model := range a.Failover {
+		candidate := *a
+		candidate.Model = model
+		if slices.ContainsFunc(nodes, func(n node) bool {
+			return n.Status == "online" && n.Identity != "" && supports(n, p, t, candidate, steps, s)
+		}) {
+			selected = i
+			break
+		}
+	}
+	a.Model = a.Failover[selected]
+	a.Failover = a.Failover[selected+1:]
+	session := must[Session](q, "session", a.SessionID)
+	session.Model, session.Limit, session.ResetsAt = a.Model, "", 0
+	q.put("session", session.ID, session.TaskID, session)
+	q.log("info", "model.failover", t.ID, a.Role+" · "+a.Model)
+}
+
 func (h *Hub) dispatch(q *transaction, nodes []node) {
 	queue := list[Task](q, "task", "AND json_extract(data,'$.status') IN ('queued','running','blocked') ORDER BY rowid")
 	if len(queue) == 0 {
@@ -406,26 +454,7 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 			var choices []routing.Worker
 			for _, n := range nodes {
 				c := loads[n.ID]
-				if !c.load.Online || len(n.Projects) > 0 && !slices.Contains(n.Projects, t.ProjectID) || projectDir(p, n) == "" {
-					continue
-				}
-				if a.WorkerID != "" && n.ID != a.WorkerID || t.WorkerID != "" && n.ID != t.WorkerID {
-					continue
-				}
-				if isOMP && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, a, steps)) {
-					continue
-				}
-				if routing.NeedsSuperkit(a.Workflow) && (!settings.Superkit || !n.Caps.Superkit) {
-					continue
-				}
-				suitable := true
-				for _, required := range routing.Requirements(a.Workflow) {
-					if !slices.Contains(n.Caps.Tools, required) {
-						suitable = false
-						break
-					}
-				}
-				if suitable {
+				if c.load.Online && supports(n, p, t, a, steps, settings) {
 					choices = append(choices, c.load)
 				}
 			}

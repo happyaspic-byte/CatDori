@@ -178,3 +178,22 @@ func TestRuntimeReviewResumedAccounting(t *testing.T) {
 		t.Fatalf("accounting mismatch")
 	}
 }
+func TestRuntimeReviewAvailableFallback(t *testing.T) {
+	h, now := reviewClock(t)
+	p := h.project(t)
+	h.test(t, func(q *transaction) {
+		n := must[node](q, "worker", "local")
+		n.Caps.Models = []omp.Model{{Provider: "test", ID: "primary"}, {Provider: "test", ID: "available"}}
+		q.put("worker", "local", "", n)
+	})
+	reviewPolicy(t, h, map[string]routing.Role{"lead": {Model: "test/primary", Thinking: "medium", Failover: []string{"test/unavailable", "test/available"}}})
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "Which models?", MaxRetries: 2})
+	first := h.take(t)[0]
+	h.job(t, "run", worker.Snapshot{State: worker.Failed, Result: omp.Result{Code: "http_503", Retryable: true, Usage: omp.Usage{Total: 15, CostKnown: true, CostUSD: 0.00002}}, Error: "provider unavailable"})
+	*now = now.Add(11 * time.Second)
+	runs := h.take(t)
+	if len(runs) != 1 || runs[0].Job.Model != "test/available" || runs[0].WorkerID != first.WorkerID || !runs[0].Job.RequireHistory {
+		v := h.view(t)
+		t.Fatalf("usable failover unavailable, jobs=%d model=%s remaining=%v state=%s reason=%s", len(runs), v.Agents[0].Model, v.Agents[0].Failover, v.Tasks[0].Status, v.Tasks[0].Reason)
+	}
+}

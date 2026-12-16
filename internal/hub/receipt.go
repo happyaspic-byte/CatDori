@@ -449,18 +449,14 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 	if snap.State == worker.Lost {
 		reason = "unconfirmed effects after executor loss; inspect before explicit retry"
 	} else if snap.State == worker.Failed && (a.Mode == "run" || a.Mode == "review") && a.Tries <= t.MaxRetries && (f.Retry || f.Class == "unknown" && snap.Result.Retryable) {
-		if f.Failover && len(a.Failover) > 0 {
-			a.Model = a.Failover[0]
-			a.Failover = a.Failover[1:]
-			s := must[Session](q, "session", a.SessionID)
-			s.Model, s.Limit, s.ResetsAt = a.Model, "", 0
-			q.put("session", s.ID, s.TaskID, s)
-		}
 		if a.Mode == "run" && a.ReadOnly && !a.HasHistory {
 			a.WorkerID = ""
 			if t.AgentCount == 1 {
 				t.WorkerID = ""
 			}
+		}
+		if f.Failover && len(a.Failover) > 0 {
+			q.selectFailover(*t, a)
 		}
 		a.Next = q.now.Add(max(f.Delay, 2*time.Second))
 		a.Status = Queued
