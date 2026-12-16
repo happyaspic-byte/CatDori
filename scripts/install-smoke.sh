@@ -33,7 +33,7 @@ test ! -e "$bin/catdori"
 test ! -e "$bin/catdori.installed"
 test ! -e "$CATDORI_HOME"
 install_local
-client setup --listen "$addr" --yes
+client setup --listen "$addr" --omp "$tmp/no-local-omp" --yes
 client start
 client health
 if client project add accidental-local "$tmp/projects" --remote-only; then

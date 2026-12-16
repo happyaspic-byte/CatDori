@@ -115,32 +115,36 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 		if e != nil {
 			return e
 		}
-		if _, e := os.Lstat(filepath.Join(dir, hubUnit)); !os.IsNotExist(e) {
-			return errors.New("systemd unit exists without a matching registration; check --home before uninstall")
+		for _, name := range unitNames(true) {
+			if _, e := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(e) {
+				return fmt.Errorf("%s exists without a matching registration; check --home before uninstall", name)
+			}
 		}
 	}
 
 	var tx serviceChanges
 	defer tx.finish(&err)
-	if !fresh {
+	if fresh {
+		if stillEmpty, e := emptyHome(c.home); e != nil || !stillEmpty {
+			return errors.New("data directory changed during uninstall")
+		}
+	} else {
 		if err := maintenance.CheckIdle(ctx, c.home); err != nil {
 			return err
 		}
-	}
-	if len(names) == 0 && !fresh {
-		if err := c.stop(ctx); err != nil {
-			return err
-		}
-	} else if len(names) > 0 {
-		for _, name := range []string{timerUnit, hubUnit} {
-			if prior[name].active {
-				if err := tx.change(ctx, name, "stop", "start"); err != nil {
-					return err
+		if len(names) == 0 {
+			if err := c.stop(ctx); err != nil {
+				return err
+			}
+		} else {
+			for _, name := range []string{timerUnit, hubUnit} {
+				if prior[name].active {
+					if err := tx.change(ctx, name, "stop", "start"); err != nil {
+						return err
+					}
 				}
 			}
 		}
-	}
-	if !fresh {
 		l, err := instance.Lock(c.home)
 		if err != nil {
 			return err
@@ -149,8 +153,6 @@ func (c *client) uninstallAt(ctx context.Context, exe string) (err error) {
 		if err := maintenance.CheckIdle(ctx, c.home); err != nil {
 			return err
 		}
-	} else if stillEmpty, e := emptyHome(c.home); e != nil || !stillEmpty {
-		return errors.New("data directory changed during uninstall")
 	}
 	if len(names) > 0 {
 		for _, name := range []string{timerUnit, hubUnit} {
