@@ -507,8 +507,10 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		diagnostic = code + " " + reason
 	}
 	f := routing.Classify(errors.New(diagnostic), a.Tries-1, t.MaxRetries)
-	if snap.State == worker.Lost {
-		f.Class = "uncertain"
+	if snap.State == worker.Lost || snap.Result.Code == omp.SessionPersistenceCode {
+		// Do not let a transient provider error in the same receipt
+		// authorize a repeat when the native history may be incomplete.
+		f = routing.Failure{Class: "uncertain"}
 	}
 	q.incident(*t, *a, f.Class, reason)
 	q.log("warn", "failure."+f.Class, t.ID, reason)

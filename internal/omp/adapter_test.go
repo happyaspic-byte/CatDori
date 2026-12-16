@@ -76,14 +76,20 @@ func TestEnvironment(t *testing.T) {
 }
 
 func TestRPCDaemonGrace(t *testing.T) {
-	for _, explicit := range []string{"", "OMP_DAEMON_IDLE_GRACE_MS=", "OMP_DAEMON_IDLE_GRACE_MS=0", "OMP_DAEMON_IDLE_GRACE_MS=45000"} {
+	if daemonGrace <= versionLimit+startupLimit {
+		t.Fatal("default daemon grace must cover version detection and RPC startup with time for dispatch")
+	}
+	for _, explicit := range []string{
+		"", "OMP_DAEMON_IDLE_GRACE_MS=", "OMP_DAEMON_IDLE_GRACE_MS=0",
+		"OMP_DAEMON_IDLE_GRACE_MS=30000", "OMP_DAEMON_IDLE_GRACE_MS=45000",
+	} {
 		src := []string{"PATH=/bin", "CATDORI_HOME=/private"}
 		if explicit != "" {
 			src = append(src, explicit)
 		}
 		want := explicit
 		if explicit == "" || strings.HasSuffix(explicit, "=") {
-			want = "OMP_DAEMON_IDLE_GRACE_MS=30000"
+			want = "OMP_DAEMON_IDLE_GRACE_MS=120000"
 		}
 		if got := rpcEnvironment(src); !slices.Equal(got, []string{"PATH=/bin", want}) {
 			t.Fatalf("RPC environment for %q: %v", explicit, got)

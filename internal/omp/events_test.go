@@ -135,7 +135,8 @@ func TestPromptCompletion(t *testing.T) {
 	if err := tr.receive(p); err == nil || tr.result.Retryable || tr.result.Code != "cost_cap" {
 		t.Fatal("lost session cost cap")
 	}
-	if err := tr.receive(rpc.NoticeEvent{Source: rpc.Ptr("session-persistence"), Level: "error"}); err == nil {
-		t.Fatal("lost persistence failure")
+	notice := rpc.NoticeEvent{Source: rpc.Ptr("session-persistence"), Level: "error", Message: "private diagnostic"}
+	if err := tr.receive(notice); !errors.Is(err, errSessionPersistence) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("persistence diagnostic: %v", err)
 	}
 }

@@ -58,7 +58,7 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		return t.dialog(f.Value)
 	case rpc.NoticeEvent:
 		if persistenceError(f) {
-			return errors.New("OMP failed to persist this session")
+			return errSessionPersistence
 		}
 		if f.Level == "error" {
 			return t.emit(Event{Kind: "error", Text: redact.Text(f.Message)})

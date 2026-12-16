@@ -51,19 +51,30 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 		}
 	}()
 	defer func() {
-		if e := p.close(err != nil); e != nil {
-			err = errors.Join(err, fmt.Errorf("OMP shutdown: %w", e))
-		}
+		err = result.finish(err, p.close(err != nil))
 	}()
 	if emit == nil {
 		emit = func(Event) error { return nil }
 	}
 	t := turn{runtime: p, emit: emit, inbox: inbox, dialogs: make(map[string]dialog), requestID: uuid.NewString()}
 	err = t.run(ctx, r, cmd)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && !errors.Is(err, errSessionPersistence) {
 		err = ctx.Err()
 	}
 	return t.result, err
+}
+
+func (r *Result) finish(err, shutdownErr error) error {
+	if shutdownErr != nil {
+		err = errors.Join(err, fmt.Errorf("OMP shutdown: %w", shutdownErr))
+	}
+	// A late storage error takes precedence over provider retry advice.
+	// Keep all measured usage even if OMP could not save the transcript.
+	if errors.Is(err, errSessionPersistence) {
+		r.Code = SessionPersistenceCode
+		r.Retryable = false
+	}
+	return err
 }
 
 func prompt(r Request) (rpc.PromptCommand, error) {

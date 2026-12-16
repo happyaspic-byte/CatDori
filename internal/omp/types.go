@@ -5,6 +5,10 @@ package omp
 // TestedVersion is the npm @oh-my-pi/pi-coding-agent version used for compatibility tests.
 const TestedVersion = "19.7.0"
 
+// SessionPersistenceCode marks a failed native history write. A provider
+// request or tool action may already have taken effect.
+const SessionPersistenceCode = "session_persistence"
+
 // Request starts one turn. Dir, SessionDir, Executable and SuperkitPath are
 // worker-controlled paths, never taken verbatim from a messenger prompt.
 // Reuse SessionDir and SessionID for each turn to resume the same transcript.
