@@ -153,6 +153,11 @@ func Start(t testing.TB, respond func(Request) Reply) *Server {
 			}
 		}
 		if reply.Status > 0 {
+			// Make the retry window reproducible when testing concurrent
+			// requests. Without a hint the client picks a random delay.
+			if reply.Status == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", "1")
+			}
 			http.Error(w, `{"error":{"message":"test response"}}`, reply.Status)
 			return
 		}

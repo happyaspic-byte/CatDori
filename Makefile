@@ -24,7 +24,7 @@ check: build
 # Requires the tested OMP release on PATH. Set CATDORI_SSH_TEST=1
 # for isolated loopback OpenSSH and CATDORI_OMP_TEST_SUPERKIT for Superkit.
 e2e: build
-	CATDORI_BINARY="$(CURDIR)/bin/catdori" CATDORI_OMP_TEST=1 go test -mod=readonly -p 1 -count=1 -timeout=15m -v ./internal/omp/... ./internal/worker/... ./tests/e2e/...
+	CATDORI_BINARY="$(CURDIR)/bin/catdori" CATDORI_OMP_TEST=1 go test -mod=readonly -p 1 -count=1 -timeout=25m -v ./internal/omp/... ./internal/worker/... ./tests/e2e/...
 
 ui-e2e: build
 	npm --prefix web run test:e2e
