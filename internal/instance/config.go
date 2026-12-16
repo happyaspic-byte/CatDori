@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/gofrs/flock"
@@ -68,7 +69,8 @@ func (c Config) Authenticate(token string) (Account, bool) {
 }
 func (c Config) Validate() error {
 	h, p, e := net.SplitHostPort(c.Listen)
-	if e != nil || !net.ParseIP(h).IsLoopback() || p == "" {
+	port, err := strconv.ParseUint(p, 10, 16)
+	if e != nil || !net.ParseIP(h).IsLoopback() || err != nil || port == 0 {
 		return errors.New("listen must be a loopback IP and port; use a TLS reverse proxy for remote access")
 	}
 	admin := false
