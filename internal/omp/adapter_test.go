@@ -136,6 +136,54 @@ func TestArguments(t *testing.T) {
 	}
 }
 
+func TestBudgetedConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		request             Request
+		budget, concurrency bool
+	}{
+		{"no-caps", Request{}, false, false},
+		{"agents-only", Request{MaxAgents: 2}, false, true},
+		{"legacy", Request{MaxCost: 1}, true, false},
+		{"turn", Request{TurnBudget: 1}, true, false},
+		{"both", Request{TurnBudget: 1, MaxAgents: 2}, true, true},
+		{"read-only", Request{ReadOnly: true, TurnBudget: 1, MaxAgents: 2}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &runtime{scratch: t.TempDir()}
+			r := tc.request
+			r.SessionDir, r.SessionID = t.TempDir(), "limits"
+			if r.TurnBudget > 0 {
+				if _, err := prepareCostLimit(t.Context(), &r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args, err := p.args(r, false)
+			if err != nil || slices.Contains(args, "--config") != (tc.budget || tc.concurrency) {
+				t.Fatalf("unexpected arguments %v err=%v", args, err)
+			}
+			settings := r.limitSettings()
+			if strings.Count(settings, "task:") > 1 || strings.Contains(settings, "  maxConcurrency: 2\n") != tc.concurrency {
+				t.Fatalf("incorrect task limit %q", settings)
+			}
+			for _, key := range []string{`  autoParallel: "off"`, "  workerThreads: 0", "prewalk:\n  auto: \"off\"", "unexpectedStopDetection: mechanical", "ttsr:\n  judge: \"off\"", "mnemopi:\n  autoRecall: false"} {
+				if strings.Contains(settings, key) != tc.budget {
+					t.Fatalf("unexpected policy for %q in %q", key, settings)
+				}
+			}
+			code, err := os.ReadFile(filepath.Join(p.scratch, "observer.ts"))
+			if r.ReadOnly {
+				if !os.IsNotExist(err) || slices.Contains(args, "--extension") {
+					t.Fatal("read-only profile loaded an extension")
+				}
+			} else if err != nil || strings.Contains(string(code), "__COST_LIMIT__") ||
+				strings.Contains(string(code), "const limit = 0;") == tc.budget {
+				t.Fatal("child effort policy did not match the budget")
+			}
+		})
+	}
+}
+
 func TestDiagnosticBoundaries(t *testing.T) {
 	for _, msg := range []string{"No default model selected.", "No models available."} {
 		for i := 0; i <= len(msg); i++ {

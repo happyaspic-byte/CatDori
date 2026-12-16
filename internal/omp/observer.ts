@@ -1,5 +1,59 @@
-// This file is embedded and loaded through OMP's extension API. It observes
-// typed hooks only. No prompts, arguments or context bytes are sent to the hub.
+// This file is embedded and loaded through OMP's extension API.
+// No prompts, arguments or context bytes are sent to the hub.
+
+// OMP rebinds this module's factory to every subagent. With a cost limit,
+// task.workerThreads=0 keeps the tree in one JS realm. The native gate
+// meters the agent requests but misses asynchronous task-label calls.
+const limit = __COST_LIMIT__;
+const sessions = new Set();
+let closedCost = 0;
+let spawning = false;
+let hasLabels = false;
+let refuse;
+
+function watchCosts(ctx, report) {
+  const manager = ctx.sessionManager;
+  const main = ctx.agent.kind === "main";
+  if (main) refuse = () => report(ctx, "cost_refused", true);
+  // --max-cost includes prior root spend. A resumed child's history
+  // belongs to an earlier turn and cannot consume this allowance again.
+  const base = main ? 0 : manager.getUsageStatistics().cost;
+  let cursor = manager.getEntries().length;
+  let previous = -1, charged = 0, folded = 0;
+  function cost() {
+    const current = manager.getUsageStatistics().cost;
+    if (current === previous) return charged;
+    previous = current;
+    const entries = manager.getEntries();
+    for (; cursor < entries.length; cursor++) {
+      const row = entries[cursor];
+      if (row.type === "model_usage" && row.purpose === "task-label") hasLabels = true;
+      // A completed task can also copy its child's bill into the parent.
+      const msg = row.message;
+      if (msg?.role === "toolResult" && msg.toolName === "task") {
+        folded += msg.details?.usage?.cost?.total ?? 0;
+      }
+    }
+    charged = Math.max(charged, current - base - folded);
+    return charged;
+  }
+  sessions.add(cost);
+  return () => {
+    if (sessions.delete(cost)) closedCost += cost();
+  };
+}
+
+function overLimit(spawn) {
+  if (!spawning) return false;
+  let spent = closedCost;
+  for (const cost of sessions) spent += cost();
+  // Block before a new task can launch a title request. For ordinary
+  // turns let the native gate handle the refusal unless a label was billed.
+  if (spent < limit || (!spawn && !hasLabels)) return false;
+  refuse?.();
+  return true;
+}
+
 export default function observe(pi) {
   const prefix = "catdori:__RUN_NONCE__:";
   const observed = new Set();
@@ -11,8 +65,25 @@ export default function observe(pi) {
     ctx.ui.notify(prefix + JSON.stringify({ key, value }), "info");
   }
 
+  let close;
+  if (limit > 0) {
+    pi.on("session_shutdown", () => close?.());
+    pi.on("before_subagent_spawn", () => {
+      spawning = true;
+      if (overLimit(true)) return {block: true, reason: "OMP cost limit reached before delegation"};
+    });
+    pi.on("context", (_, ctx) => {
+      if (overLimit(false)) ctx.abort();
+    });
+  }
   pi.on("session_start", (_, ctx) => {
-    if (ctx.agent.kind !== "main") return;
+    if (limit > 0) close = watchCosts(ctx, report);
+    if (ctx.agent.kind !== "main") {
+      // Each subagent binds a fresh extension. The default task agent
+      // can enable auto even when the parent selected a fixed effort.
+      if (limit > 0) pi.setThinkingLevel(pi.getThinkingLevel() ?? "off");
+      return;
+    }
     const entries = ctx.sessionManager.getEntries();
     cursor = entries.length;
     superstack = ctx.skills.some(skill => skill.name === "superstack");

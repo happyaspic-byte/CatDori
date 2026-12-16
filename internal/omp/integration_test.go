@@ -468,7 +468,14 @@ func TestRealOMPChildSummaries(t *testing.T) {
 }
 
 func TestRealOMPLiveModel(t *testing.T) {
+	requireRealOMP(t)
+	t.Run("explicit", func(t *testing.T) { liveModel(t, "high", 0) })
+	t.Run("auto-with-budget", func(t *testing.T) { liveModel(t, "auto", .000039) })
+}
+
+func liveModel(t *testing.T, requested string, budget float64) {
 	ctx, r := realOMP(t)
+	r.TurnBudget = budget
 	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
 		if req.Number == 1 {
 			return omptest.Reply{Tool: "ask", Args: map[string]any{"html": `<form><label>Color <input name="color"></label></form>`}}
@@ -482,7 +489,7 @@ func TestRealOMPLiveModel(t *testing.T) {
 	res, err := Run(ctx, r, func(e Event) error {
 		switch e.Kind {
 		case "question":
-			inbox <- Control{Kind: "model", Model: omptest.ReasoningModel, Thinking: "high"}
+			inbox <- Control{Kind: "model", Model: omptest.ReasoningModel, Thinking: requested}
 			inbox <- Control{Kind: "state"}
 			inbox <- Control{Kind: "answer", ID: e.ID, Approved: true, Text: "red"}
 		case "error":
@@ -490,7 +497,8 @@ func TestRealOMPLiveModel(t *testing.T) {
 		}
 		return nil
 	}, inbox)
-	if err != nil || mock.Count() != 2 || res.State.Model != omptest.ReasoningModel || res.State.Thinking != "high" || res.Text != "done" {
+	if err != nil || mock.Count() != 2 || res.State.Model != omptest.ReasoningModel ||
+		res.State.Thinking != "high" || res.State.ConfiguredThinking == "auto" || res.Text != "done" {
 		t.Fatalf("live model switch err=%v calls=%d result=%#v", err, mock.Count(), res)
 	}
 }

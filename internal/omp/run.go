@@ -77,7 +77,9 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 }
 
 func (t *turn) outcome(err, shutdownErr error) (Result, error) {
-	if err == nil && t.costRefused {
+	// A scoped extension refusal uses ctx.abort(). Keep cancellations from
+	// the caller and any unrelated storage or provider error intact.
+	if t.costRefused && (err == nil || err == errPromptAborted) {
 		t.result.Code, t.result.Retryable = "cost_cap", false
 		err = errors.New("OMP cost limit prevented a model request. Check the budget and workspace before retrying")
 	}
@@ -288,6 +290,11 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	if err = t.snapshot(ctx, "ready"); err != nil {
 		return err
 	}
+	if t.maxCost > 0 {
+		if err = t.emit(Event{Kind: "notice", Text: "OMP cost limit active. Using fixed effort and mechanical stop detection. Automatic prewalk, task splitting, judged rules and automatic memory recall are disabled."}); err != nil {
+			return err
+		}
+	}
 	if !r.ReadOnly {
 		t.children = childBaseline(r, t.result.State)
 	}
@@ -337,6 +344,13 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 			if !t.compactRequested {
 				return nil
 			}
+			// The native gate can miss an already billed task label.
+			// Do not send a queued compact after a refusal or after the
+			// observed charges have exhausted this turn's allowance.
+			if t.costRefused || t.exhausted(t.result.Usage.CostUSD) {
+				t.costRefused = true
+				return t.emit(Event{Kind: "error", Text: "OMP cost limit reached before manual compaction"})
+			}
 			// Manual OMP compaction interrupts a live turn. Wait until all
 			// async tasks settle, then keep servicing hooks during compact.
 			compact = make(chan error, 1)
@@ -357,6 +371,9 @@ func (t *turn) wait(ctx context.Context, ack <-chan error) error {
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				if compactRefused(err) {
+					t.costRefused = true
 				}
 				return t.emit(Event{Kind: "error", Text: redact.Text("OMP compact failed: " + err.Error())})
 			}
@@ -408,6 +425,30 @@ func (t *turn) snapshot(ctx context.Context, kind string) error {
 	s, err := t.GetState(ctx)
 	if err != nil {
 		return err
+	}
+	// OMP 19.7.0 bills its auto classifier ahead of before_agent_start
+	// without consulting or charging the session cost gate. Pin OMP's own
+	// effective level before the prompt and after a live model switch.
+	// Inspect the actual session to cover profile defaults and resumes.
+	if t.maxCost > 0 && value(s.ConfiguredThinkingLevel) == rpc.ConfiguredThinkingLevelAuto {
+		level := string(value(s.ThinkingLevel))
+		if level == "" {
+			level = "off"
+		}
+		if err := t.setModel(ctx, "", level); err != nil {
+			return err
+		}
+		pinned, err := t.GetState(ctx)
+		if err != nil {
+			return err
+		}
+		if pinned.SessionID != s.SessionID || value(pinned.ConfiguredThinkingLevel) == rpc.ConfiguredThinkingLevelAuto {
+			return errors.New("could not disable OMP auto thinking under a cost limit")
+		}
+		s = pinned
+		if err := t.emit(Event{Kind: "notice", Text: "OMP cost limit active. Skipped billed auto thinking and selected " + level}); err != nil {
+			return err
+		}
 	}
 	next := projectState(s)
 	if t.result.State.SessionID != "" && t.result.State.SessionID != s.SessionID {

@@ -12,6 +12,8 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 )
 
+var errPromptAborted = errors.New("OMP turn aborted")
+
 func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 	switch failureSource(frame) {
 	case "session-persistence":
@@ -32,7 +34,7 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 			t.yielded, t.settled = true, f.SessionSettled
 		case rpc.PromptStatusAborted:
 			t.result.Code = "aborted"
-			return errors.New("OMP turn aborted")
+			return errPromptAborted
 		case rpc.PromptStatusError:
 			t.result.Code = "provider"
 			if f.Error == nil {
@@ -168,12 +170,23 @@ func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
 // before a background task needs another request. A typed refusal
 // can then be the only failure notice for the entire turn.
 func failureSource(frame rpc.RpcServerFrameVariant) string {
-	n, ok := frame.(rpc.NoticeEvent)
+	var event any = frame
 	if sub, child := frame.(rpc.SubagentEvent); child {
-		n, ok = sub.Payload.Event.Value.(rpc.NoticeEvent)
+		event = sub.Payload.Event.Value
 	}
-	if ok && n.Level == "error" {
-		return value(n.Source)
+	switch e := event.(type) {
+	case rpc.NoticeEvent:
+		if e.Level == "error" {
+			return value(e.Source)
+		}
+	case rpc.ManualCompactionEndEvent:
+		if !e.Aborted && !value(e.Skipped) && e.Result == nil && compactCostError.MatchString(value(e.ErrorMessage)) {
+			return "cost-gate"
+		}
+	case rpc.AutoCompactionEndEvent:
+		if autoCompactRefused(e) {
+			return "cost-gate"
+		}
 	}
 	return ""
 }
@@ -208,7 +221,11 @@ func (t *turn) collectPending(frame rpc.RpcServerFrameVariant) error {
 		}
 	case rpc.ExtensionUiRequest:
 		if n, ok := f.Value.(rpc.NotifyUiRequest); ok {
-			if o := t.observe(n.Message); o.Key == "usage" {
+			o := t.observe(n.Message)
+			if o.costRefusal() {
+				t.costRefused = true
+			}
+			if o.Key == "usage" {
 				return t.observedUsage(o)
 			}
 		}

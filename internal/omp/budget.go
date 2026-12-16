@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 )
 
 // OMP initializes --max-cost from the root session's entire entry index.
@@ -17,6 +21,65 @@ import (
 type costSeed struct {
 	path  string
 	spent float64
+}
+
+// Use the same absolute limit as the child process. On an older read-only
+// request without a seed or observer this can only check the new charges.
+// OMP still enforces its own historical balance.
+func (p *runtime) exhausted(spent float64) bool {
+	return p.maxCost > 0 && max(p.seed.spent, value(p.sessionCost))+spent >= p.maxCost
+}
+
+// Apply a single temporary OMP overlay, leaving the worker profile untouched.
+// Some optional judges in OMP 19.7.0 call the provider outside its cost gate.
+// Skip automatic recall itself to avoid injecting unfiltered memories when
+// the profile uses the memory relevance judge.
+func (r Request) limitSettings() string {
+	if r.MaxAgents <= 0 && r.MaxCost <= 0 {
+		return ""
+	}
+	settings := "task:\n"
+	if r.MaxAgents > 0 {
+		settings += fmt.Sprintf("  maxConcurrency: %d\n", r.MaxAgents)
+	}
+	if r.MaxCost > 0 {
+		settings += `  autoParallel: "off"
+  workerThreads: 0
+prewalk:
+  auto: "off"
+features:
+  unexpectedStopDetection: mechanical
+ttsr:
+  judge: "off"
+mnemopi:
+  autoRecall: false
+`
+	}
+	return settings
+}
+
+// The compact RPC in 19.7.0 can return an untyped CostCapError after
+// prompt_result has already succeeded. Match the native diagnostic only
+// on compaction failure paths. Never infer a refusal from assistant text.
+var compactCostError = regexp.MustCompile(`^Cost cap reached: this session spent \$[0-9]+\.[0-9]{2,4} of its \$[0-9]+\.[0-9]{2,4} cap \(--max-cost / session\.maxCost\), so the next model request was not sent\.$`)
+
+func compactRefused(err error) bool {
+	var cmd *rpc.CommandError
+	return errors.As(err, &cmd) && cmd.Command == "compact" &&
+		(cmd.Code == "cost_cap" || cmd.Code == "" && compactCostError.MatchString(cmd.Message))
+}
+
+func autoCompactRefused(e rpc.AutoCompactionEndEvent) bool {
+	if e.Aborted || e.Result != nil || value(e.Skipped) {
+		return false
+	}
+	msg := strings.TrimSuffix(value(e.ErrorMessage), "; trying the next preferred compaction method.")
+	for _, prefix := range []string{"Auto-compaction failed: ", "Context overflow recovery failed: ", "Incomplete response recovery failed: "} {
+		if reason, ok := strings.CutPrefix(msg, prefix); ok {
+			return compactCostError.MatchString(reason)
+		}
+	}
+	return false
 }
 
 var errCostHistory = errors.New("cannot confirm OMP session history for the cost limit. Check the worker's saved session before retrying")

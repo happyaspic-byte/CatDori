@@ -29,12 +29,20 @@ func (t *turn) observedUsage(o observation) error {
 	return t.addJournalCharge(entry.ID, ModelUsage{Model: entry.Model, Usage: usage(entry.Usage)})
 }
 
+func (o observation) costRefusal() bool {
+	return o.Key == "cost_refused" && string(o.Value) == "true"
+}
+
 func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {
 	event := Event{Kind: "question"}
 	var d dialog
 	switch v := msg.(type) {
 	case rpc.NotifyUiRequest:
 		observation := t.observe(v.Message)
+		if observation.costRefusal() {
+			t.costRefused = true
+			return t.emit(Event{Kind: "error", Text: "OMP cost limit reached during delegation"})
+		}
 		if observation.Key == "usage" {
 			return t.observedUsage(observation)
 		}

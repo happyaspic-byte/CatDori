@@ -82,7 +82,7 @@ func TestRealWorkerOMP(t *testing.T) {
 	t.Logf("OMP writer approved, committed, tested and resumed at %s; independent read-only review got exact diff", s.SHA)
 }
 
-func turn(t *testing.T, ctx context.Context, target Target, j Job) (Snapshot, int) {
+func turn(t *testing.T, ctx context.Context, target Target, j Job, beforeApproval ...omp.Control) (Snapshot, int) {
 	t.Helper()
 	s, err := Start(ctx, target, j)
 	must(t, err)
@@ -91,6 +91,10 @@ func turn(t *testing.T, ctx context.Context, target Target, j Job) (Snapshot, in
 		for _, e := range s.Events {
 			if e.Event.Kind == "approval" {
 				approvals++
+				for _, control := range beforeApproval {
+					must(t, Control(ctx, target, j.ID, control))
+				}
+				beforeApproval = nil
 				if target.Host != "" {
 					// Exercise SSH replay and conflicts with an active OMP
 					// recipient held open by this pending tool approval.
@@ -225,6 +229,66 @@ func TestRealWorkerLateCostRefusal(t *testing.T) {
 				}
 			} else if mock.Count() != 8 || s.State != Succeeded || !changed || s.SHA != head || s.Test == nil || !s.Test.Passed {
 				t.Fatalf("successful turn did not commit and verify: %s", s.Error)
+			}
+		})
+	}
+}
+
+// An optional operator command runs after the answer, while the worker
+// still owns an uncommitted edit. Refusing that command on cost grounds
+// must stop the same automatic commit as a refused foreground call.
+func TestRealWorkerBudgetedCompact(t *testing.T) {
+	if os.Getenv("CATDORI_OMP_TEST") != "1" {
+		t.Skip("set CATDORI_OMP_TEST=1 with OMP on PATH")
+	}
+	for _, mode := range []string{"refused", "complete"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
+				switch q.Number {
+				case 1:
+					return omptest.Reply{Tool: "write", Args: map[string]any{"path": "note.txt", "content": "approved edit\n"}}
+				case 2:
+					return omptest.Reply{Text: "writer done"}
+				default:
+					return omptest.Reply{Text: "short summary"}
+				}
+			})
+			omptest.WriteConfig(t, mock.AgentDir, map[string]any{
+				"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}},
+			})
+			target := probe(t, local(t))
+			initTestRepo(t, target.Root)
+			job := Job{ID: token(), TaskID: "compact", Session: "writer", Dir: ".", Mode: "run",
+				Prompt: "Write note.txt. " + strings.Repeat("region ", 3000), Worktree: true, Commit: true,
+				Test: []string{"git", "diff", "--exit-code"}, Model: omptest.ReasoningModel, Thinking: "auto",
+				ApprovalMode: "always-ask", MaxAgents: 2, TurnBudget: .000039, TimeoutSec: 90}
+			if mode == "complete" {
+				job.TurnBudget = .000099
+			}
+			s, approvals := turn(t, ctx, target, job, omp.Control{Kind: "compact", ID: "compact-after-edit"})
+			note, err := os.ReadFile(filepath.Join(s.Worktree.Path, "note.txt"))
+			must(t, err)
+			cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
+			cmd.Dir = s.Worktree.Path
+			cmd.Env = omp.Environment(os.Environ())
+			head, err := cmd.Output()
+			must(t, err)
+			current := strings.TrimSpace(string(head))
+			changed := current != s.Worktree.Base
+			u := s.Result.Usage
+			t.Logf("compact cap=%.6f calls=%d state=%s code=%s tokens=%d committed=%t tested=%t", job.TurnBudget, mock.Count(), s.State, s.Result.Code, u.Total, changed, s.Test != nil)
+			if approvals != 1 || string(note) != "approved edit\n" || u.Total != 15*mock.Count() ||
+				math.Abs(u.CostUSD-.00002*float64(mock.Count())) > 1e-12 {
+				t.Fatalf("unexpected approval, edit or usage=%+v error=%s", u, s.Error)
+			}
+			if mode == "refused" {
+				if mock.Count() != 2 || s.State != Failed || s.Result.Code != "cost_cap" || s.Result.Retryable || changed || s.SHA != "" || s.Test != nil {
+					t.Fatal("a refused compact must leave the edit uncommitted")
+				}
+			} else if mock.Count() != 4 || !u.CostKnown || s.State != Succeeded || !changed || s.SHA != current || s.Test == nil || !s.Test.Passed {
+				t.Fatalf("expected a summary, commit and successful test, got %s", s.Error)
 			}
 		})
 	}

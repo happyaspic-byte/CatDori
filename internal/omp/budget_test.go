@@ -12,6 +12,39 @@ import (
 	"testing"
 )
 
+func TestQueuedCompactionBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		actual, seed, observed, limit float64
+		refused, stop                 bool
+	}{
+		{"no-cap", 2, 3, 3, 0, false, false},
+		{"refusal", 1, 0, 0, 2, true, true},
+		{"below", 1, 0, 0, 2, false, false},
+		{"exact", 2, 0, 0, 2, false, true},
+		{"above", 3, 0, 0, 2, false, true},
+		{"resumed", 1, 1, 0, 2, false, true},
+		{"legacy", 1, 0, 1, 2, false, true},
+		{"same-base", 1, 1, 1, 3, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr, events := collectingTurn()
+			tr.maxCost, tr.seed.spent, tr.sessionCost = tc.limit, tc.seed, &tc.observed
+			tr.costRefused, tr.result.Usage.CostUSD = tc.refused, tc.actual
+			if !tc.stop {
+				if tr.exhausted(tc.actual) {
+					t.Fatal("blocked affordable compaction")
+				}
+				return
+			}
+			tr.compactRequested, tr.acknowledged, tr.yielded, tr.settled = true, true, true, true
+			if err := tr.wait(t.Context(), nil); err != nil || !tr.costRefused || len(*events) != 1 || (*events)[0].Kind != "error" {
+				t.Fatalf("refused=%t events=%v err=%v", tr.costRefused, *events, err)
+			}
+		})
+	}
+}
+
 func TestTurnBudget(t *testing.T) {
 	for _, amount := range []float64{math.SmallestNonzeroFloat64, 1e-18, .00002, .001, 1.2, 10000} {
 		limit := costAllowance(amount)

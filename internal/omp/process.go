@@ -162,6 +162,7 @@ type runtime struct {
 	superstack   bool
 	journalStart string
 	seed         costSeed
+	maxCost      float64
 	sessionCost  *float64
 	done         chan struct{}
 	waitErr      error
@@ -218,7 +219,9 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 		nonce := uuid.NewString()
 		p.prefix = "catdori:" + nonce + ":"
 		file := filepath.Join(p.scratch, "observer.ts")
-		if err := os.WriteFile(file, []byte(strings.ReplaceAll(observer, "__RUN_NONCE__", nonce)), 0600); err != nil {
+		capUSD := strconv.FormatFloat(r.MaxCost, 'f', -1, 64)
+		code := strings.NewReplacer("__RUN_NONCE__", nonce, "__COST_LIMIT__", capUSD).Replace(observer)
+		if err := os.WriteFile(file, []byte(code), 0600); err != nil {
 			return nil, err
 		}
 		args = append(args, "--extension", file)
@@ -227,9 +230,8 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 	if r.MaxCost > 0 {
 		args = append(args, "--max-cost", strconv.FormatFloat(r.MaxCost, 'f', -1, 64))
 	}
-	if r.MaxAgents > 0 {
+	if limit := r.limitSettings(); limit != "" {
 		config := filepath.Join(p.scratch, "limits.yml")
-		limit := fmt.Sprintf("task:\n  maxConcurrency: %d\n", r.MaxAgents)
 		if err := os.WriteFile(config, []byte(limit), 0600); err != nil {
 			return nil, err
 		}
@@ -249,6 +251,7 @@ func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
 			return err
 		}
 	}
+	p.maxCost = r.MaxCost
 	args, err := p.args(r, probe)
 	if err != nil {
 		return err

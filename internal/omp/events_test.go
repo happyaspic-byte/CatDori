@@ -1,6 +1,7 @@
 package omp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -298,6 +299,98 @@ func TestUncertainHistoryUsage(t *testing.T) {
 			}
 			if e := seen.Add(result.Unstreamed[0].Usage); e != nil || seen != result.Usage || seen.Total != 15 || seen.CostUSD != 0.00002 || !seen.TokensMissing || seen.CostKnown {
 				t.Fatalf("partial receipt: %#v", result.Usage)
+			}
+		})
+	}
+}
+
+func TestDelegatedCostRefusal(t *testing.T) {
+	for _, mode := range []string{"live", "late", "aborted", "cancel", "wrong-scope", "false", "message"} {
+		t.Run(mode, func(t *testing.T) {
+			tr, _ := collectingTurn()
+			body := tr.prefix + `{"key":"cost_refused","value":true}`
+			denied := true
+			var cause error
+			switch mode {
+			case "aborted":
+				cause = tr.receive(rpc.PromptResultEvent{ID: &tr.requestID, Status: rpc.PromptStatusAborted})
+			case "cancel":
+				cause = context.Canceled
+			case "wrong-scope":
+				body, denied = "another:"+body, false
+			case "false":
+				body, denied = tr.prefix+`{"key":"cost_refused","value":false}`, false
+			case "message":
+				body, denied = "OMP cost limit reached during delegation", false
+			}
+			handle := tr.receive
+			if mode == "late" {
+				tr.emit = nil
+				handle = tr.collectPending
+			}
+			if err := handle(rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{Message: body}}); err != nil {
+				t.Fatal(err)
+			}
+			res, err := tr.outcome(cause, nil)
+			if mode == "cancel" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("lost caller cancellation")
+				}
+				return
+			}
+			if (err != nil) != denied || (res.Code == "cost_cap") != denied || res.Retryable {
+				t.Fatalf("denied=%t code=%s err=%v", denied, res.Code, err)
+			}
+		})
+	}
+}
+
+func TestCompactRefusal(t *testing.T) {
+	const msg = "Cost cap reached: this session spent $0.0000 of its $0.0000 cap (--max-cost / session.maxCost), so the next model request was not sent."
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"code", &rpc.CommandError{Command: "compact", Code: "cost_cap"}, true},
+		{"legacy", &rpc.CommandError{Command: "compact", Message: msg}, true},
+		{"other-code", &rpc.CommandError{Command: "compact", Code: "provider", Message: msg}, false},
+		{"other-command", &rpc.CommandError{Command: "prompt", Message: msg}, false},
+		{"other-error", errors.New(msg), false},
+		{"ordinary", &rpc.CommandError{Command: "compact", Message: "Not enough history"}, false},
+		{"fragment", &rpc.CommandError{Command: "compact", Message: "Cost cap reached"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if compactRefused(tc.err) != tc.want {
+				t.Fatalf("unexpected classification for %v", tc.err)
+			}
+		})
+	}
+	auto := rpc.AutoCompactionEndEvent{ErrorMessage: rpc.Ptr("Auto-compaction failed: " + msg)}
+	for _, tc := range []struct {
+		name  string
+		frame rpc.RpcServerFrameVariant
+		want  bool
+	}{
+		{"manual", rpc.ManualCompactionEndEvent{ErrorMessage: rpc.Ptr(msg)}, true},
+		{"auto", auto, true},
+		{"child", rpc.SubagentEvent{Payload: rpc.SubagentEventPayload{Event: rpc.RpcAgentEvent{Value: auto}}}, true},
+		{"fallback", rpc.AutoCompactionEndEvent{ErrorMessage: rpc.Ptr("Context overflow recovery failed: " + msg + "; trying the next preferred compaction method.")}, true},
+		{"aborted", rpc.ManualCompactionEndEvent{ErrorMessage: rpc.Ptr(msg), Aborted: true}, false},
+		{"skipped", rpc.AutoCompactionEndEvent{ErrorMessage: auto.ErrorMessage, Skipped: rpc.Ptr(true)}, false},
+		{"other-source", rpc.NoticeEvent{Level: "error", Message: msg}, false},
+		{"quoted", rpc.ManualCompactionEndEvent{ErrorMessage: rpc.Ptr("Provider said " + msg)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, late := range []bool{false, true} {
+				tr, _ := collectingTurn()
+				handle := tr.receive
+				if late {
+					handle = tr.collectPending
+				}
+				if err := handle(tc.frame); err != nil || tr.costRefused != tc.want {
+					t.Fatalf("late=%t refused=%t err=%v", late, tr.costRefused, err)
+				}
 			}
 		})
 	}
