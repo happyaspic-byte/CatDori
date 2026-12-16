@@ -13,6 +13,19 @@ let refuse;
 let deductLabel;
 let canLabel;
 
+// On one core, OMP's npm runtime can accept a prompt before its session
+// daemon is listening. Join its normal connection before declaring ready.
+// The standalone build bundles its own client without this module export.
+async function awaitSessionDaemon(ctx) {
+  if (!ctx.sessionManager.getSessionFile()) return;
+  const {availableParallelism} = await import("node:os");
+  if (availableParallelism() !== 1) return;
+  const {isCompiledBinary} = await import("@oh-my-pi/pi-utils");
+  if (isCompiledBinary()) return;
+  const {daemonClient} = await import("@oh-my-pi/pi-coding-agent/daemon/client");
+  await daemonClient();
+}
+
 // OMP uses one cost gate for the agent tree and for each request in
 // a split summary. Its internal balance excludes task labels. Lower the
 // in-memory cap by their actual cost so queued calls see the same limit.
@@ -139,6 +152,7 @@ export default function observe(pi) {
     pi.on("session.compacting", guard);
   }
   pi.on("session_start", async (_, ctx) => {
+    if (ctx.agent.kind === "main") await awaitSessionDaemon(ctx);
     if (limit > 0 && ctx.agent.kind === "main") await bindLimit(ctx);
     if (limit > 0) session = watchCosts(ctx, report);
     if (ctx.agent.kind !== "main") {
