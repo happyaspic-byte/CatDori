@@ -65,7 +65,7 @@ func TestSSHDropAndReconcile(t *testing.T) {
 		t.Fatalf("unexpected reconnected state %q: %s", s.State, s.Error)
 	}
 	checkControlReplay(t, target, j.ID)
-	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
+	releaseCheck(t, j)
 	s = await(ctx, t, target, j, true)
 	if s.State != Succeeded || s.Test == nil || !s.Test.Passed || s.Test.SHA != j.SHA {
 		t.Fatalf("unexpected receipt %+v", s)

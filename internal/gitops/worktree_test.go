@@ -265,6 +265,32 @@ func TestRollbackCreatesSeparateReviewableCommit(t *testing.T) {
 	}
 }
 
+func TestRollbackRetryPreservesOldRevertWhenTargetAdvances(t *testing.T) {
+	ctx := t.Context()
+	repo, root := project(t)
+	w := prepare(t, repo, root, "retry")
+	sha := checkpoint(t, w, "changed\n")
+	local(t, repo, "merge", "--no-ff", "--no-edit", sha)
+	merge := local(t, repo, "rev-parse", "HEAD")
+	r, err := revertTask(ctx, repo, root, "retry", merge, merge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A verification failure leaves a real revert on the local branch.
+	if result, err := r.Verify(ctx, r.SHA, []string{"git", "show", "HEAD:missing"}); err == nil || result.Passed {
+		t.Fatal("expected the first verification to fail")
+	}
+	write(t, filepath.Join(repo, "f"), "later work\n")
+	local(t, repo, "commit", "-am", "advance the target")
+	tip := local(t, repo, "rev-parse", "HEAD")
+	if _, err := revertTask(ctx, repo, root, "retry", merge, tip); err == nil {
+		t.Fatal("accepted the old revert for a different target commit")
+	}
+	if local(t, r.Path, "rev-parse", "HEAD") != r.SHA || local(t, repo, "rev-parse", "HEAD") != tip {
+		t.Fatal("rollback retry changed the retained revert or the target")
+	}
+}
+
 func TestRemoteIdentity(t *testing.T) {
 	const repo = "owner/repo"
 	for _, s := range []string{"https://github.com/owner/repo.git", "ssh://git@github.com:22/owner/repo", "git@github.com:owner/repo.git"} {

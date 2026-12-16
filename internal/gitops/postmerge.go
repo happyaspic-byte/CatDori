@@ -72,6 +72,11 @@ func revertTask(ctx context.Context, repoDir, treeRoot, taskID, mergeSHA, target
 	if err := w.Check(ctx, w.SHA); err != nil {
 		return w, err
 	}
+	// A retry can reopen a committed revert whose verification failed.
+	// Only reuse that revert if it still starts at the current target.
+	if w.Base != target {
+		return w, errors.New("target branch changed before rollback, inspect retained checkout")
+	}
 	message := "Revert CatDori merge " + mergeSHA
 	if w.SHA != w.Base {
 		record, err := git(ctx, w.Path, "log", "-1", "--format=%P%n%s", w.SHA)
@@ -79,9 +84,6 @@ func revertTask(ctx context.Context, repoDir, treeRoot, taskID, mergeSHA, target
 			return w, errors.New("existing rollback branch has unexpected changes")
 		}
 		return w, nil
-	}
-	if w.Base != target {
-		return w, errors.New("target branch changed before rollback; inspect retained checkout")
 	}
 	if _, err := git(ctx, w.Path, "revert", "--no-commit", "-m", "1", mergeSHA); err != nil {
 		return w, fmt.Errorf("revert failed, inspect retained checkout for conflicts: %w", err)

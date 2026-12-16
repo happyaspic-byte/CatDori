@@ -94,8 +94,9 @@ is excluded from child-process environment variables.
 - To roll back, retain the local task branch. A rollback creates a new revert
   commit on `catdori/rollback-<taskID>` from the current target. It requires
   the original task commit as the merge's second parent. Conflicts are
-  preserved. Re-test, independently review and submit the rollback as a new
-  PR. Never rewrite shared history.
+  preserved. If the target advances before a retry, the worker stops and
+  retains the previous checkout for inspection. Re-test, independently
+  review and submit the rollback as a new PR. Never rewrite shared history.
 
 ## 한국어 운영 안내
 
@@ -148,4 +149,6 @@ GitHub 병합 요청은 소스 SHA만 고정하므로 대상 브랜치 보호 �
 `git worktree list --porcelain`과 해당 디렉터리의 `git status --ignored --short`로
 확인하세요. 롤백을 위해 로컬 작업 브랜치를 유지하세요. 원래 커밋이 병합 커밋의
 두 번째 부모인 경우 최신 대상 브랜치에서 `catdori/rollback-<작업 ID>`에 되돌리기
-커밋을 준비합니다. 새 PR로 테스트, 독립 검수 및 병합을 다시 거치세요.
+커밋을 준비합니다. 재시도 시 대상 브랜치의 커밋이 달라졌다면 워커가 중단되고
+기존 워크트리가 보존됩니다. 변경 사항을 확인한 뒤 새 PR로 테스트, 독립 검수 및
+병합을 다시 거치세요.

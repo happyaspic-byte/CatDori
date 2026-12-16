@@ -426,6 +426,14 @@ func fixture(t *testing.T, target Target) Job {
 	return Job{ID: token(), TaskID: "job", Dir: ".", Mode: "verify", SHA: w.SHA, Test: []string{exe, "check-task", filepath.Join(stage, "starts"), filepath.Join(stage, "gate")}}
 }
 
+func releaseCheck(t *testing.T, j Job) {
+	t.Helper()
+	// Publish the marker atomically so checkTask cannot read an empty file.
+	gate := j.Test[3]
+	must(t, os.WriteFile(gate+".ready", []byte("ok"), 0600))
+	must(t, os.Rename(gate+".ready", gate))
+}
+
 func await(ctx context.Context, t *testing.T, target Target, j Job, receipt bool) Snapshot {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -482,7 +490,7 @@ func TestConcurrentDispatchAndExactCommit(t *testing.T) {
 	wg.Wait()
 	stop() // Detached verification must outlive every dispatching context.
 	await(ctx, t, target, j, false)
-	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
+	releaseCheck(t, j)
 	s := await(ctx, t, target, j, true)
 	if s.State != Succeeded || s.Test == nil || s.Test.SHA != j.SHA || !s.Test.Passed || s.SHA != j.SHA {
 		t.Fatalf("missing commit evidence: %+v", s)
@@ -539,7 +547,7 @@ func TestWorkerCrashNeverReplays(t *testing.T) {
 	must(t, err)
 	must(t, p.Kill())
 	p.Release()
-	must(t, os.WriteFile(j.Test[3], []byte("ok"), 0600))
+	releaseCheck(t, j)
 	if s := await(ctx, t, target, j, true); s.State != Lost {
 		t.Fatalf("crash unrecognized: %+v", s)
 	}
