@@ -198,13 +198,15 @@ func (p *runtime) startup(ctx context.Context) (rpc.SessionState, []string, erro
 				observation := p.observe(v.Message)
 				if observation.Key == "tools" {
 					var active struct {
-						Names      []string
-						Superstack bool
+						Names        []string
+						Superstack   bool
+						JournalStart string
 					}
 					if err := json.Unmarshal(observation.Value, &active); err != nil {
 						return s, nil, err
 					}
 					p.superstack = active.Superstack
+					p.journalStart = active.JournalStart
 					return s, active.Names, nil
 				}
 			case rpc.ExtensionError:

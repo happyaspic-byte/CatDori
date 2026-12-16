@@ -89,7 +89,7 @@ func journalHint(r Request, s State) *string {
 
 // OMP serializes get_entries behind manual compaction. If cancellation
 // stops that queue, an earlier summary can already be on disk. Only after
-// the child exits, read completed model_usage rows past the last RPC cursor
+// the child exits, read completed model_usage rows past the last confirmed ID
 // in this worker's private session. Never write history or assume a full bill.
 func (t *turn) recoverCompaction(r Request) error {
 	c := t.journal
@@ -111,7 +111,7 @@ func (t *turn) recoverCompaction(r Request) error {
 			return false
 		}
 		if charge, ok := journalCharge(fields); ok && charge.Model != "" {
-			failure = t.addUsage(charge.Model, "", charge.Usage)
+			failure = t.addJournalCharge(id, charge)
 		}
 		return failure == nil
 	})

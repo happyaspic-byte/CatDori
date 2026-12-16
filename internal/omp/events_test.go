@@ -173,7 +173,7 @@ func TestCollectUsageOnShutdown(t *testing.T) {
 	notify := func(body string) rpc.ExtensionUiRequest {
 		return rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{Message: body}}
 	}
-	const compact = `{"key":"usage","value":{"model":"p/compact","usage":{"input":2,"output":1,"totalTokens":3,"cost":{"total":0.005}}}}`
+	const compact = `{"key":"usage","value":{"id":"summary","model":"p/compact","usage":{"input":2,"output":1,"totalTokens":3,"cost":{"total":0.005}}}}`
 	for _, frame := range []rpc.RpcServerFrameVariant{
 		first, child, child, late, late, anonymous, anonymous, notify("catdori:other:" + compact), notify(tr.prefix + compact),
 		notify(tr.prefix + `{"key":"super","value":true}`), rpc.ToolExecutionEndEvent{},
@@ -207,7 +207,7 @@ func TestCollectUsageAfterJournalError(t *testing.T) {
 	}
 	tr.emit = nil
 	if err := tr.collectPending(rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{
-		Message: tr.prefix + `{"key":"usage","value":{"model":"p/bad","usage":{"input":-1}}}`,
+		Message: tr.prefix + `{"key":"usage","value":{"id":"bad","model":"p/bad","usage":{"input":-1}}}`,
 	}}); err == nil {
 		t.Fatal("accepted invalid late usage")
 	}

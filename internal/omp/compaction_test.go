@@ -1,8 +1,10 @@
 package omp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -34,12 +36,99 @@ func compactCharge(id, model string) map[string]any {
 	}
 }
 
+// Cancel after the SDK has written get_entries but before the reply.
+// The last confirmed position is still useful when OMP exits.
+func TestCompactionLookupCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	in, stdin := io.Pipe()
+	stdout, out := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	peer := make(chan struct{})
+	go func() {
+		defer close(peer)
+		defer out.Close()
+		defer in.Close()
+		enc, dec := json.NewEncoder(out), json.NewDecoder(in)
+		var cmd struct{ ID, Type, Since string }
+		if readyV2(enc) != nil || dec.Decode(&cmd) != nil || cmd.Type != "negotiate_protocol" {
+			t.Error("failed to negotiate")
+			return
+		}
+		if err := enc.Encode(map[string]any{
+			"type": "response", "id": cmd.ID, "command": cmd.Type,
+			"success": true, "data": map[string]int{"protocolVersion": 2},
+		}); err != nil {
+			t.Error(err)
+			return
+		}
+		if dec.Decode(&cmd) != nil || cmd.Type != "get_entries" || cmd.Since != "anchor" {
+			t.Error("expected lookup from the confirmed cursor")
+			return
+		}
+		cancel()
+		_, _ = io.Copy(io.Discard, in)
+	}()
+	tr, events := collectingTurn()
+	client, err := rpc.NewClient(ctx, stdout, stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Client = client
+	tr.journal = &compactionCursor{since: rpc.Ptr("anchor"), valid: true}
+	err = tr.trackCompaction(ctx, rpc.ManualCompactionEndEvent{})
+	_ = client.Close()
+	<-peer
+	c := tr.journal
+	if !errors.Is(err, context.Canceled) || !c.pending || !c.valid || value(c.since) != "anchor" || len(*events) != 0 {
+		t.Fatalf("canceled lookup lost its cursor or accepted more events: %+v %v", c, err)
+	}
+}
+
+// The observer, an RPC batch and the shutdown drain may represent the
+// same journal entry. Equal prices on distinct entries must remain distinct.
+func TestCompactionChargeIdentity(t *testing.T) {
+	tr, events := collectingTurn()
+	tr.journal = journalTail(journalBatch(t), nil)
+	observed := func(id string) rpc.ExtensionUiRequest {
+		b, err := json.Marshal(map[string]any{"key": "usage", "value": map[string]any{
+			"id": id, "model": "p/summary", "usage": compactCharge(id, "summary")["usage"],
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rpc.ExtensionUiRequest{Value: rpc.NotifyUiRequest{Message: tr.prefix + string(b)}}
+	}
+	if err := tr.receive(observed("one")); err != nil {
+		t.Fatal(err)
+	}
+	batch := journalBatch(t, compactCharge("one", "summary"), compactCharge("two", "summary"))
+	if err := tr.compactionUsage(batch, nil); err != nil {
+		t.Fatal(err)
+	}
+	tr.emit = nil
+	for _, id := range []string{"two", "three", "three"} {
+		if err := tr.collectPending(observed(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*events) != 2 || len(tr.result.Unstreamed) != 1 || tr.result.Usage.Total != 9 || tr.result.Usage.CostUSD != .06 {
+		t.Fatalf("expected three separate charges, got %+v", tr.result.Usage)
+	}
+}
+
 func TestCompactionCursor(t *testing.T) {
 	tr, events := collectingTurn()
 	prev := journalBatch(t, map[string]any{"type": "message", "id": "branch"}, compactCharge("last", "old"))
 	tr.journal = journalTail(prev, nil)
 	if !tr.journal.valid || value(tr.journal.since) != "last" {
 		t.Fatal("chose active leaf over physical tail")
+	}
+	tr.journal.pending = true
+	if err := tr.compactionUsage(rpc.SessionEntries{}, context.DeadlineExceeded); err != nil ||
+		!tr.journal.pending || !tr.journal.valid || value(tr.journal.since) != "last" {
+		t.Fatal("SDK timeout advanced or invalidated a confirmed position")
 	}
 	moved := compactCharge("b", "old")
 	moved["purpose"] = "discarded-turn"
@@ -202,6 +291,15 @@ func TestInterruptedCompactionJournal(t *testing.T) {
 			tr.result.State = s
 			if err := tr.recoverCompaction(r); err != nil {
 				t.Fatal(err)
+			}
+			if mode == "saved" {
+				if tr.result.Usage.Total != 3 {
+					t.Fatal("missing summary after the first scan")
+				}
+				// Recovery can encounter a charge already delivered by the observer.
+				if err := tr.recoverCompaction(r); err != nil {
+					t.Fatal(err)
+				}
 			}
 			result, err := tr.outcome(nil, nil)
 			if err != nil || len(*events) > 0 || !result.Usage.TokensMissing || result.Usage.CostKnown {

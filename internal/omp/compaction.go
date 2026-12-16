@@ -8,9 +8,10 @@ import (
 	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 )
 
-// Read-only sessions use --no-tools. OMP rejects every extension in that
-// mode, including the observer. Compaction can discard a previous message
-// from the statistics window, so totals alone cannot recover the new calls.
+// Compaction can discard a previous message from the statistics window,
+// so totals alone cannot recover the new calls. The observer reports its
+// initial position before the prompt. Read-only sessions use --no-tools
+// and cannot load the observer, so use get_entries for their baseline.
 type compactionCursor struct {
 	since   *string
 	valid   bool
@@ -18,6 +19,10 @@ type compactionCursor struct {
 }
 
 func (t *turn) beginJournal(ctx context.Context, r Request, state rpc.SessionState) {
+	if !r.ReadOnly && t.journalStart != "" {
+		t.journal = &compactionCursor{valid: true, since: &t.journalStart}
+		return
+	}
 	var cmd rpc.GetEntriesCommand
 	if state.MessageCount > 0 {
 		cmd.Since = journalHint(r, projectState(state))
@@ -69,7 +74,13 @@ func (t *turn) trackCompaction(ctx context.Context, frame rpc.RpcServerFrameVari
 	case rpc.ManualCompactionEndEvent, rpc.AutoCompactionEndEvent:
 		c.pending = true
 		if c.valid {
-			return t.compactionUsage(t.GetEntries(ctx, rpc.GetEntriesCommand{Since: c.since}))
+			entries, err := t.GetEntries(ctx, rpc.GetEntriesCommand{Since: c.since})
+			// A canceled lookup does not invalidate the previous position.
+			// Leave it pending for the bounded scan after process exit.
+			if err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return t.compactionUsage(entries, err)
 		}
 	}
 	return nil
@@ -77,6 +88,11 @@ func (t *turn) trackCompaction(ctx context.Context, frame rpc.RpcServerFrameVari
 
 func (t *turn) compactionUsage(entries rpc.SessionEntries, err error) error {
 	c := t.journal
+	if errors.Is(err, context.DeadlineExceeded) {
+		// The SDK's own lookup timeout may precede the task deadline.
+		// Retain the cursor for a later batch or the shutdown scan.
+		return nil
+	}
 	if err != nil || entries.Entries == nil {
 		// A removed cursor or a response beyond the RPC limit cannot
 		// justify charging the entire session again.
@@ -98,7 +114,12 @@ func (t *turn) compactionUsage(entries rpc.SessionEntries, err error) error {
 		if charge.Model == "" {
 			continue
 		}
-		if e := t.addUsage(charge.Model, "", charge.Usage); e != nil && first == nil {
+		var id string
+		if json.Unmarshal(entry["id"], &id) != nil || id == "" {
+			next.valid = false
+			continue
+		}
+		if e := t.addJournalCharge(id, charge); e != nil && first == nil {
 			// Stop the callback, but preserve the rest of this RPC batch.
 			first = e
 			t.emit = nil
@@ -107,6 +128,19 @@ func (t *turn) compactionUsage(entries rpc.SessionEntries, err error) error {
 	next.pending = !next.valid
 	t.journal = next
 	return first
+}
+
+// One native entry can arrive via the observer, get_entries and the
+// local session after exit. Only the ID is unique within this session.
+func (t *turn) addJournalCharge(id string, charge ModelUsage) error {
+	if t.charges == nil {
+		t.charges = make(map[string]struct{})
+	}
+	if _, seen := t.charges[id]; seen {
+		return nil
+	}
+	t.charges[id] = struct{}{}
+	return t.addUsage(charge.Model, "", charge.Usage)
 }
 
 // Ignore ordinary messages and the second representation of a discarded

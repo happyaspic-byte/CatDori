@@ -13,9 +13,10 @@ export default function observe(pi) {
 
   pi.on("session_start", (_, ctx) => {
     if (ctx.agent.kind !== "main") return;
-    cursor = ctx.sessionManager.getEntries().length;
+    const entries = ctx.sessionManager.getEntries();
+    cursor = entries.length;
     superstack = ctx.skills.some(skill => skill.name === "superstack");
-    report(ctx, "tools", { names: pi.getActiveTools(), superstack });
+    report(ctx, "tools", { names: pi.getActiveTools(), superstack, journalStart: entries.at(-1)?.id });
   });
   // Non-chat model calls such as compaction are journaled separately.
   // Active-window RPC statistics may lose a prior turn on compaction.
@@ -34,6 +35,7 @@ export default function observe(pi) {
       ctx.ui.notify(prefix + JSON.stringify({
         key: "usage",
         value: {
+          id: entry.id,
           model: provider + "/" + model,
           usage: {input, output, cacheRead, cacheWrite, totalTokens,
             reasoningTokens, tokensMissing, cost},

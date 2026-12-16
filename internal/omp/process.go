@@ -156,13 +156,14 @@ func sessionID(id string) string {
 
 type runtime struct {
 	*rpc.Client
-	pid        int
-	scratch    string
-	prefix     string
-	superstack bool
-	done       chan struct{}
-	waitErr    error
-	kill       func()
+	pid          int
+	scratch      string
+	prefix       string
+	superstack   bool
+	journalStart string
+	done         chan struct{}
+	waitErr      error
+	kill         func()
 }
 
 // Use the SDK's NewClient transport with our own child instead of Start. EOF

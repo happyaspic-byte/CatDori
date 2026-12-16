@@ -50,10 +50,15 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 			p.kill()
 		}
 	}()
-	if emit == nil {
-		emit = func(Event) error { return nil }
+	t := turn{runtime: p, inbox: inbox, dialogs: make(map[string]dialog)}
+	t.emit = func(event Event) error {
+		// A read can finish after cancellation. Keep metering any
+		// completed batch without sending late events to the operator.
+		if err := ctx.Err(); err != nil || emit == nil {
+			return err
+		}
+		return emit(event)
 	}
-	t := turn{runtime: p, emit: emit, inbox: inbox, dialogs: make(map[string]dialog)}
 	defer func() {
 		// The SDK keeps unread frames available after Close. Do not call
 		// the operator's callback again after cancellation or a log error.
@@ -80,7 +85,7 @@ func (t *turn) outcome(err, shutdownErr error) (Result, error) {
 		err = errors.New("OMP retries ended without a successful response. Inspect the session and workspace before retrying")
 	}
 	if t.journal != nil && t.journal.pending {
-		// No trustworthy boundary for a read-only compaction. Retain
+		// No trustworthy final boundary for this compaction. Retain
 		// measured amounts while marking the final cost incomplete.
 		err = errors.Join(err, t.addUsage("", "", Usage{TokensMissing: true}))
 	}
@@ -186,6 +191,7 @@ type turn struct {
 	inbox                          <-chan Control
 	dialogs                        map[string]dialog
 	messages                       map[messageKey]struct{}
+	charges                        map[string]struct{}
 	window                         *usageWindow
 	journal                        *compactionCursor
 	requestID                      string
@@ -250,9 +256,7 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 			return err
 		}
 	}
-	if r.ReadOnly {
-		t.beginJournal(ctx, r, state)
-	}
+	t.beginJournal(ctx, r, state)
 	before, err := t.GetSessionStats(ctx)
 	if err != nil {
 		return err

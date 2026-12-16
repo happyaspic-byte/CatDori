@@ -110,17 +110,7 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 	case <-time.After(2 * time.Minute):
 		t.Fatal("follow-up request missing")
 	}
-	s.cli("session", "compact", sid)
-	s.await("queued compaction", func(hub.Snapshot) bool {
-		var messages []hub.Message
-		s.call("GET", "sessions/"+sid+"/messages", nil, &messages, "")
-		for _, m := range messages {
-			if m.Kind == "system" && m.Text == "OMP compact queued for end of turn" {
-				return true
-			}
-		}
-		return false
-	})
+	s.queueCompaction(sid)
 	release()
 	done := s.await("completed compaction", func(v hub.Snapshot) bool {
 		return v.Tasks[0].Status == hub.Completed && v.Tasks[0].Attempts == 2
@@ -166,4 +156,102 @@ func TestCompiledReadOnlyCompactionBudget(t *testing.T) {
 		t.Fatal("unexpected model request while held")
 	}
 	t.Logf("read-only restored calls=%d charges=%d tokens=%d cost=%.5f next estimate=%.5f held=true", calls, len(after.Usage), after.Sessions[0].Tokens, after.Tasks[0].Cost, input.EstimateUSD)
+}
+
+func (s *service) queueCompaction(sid string) {
+	s.t.Helper()
+	s.cli("session", "compact", sid)
+	s.await("queued compaction", func(hub.Snapshot) bool {
+		var messages []hub.Message
+		s.call("GET", "sessions/"+sid+"/messages", nil, &messages, "")
+		for _, m := range messages {
+			if m.Kind == "system" && m.Text == "OMP compact queued for end of turn" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// OMP 19.7.0 queues abort behind manual compaction. Hold the second
+// summary past shutdown so that history cannot be confirmed. Completed
+// charges and the unknown remainder must survive a hub restart.
+func TestCompiledSummaryCancellation(t *testing.T) {
+	bin := binary(t)
+	for _, mode := range []string{"question", "edit"} {
+		t.Run(mode, func(t *testing.T) {
+			ready := make(chan struct{})
+			release := sync.OnceFunc(func() { close(ready) })
+			defer release()
+			provider := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+				switch req.Number {
+				case 1:
+					select {
+					case <-ready:
+					case <-t.Context().Done():
+					}
+					return omptest.Reply{Text: "answer"}
+				case 2:
+					return omptest.Reply{Text: "first summary"}
+				default:
+					return omptest.Reply{Text: "pending", Delay: time.Minute}
+				}
+			})
+			omptest.WriteConfig(t, provider.AgentDir, map[string]any{"compaction": map[string]any{"keepRecentTokens": 50, "methodOrder": []string{"soft"}}})
+			s := launch(t, bin)
+			var p hub.Project
+			s.call("POST", "projects", map[string]any{"name": "stop-summary", "path": temp(t)}, &p, "")
+			var task hub.Task
+			s.call("POST", "tasks", request(p.ID, mode, strings.Repeat("region ", 3000)), &task, "")
+			first := s.await("live model request", func(v hub.Snapshot) bool {
+				return provider.Count() == 1 && len(v.Sessions) == 1 && v.Sessions[0].Status == hub.Running
+			})
+			sid := first.Sessions[0].ID
+			s.queueCompaction(sid)
+			release()
+			s.await("second summary", func(v hub.Snapshot) bool {
+				if v.Tasks[0].Status == hub.Completed {
+					t.Fatalf("premature completion, requests=%d", provider.Count())
+				}
+				return provider.Count() == 3
+			})
+			s.cli("task", "cancel", task.ID)
+			result := s.await("interrupted summary receipt", func(v hub.Snapshot) bool {
+				return len(v.Tasks) == 1 && v.Tasks[0].Status == hub.Failed
+			})
+			check := func(v hub.Snapshot, stage string) {
+				t.Helper()
+				if len(v.Tasks) != 1 || len(v.Sessions) != 1 {
+					t.Fatal("unexpected number of tasks or sessions")
+				}
+				job, session := v.Tasks[0], v.Sessions[0]
+				var charged, missing int
+				for _, u := range v.Usage {
+					if u.TokensMissing && !u.CostKnown && u.Total == 0 && u.Cost == 0 {
+						missing++
+					}
+					if u.Total == 15 && u.CostKnown && math.Abs(u.Cost-.00002) < 1e-12 && u.Model == omptest.Model {
+						charged++
+					}
+				}
+				t.Logf("summary %s %s requests=%d task=%s session=%s attempts=%d tokens=%d cost=%.5f taskKnown=%t sessionKnown=%t charged=%d missing=%d", mode, stage, provider.Count(),
+					job.Status, session.Status, job.Attempts, session.Tokens, job.Cost, job.CostKnown, session.CostKnown, charged, missing)
+				if provider.Count() != 3 || job.ID != task.ID || session.ID != sid || job.Attempts != 1 ||
+					job.Status != hub.Failed || session.Status != hub.Failed || !strings.Contains(job.Reason, "unconfirmed OMP session history") {
+					t.Fatal("expected a single interrupted attempt with an explicit history warning")
+				}
+				if session.Tokens != 30 || math.Abs(job.Cost-.00004) > 1e-12 || math.Abs(session.Cost-job.Cost) > 1e-12 ||
+					job.CostKnown || session.CostKnown || len(v.Usage) != 3 || charged != 2 || missing != 1 {
+					t.Fatal("lost or repeated usage or missing uncertainty flag")
+				}
+			}
+			check(result, "before")
+			s.shutdown()
+			s.start()
+			var after hub.Snapshot
+			s.call("GET", "snapshot", nil, &after, "")
+			check(after, "restored")
+			s.shutdown()
+		})
+	}
 }

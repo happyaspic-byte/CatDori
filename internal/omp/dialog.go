@@ -19,13 +19,14 @@ type dialog struct {
 
 func (t *turn) observedUsage(o observation) error {
 	var entry struct {
+		ID    string
 		Model string
 		Usage rpc.Usage
 	}
-	if err := json.Unmarshal(o.Value, &entry); err != nil || entry.Model == "" {
+	if err := json.Unmarshal(o.Value, &entry); err != nil || entry.Model == "" || entry.ID == "" {
 		return errors.New("invalid usage from OMP observer")
 	}
-	return t.addUsage(entry.Model, "", usage(entry.Usage))
+	return t.addJournalCharge(entry.ID, ModelUsage{Model: entry.Model, Usage: usage(entry.Usage)})
 }
 
 func (t *turn) dialog(msg rpc.ExtensionUiRequestVariant) error {

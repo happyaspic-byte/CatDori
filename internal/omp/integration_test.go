@@ -860,10 +860,16 @@ func TestRealOMPReadOnlyCompaction(t *testing.T) {
 // OMP 19.7.0 makes two summary calls for this conversation. Cancel while
 // the second one is in flight, before get_entries can run on the serial queue.
 func TestRealOMPInterruptedCompaction(t *testing.T) {
+	requireRealOMP(t)
+	t.Run("read-only", func(t *testing.T) { interruptedSummary(t, true) })
+	t.Run("writable", func(t *testing.T) { interruptedSummary(t, false) })
+}
+
+func interruptedSummary(t *testing.T, readOnly bool) {
 	ctx, r := realOMP(t)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r.ReadOnly = true
+	r.ReadOnly = readOnly
 	mock := omptest.Start(t, func(q omptest.Request) omptest.Reply {
 		if q.Number == 4 {
 			cancel()
@@ -891,7 +897,7 @@ func TestRealOMPInterruptedCompaction(t *testing.T) {
 		}
 		return nil
 	}, inbox)
-	t.Logf("interrupted compact calls=%d streamed=%d total=%d cost=%.5f known=%t missing=%t", mock.Count()-1, streamed, res.Usage.Total, res.Usage.CostUSD, res.Usage.CostKnown, res.Usage.TokensMissing)
+	t.Logf("interrupted compact calls=%d streamed=%d total=%d cost=%.5f known=%t missing=%t readOnly=%t", mock.Count()-1, streamed, res.Usage.Total, res.Usage.CostUSD, res.Usage.CostKnown, res.Usage.TokensMissing, readOnly)
 	if mock.Count() != 4 || !errors.Is(err, context.Canceled) || streamed != 15 || res.Usage.Total != 30 ||
 		math.Abs(res.Usage.CostUSD-.00004) > 1e-12 || res.Usage.CostKnown || !res.Usage.TokensMissing ||
 		len(res.Unstreamed) == 0 || res.Unstreamed[0].Model != omptest.Model || res.Unstreamed[0].Usage.Total != 15 {
