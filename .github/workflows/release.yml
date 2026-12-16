@@ -1,5 +1,10 @@
 name: Release verification
 on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -35,9 +40,11 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             scripts/omp-tests/package-lock.json
-      - name: Test the source and the embedded dashboard
+      - name: Build dashboard from the locked manifest
+        run: make web
+      - name: Repeat source, installation and dashboard checks on manual runs
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          make web
           npm --prefix web test
           go vet -mod=readonly ./...
           go test -mod=readonly -race -count=1 ./...
