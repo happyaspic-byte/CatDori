@@ -254,12 +254,17 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	r.Target = worker.Target{}
 	r.Job = worker.Job{ID: r.ID, Mode: r.Job.Mode, Model: r.Job.Model, Session: r.Job.Session, Role: r.Job.Role, Workflow: r.Job.Workflow}
+	if snap.Result.HistoryUncertain() {
+		// Cancellation can replace the worker diagnostic. Keep this warning
+		// visible in both the attempt receipt and the task summary.
+		snap.Error = "unconfirmed OMP session history. Inspect the worker before explicit retry. " + snap.Error
+	}
 	r.Error = short(redact.Text(snap.Error), 2048)
 	q.put("receipt", r.ID, t.ID, r)
 	interrupted := t.Status == Paused || terminal(t.Status)
-	// Loss overrides a pause or cancellation. A routine resume must never
-	// replay work whose effects have not been confirmed.
-	if snap.State == worker.Lost {
+	// Loss or uncertain history overrides a pause or cancellation. A
+	// routine resume must never replay work with unconfirmed effects.
+	if snap.State == worker.Lost || snap.Result.HistoryUncertain() {
 		q.failure(&t, &a, snap)
 		return q.err
 	}
@@ -507,7 +512,7 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		diagnostic = code + " " + reason
 	}
 	f := routing.Classify(errors.New(diagnostic), a.Tries-1, t.MaxRetries)
-	if snap.State == worker.Lost || snap.Result.Code == omp.SessionPersistenceCode {
+	if snap.State == worker.Lost || snap.Result.HistoryUncertain() {
 		// Do not let a transient provider error in the same receipt
 		// authorize a repeat when the native history may be incomplete.
 		f = routing.Failure{Class: "uncertain"}

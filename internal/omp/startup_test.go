@@ -182,3 +182,20 @@ func TestSessionPersistenceOnShutdown(t *testing.T) {
 		t.Fatalf("shutdown result: %+v", result)
 	}
 }
+
+func TestSessionPersistenceAbnormalExit(t *testing.T) {
+	providerErr := errors.New("HTTP 503")
+	exitErr := errors.New("exit status 1")
+	result := Result{Code: "http_503", Retryable: true, Usage: Usage{Total: 15}}
+	err := result.finish(providerErr, exitErr)
+	if !errors.Is(err, providerErr) || !errors.Is(err, exitErr) {
+		t.Fatalf("lost provider or shutdown diagnostic: %v", err)
+	}
+	if result.Code != SessionShutdownCode || result.Retryable || result.Usage.Total != 15 {
+		t.Fatalf("unsafe result on abnormal exit: %+v", result)
+	}
+	normal := Result{Code: "http_503", Retryable: true}
+	if err := normal.finish(providerErr, nil); !errors.Is(err, providerErr) || normal.Code != "http_503" || !normal.Retryable {
+		t.Fatalf("lost normal provider retry: %v, %+v", err, normal)
+	}
+}

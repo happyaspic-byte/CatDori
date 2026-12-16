@@ -182,6 +182,23 @@ func TestDeliveryAutoPRRejectsQualifiedBase(t *testing.T) {
 }
 
 func TestDeliveryPauseThenExecutorLost(t *testing.T) {
+	checkInterruptedAttempt(t, worker.Snapshot{State: worker.Lost, Error: "worker exited without a receipt"})
+}
+
+func TestSessionPersistenceDuringPause(t *testing.T) {
+	for _, code := range []string{omp.SessionPersistenceCode, omp.SessionShutdownCode} {
+		for _, state := range []string{worker.Failed, worker.Canceled} {
+			t.Run(code+"/"+state, func(t *testing.T) {
+				checkInterruptedAttempt(t, worker.Snapshot{
+					State: state, Error: "worker interrupted", Result: omp.Result{Code: code},
+				})
+			})
+		}
+	}
+}
+
+func checkInterruptedAttempt(t *testing.T, end worker.Snapshot) {
+	t.Helper()
 	h := newTestHub(t)
 	h.online(t)
 	p := h.project(t)
@@ -192,7 +209,8 @@ func TestDeliveryPauseThenExecutorLost(t *testing.T) {
 	}
 	h.transport.control = func(context.Context, worker.Target, string, omp.Control) error { return nil }
 	h.transport.poll = func(ctx context.Context, w worker.Target, id string, cursor int64) (worker.Snapshot, error) {
-		return worker.Snapshot{ID: id, Identity: w.Identity, State: worker.Lost, Error: "worker exited without a receipt"}, nil
+		end.ID, end.Identity = id, w.Identity
+		return end, nil
 	}
 	check(t, h.reconcile(t.Context(), a.ID))
 	check(t, h.change(t, "POST", "tasks", task.ID, "pause", nil))
@@ -200,7 +218,15 @@ func TestDeliveryPauseThenExecutorLost(t *testing.T) {
 	current := h.view(t).Tasks[0]
 	err := h.change(t, "POST", "tasks", task.ID, "resume", nil)
 	if current.Status != Failed || err == nil || len(h.take(t)) != 0 {
-		t.Fatalf("executor loss left task %s (%q), ordinary resume returned %v", current.Status, current.Reason, err)
+		t.Fatalf("interruption left task %s (%q), ordinary resume returned %v", current.Status, current.Reason, err)
+	}
+	if end.Result.HistoryUncertain() {
+		v, err := h.query(t.Context(), admin, "tasks", task.ID, "attempts")
+		check(t, err)
+		rows := v.([]AttemptReport)
+		if len(rows) != 1 || !strings.HasPrefix(rows[0].Error, "unconfirmed OMP session history") || rows[0].Error != current.Reason {
+			t.Fatalf("missing history warning: task=%q attempts=%v", current.Reason, rows)
+		}
 	}
 	check(t, h.change(t, "POST", "tasks", task.ID, "retry", nil))
 	if runs := h.take(t); len(runs) != 1 || runs[0].ID == a.ID || runs[0].TaskID != task.ID {

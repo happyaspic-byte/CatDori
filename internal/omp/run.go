@@ -70,9 +70,11 @@ func (r *Result) finish(err, shutdownErr error) error {
 	}
 	// A late storage error takes precedence over provider retry advice.
 	// Keep all measured usage even if OMP could not save the transcript.
-	if errors.Is(err, errSessionPersistence) {
-		r.Code = SessionPersistenceCode
-		r.Retryable = false
+	switch {
+	case errors.Is(err, errSessionPersistence):
+		r.Code, r.Retryable = SessionPersistenceCode, false
+	case shutdownErr != nil:
+		r.Code, r.Retryable = SessionShutdownCode, false
 	}
 	return err
 }

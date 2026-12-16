@@ -9,6 +9,10 @@ const TestedVersion = "19.7.0"
 // request or tool action may already have taken effect.
 const SessionPersistenceCode = "session_persistence"
 
+// SessionShutdownCode means the runtime did not close cleanly. The absence
+// of a final storage error cannot confirm that OMP saved the last turn.
+const SessionShutdownCode = "session_shutdown"
+
 // Request starts one turn. Dir, SessionDir, Executable and SuperkitPath are
 // worker-controlled paths, never taken verbatim from a messenger prompt.
 // Reuse SessionDir and SessionID for each turn to resume the same transcript.
@@ -129,4 +133,10 @@ type Result struct {
 	Workflows []string `json:"workflows,omitempty"` // observed in this turn
 	Retryable bool     `json:"retryable,omitempty"`
 	Code      string   `json:"code,omitempty"`
+}
+
+// HistoryUncertain reports whether the last turn may be missing from a
+// native session, even when an earlier transcript still exists.
+func (r Result) HistoryUncertain() bool {
+	return r.Code == SessionPersistenceCode || r.Code == SessionShutdownCode
 }
