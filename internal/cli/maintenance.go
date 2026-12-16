@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -99,6 +96,17 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 	if err != nil {
 		return err
 	}
+	var staged *maintenance.PreparedUpdate
+	if action == "update" {
+		staged, err = maintenance.PrepareUpdate(ctx, exe, release, file, hash)
+		if err != nil {
+			return err
+		}
+		defer staged.Close()
+		if !staged.Changed() {
+			return c.emit(map[string]any{"action": action, "changed": false, "executable": exe, "version": instance.Version})
+		}
+	}
 	if restart {
 		if err = c.stop(ctx); err != nil {
 			return err
@@ -116,9 +124,12 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 		if action == "rollback" {
 			return maintenance.Rollback(exe)
 		}
-		return maintenance.Update(ctx, exe, release, file, hash)
+		return staged.Apply(ctx)
 	}
 	err = apply(ctx)
+	if staged != nil {
+		err = errors.Join(err, staged.Close())
+	}
 	if restart {
 		after, statErr := os.Stat(exe)
 		startCtx, startCancel := context.WithTimeout(context.Background(), c.timeout)
@@ -142,157 +153,4 @@ func (c *client) changeBinary(ctx context.Context, action, release, file, hash s
 		return err
 	}
 	return c.emit(map[string]string{"action": action, "executable": exe})
-}
-func (c *client) uninstall(ctx context.Context) error {
-	exe, e := os.Executable()
-	if e != nil {
-		return e
-	}
-	marker := exe + ".installed"
-	data, e := instance.ReadPrivate(marker)
-	if e != nil || strings.TrimSpace(string(data)) != "catdori-install-v1" {
-		return errors.New("not managed by install.sh; remove the binary via the original installation method")
-	}
-	if e := c.stop(ctx); e != nil {
-		return e
-	}
-	l, e := instance.Lock(c.home)
-	if e != nil {
-		return e
-	}
-	defer l.Unlock()
-	if e = c.idle(ctx); e != nil {
-		return e
-	}
-	if c.managed() {
-		dir, err := unitDir()
-		if err != nil {
-			return err
-		}
-		for _, unit := range []string{"catdori-update.timer", "catdori-update.service", "catdori.service"} {
-			path := filepath.Join(dir, unit)
-			b, err := os.ReadFile(path)
-			if os.IsNotExist(err) {
-				continue
-			}
-			if err != nil || !strings.HasPrefix(string(b), unitMarker(c.home)) {
-				return fmt.Errorf("refusing to remove unmanaged %s", path)
-			}
-			if unit != "catdori-update.service" {
-				if err := systemctl(ctx, "disable", "--now", unit); err != nil {
-					return err
-				}
-			}
-			if err := os.Remove(path); err != nil {
-				return err
-			}
-		}
-		if err := systemctl(ctx, "daemon-reload"); err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(c.home, "systemd-user")); err != nil {
-			return err
-		}
-	}
-	if e = os.Remove(exe); e != nil {
-		return e
-	}
-	if e = os.Remove(marker); e != nil {
-		return e
-	}
-	return c.emit(map[string]string{"removed": exe, "retained": c.home})
-}
-func unitDir() (string, error) {
-	home, err := os.UserConfigDir()
-	return filepath.Join(home, "systemd", "user"), err
-}
-func systemctl(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...)
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-func unitMarker(home string) string { return "# Managed by CatDori " + instance.Digest(home) + "\n" }
-func quoteUnit(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(s) + `"`
-}
-func (c *client) register(ctx context.Context, updates bool) error {
-	if runtime.GOOS != "linux" {
-		return errors.New("systemd registration requires Linux")
-	}
-	exe, e := os.Executable()
-	if e != nil {
-		return e
-	}
-	dir, e := unitDir()
-	if e != nil {
-		return e
-	}
-	if e = os.MkdirAll(dir, 0700); e != nil {
-		return e
-	}
-	if strings.ContainsAny(exe+c.home+os.Getenv("PATH"), "\r\n") {
-		return errors.New("invalid unit path")
-	}
-	env := "Environment=" + quoteUnit("PATH="+os.Getenv("PATH")) + "\n"
-	bin := quoteUnit(exe) + " --home " + quoteUnit(c.home)
-	units := map[string]string{"catdori.service": `[Unit]
-Description=CatDori OMP orchestration hub
-After=network-online.target
-
-[Service]
-Type=simple
-` + env + "ExecStart=" + bin + ` serve
-Restart=on-failure
-RestartSec=5s
-KillMode=process
-TimeoutStopSec=45s
-UMask=0077
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=default.target
-`}
-	if updates {
-		units["catdori-update.service"] = `[Unit]
-Description=Install a verified CatDori release
-
-[Service]
-Type=oneshot
-UMask=0077
-` + env + "ExecStart=" + bin + " update --restart\n"
-		units["catdori-update.timer"] = `[Unit]
-Description=Check CatDori releases weekly
-
-[Timer]
-OnCalendar=weekly
-RandomizedDelaySec=2h
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-`
-	}
-	for name, unit := range units {
-		path := filepath.Join(dir, name)
-		old, err := os.ReadFile(path)
-		if !os.IsNotExist(err) && (err != nil || !strings.HasPrefix(string(old), unitMarker(c.home))) {
-			return fmt.Errorf("unmanaged unit exists: %s", path)
-		}
-		if err := instance.WriteFile(path, []byte(unitMarker(c.home)+unit)); err != nil {
-			return err
-		}
-	}
-	if err := systemctl(ctx, "daemon-reload"); err != nil {
-		return err
-	}
-	if err := systemctl(ctx, "enable", "catdori.service"); err != nil {
-		return err
-	}
-	if err := instance.WriteFile(filepath.Join(c.home, "systemd-user"), []byte("catdori.service\n")); err != nil {
-		return err
-	}
-	if updates {
-		return systemctl(ctx, "enable", "--now", "catdori-update.timer")
-	}
-	return nil
 }

@@ -25,16 +25,18 @@ func (c *client) settings(root *cobra.Command) {
 			if err := instance.Init(c.home, addr); err != nil {
 				return err
 			}
-			cfg, err := instance.Load(c.home)
-			if err != nil {
-				return err
-			}
 			if mode == "setup" {
 				lock, err := instance.Lock(c.home)
 				if err != nil {
 					return err
 				}
 				defer lock.Unlock()
+			}
+			cfg, err := instance.Load(c.home)
+			if err != nil {
+				return err
+			}
+			if mode == "setup" {
 				if cmd.Flags().Changed("listen") {
 					cfg.Listen = addr
 				}
@@ -49,13 +51,32 @@ func (c *client) settings(root *cobra.Command) {
 						return err
 					}
 				}
+				// Resolve filesystem overrides before changing to the user
+				// manager's working directory. Bare command names use PATH.
+				if cfg.OMP != "" && !filepath.IsAbs(cfg.OMP) && filepath.Base(cfg.OMP) != cfg.OMP {
+					cfg.OMP, err = filepath.Abs(cfg.OMP)
+					if err != nil {
+						return err
+					}
+				}
+				if cfg.SuperkitPath != "" && !filepath.IsAbs(cfg.SuperkitPath) {
+					cfg.SuperkitPath, err = filepath.Abs(cfg.SuperkitPath)
+					if err != nil {
+						return err
+					}
+				}
+				configPath := filepath.Join(c.home, "config.json")
+				original, err := instance.ReadPrivate(configPath)
+				if err != nil {
+					return err
+				}
 				if err := instance.Save(c.home, cfg); err != nil {
 					return err
 				}
-			}
-			if systemd || updates {
-				if err := c.register(cmd.Context(), updates); err != nil {
-					return err
+				if systemd || updates {
+					if err := c.register(cmd.Context(), updates); err != nil {
+						return errors.Join(err, instance.WriteFile(configPath, original))
+					}
 				}
 			}
 			executable := cfg.OMP
@@ -64,6 +85,12 @@ func (c *client) settings(root *cobra.Command) {
 			}
 			result := map[string]any{"home": c.home, "listen": cfg.Listen, "token_file": filepath.Join(c.home, "admin.token")}
 			if mode == "setup" {
+				if systemd || updates {
+					result["systemd"] = hubUnit
+				}
+				if updates {
+					result["update_timer"] = timerUnit
+				}
 				found, err := exec.LookPath(executable)
 				if err == nil {
 					var version string

@@ -35,6 +35,10 @@ func (c *client) resources(root *cobra.Command) {
 	add.Flags().BoolVar(&p.AutoMerge, "auto-merge", false, "enable gated automatic merges")
 	add.Flags().StringSliceVar(&p.RequiredChecks, "required-check", nil, "required CI check names")
 	root.AddCommand(group("project", "Manage trusted workspaces", add, c.get("list", "List projects", "projects"),
+		c.get("lessons ID", "Show repeated incidents and their resolutions", "projects/{id}/lessons"),
+		cmd("resolve ID LESSON NOTE...", "Record a resolution for a project incident", cobra.MinimumNArgs(3), func(cmd *cobra.Command, args []string) error {
+			return c.api(cmd, "POST", "projects/"+args[0]+"/lessons", map[string]string{"id": args[1], "note": strings.Join(args[2:], " ")})
+		}),
 		c.get("issues ID", "List open GitHub issues", "projects/{id}/issues")))
 	var host struct {
 		Name     string   `json:"name"`

@@ -44,7 +44,10 @@ func (c *client) emit(v any) error {
 	return enc.Encode(v)
 }
 func (c *client) request(ctx context.Context, method, route string, body any) (json.RawMessage, error) {
-	cfg, e := instance.Load(c.home)
+	if _, err := instance.Load(c.home); err != nil {
+		return nil, err
+	}
+	api, base, e := c.controlClient()
 	if e != nil {
 		return nil, e
 	}
@@ -64,7 +67,7 @@ func (c *client) request(ctx context.Context, method, route string, body any) (j
 		}
 		input = bytes.NewReader(data)
 	}
-	req, e := http.NewRequestWithContext(ctx, method, "http://"+cfg.Listen+"/api/v1/"+route, input)
+	req, e := http.NewRequestWithContext(ctx, method, base+route, input)
 	if e != nil {
 		return nil, e
 	}
@@ -74,7 +77,6 @@ func (c *client) request(ctx context.Context, method, route string, body any) (j
 	if c.requestID != "" {
 		req.Header.Set("Idempotency-Key", c.requestID)
 	}
-	api := &http.Client{Timeout: c.timeout, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := api.Do(req)
 	if e != nil {
 		return nil, e

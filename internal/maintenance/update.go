@@ -114,6 +114,24 @@ func previousUpdate(path string) (updateSource, error) {
 	return updateSource{f, st.Size() - 65, digest}, nil
 }
 
+func installationState(executable string) string {
+	return filepath.Join(filepath.Dir(executable), "."+filepath.Base(executable)+".updates")
+}
+
+// LockInstallation serializes upgrades, rollbacks and removal across all
+// data directories sharing one binary. The caller must release the lock.
+func LockInstallation(executable string) (*flock.Flock, error) {
+	if !filepath.IsAbs(executable) {
+		return nil, errors.New("expected absolute executable path")
+	}
+	parent := filepath.Dir(executable)
+	st, err := os.Stat(parent)
+	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0002 != 0 {
+		return nil, errors.New("install CatDori in a trusted, non-public directory")
+	}
+	return updateLock(installationState(executable))
+}
+
 func updateLock(path string) (*flock.Flock, error) {
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return nil, err
@@ -301,16 +319,8 @@ func prepareCLI(ctx context.Context, executable string, load func() (updateSourc
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !filepath.IsAbs(executable) {
-		return nil, errors.New("expected absolute executable path")
-	}
-	parent := filepath.Dir(executable)
-	st, err := os.Stat(parent)
-	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0002 != 0 {
-		return nil, errors.New("install CatDori in a trusted, non-public directory")
-	}
-	dir := filepath.Join(parent, "."+filepath.Base(executable)+".updates")
-	lock, err := updateLock(dir)
+	dir := installationState(executable)
+	lock, err := LockInstallation(executable)
 	if err != nil {
 		return nil, err
 	}

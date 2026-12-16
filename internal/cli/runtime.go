@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -117,38 +118,34 @@ func (c *client) serve(ctx context.Context) error {
 		return err
 	}
 	defer h.Close()
+	control, err := listenControl(c.home)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(filepath.Join(c.home, controlFile))
+	defer control.Close()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	srv := http.Server{Handler: h.Handler(ctx, c.ui, stop), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}
-	done := make(chan struct{})
-	go func() { defer close(done); h.Run(ctx) }()
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
+	var wg sync.WaitGroup
+	wg.Go(func() { h.Run(ctx) })
+	served := make(chan error, 2)
+	for _, listener := range []net.Listener{ln, control} {
+		wg.Go(func() { served <- srv.Serve(listener) })
+	}
 	select {
 	case <-ctx.Done():
-		timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err = srv.Shutdown(timeout)
-		cancel()
-		if err != nil {
-			_ = srv.Close()
-		}
 	case err = <-served:
 		stop()
 	}
-	<-done
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if shutdownErr := srv.Shutdown(timeout); shutdownErr != nil {
+		_ = srv.Close()
+		err = errors.Join(err, shutdownErr)
 	}
+	wg.Wait()
 	return err
-}
-func (c *client) managed() bool {
-	_, err := os.Stat(filepath.Join(c.home, "systemd-user"))
-	return err == nil
-}
-func (c *client) system(ctx context.Context, action string) error {
-	proc := exec.CommandContext(ctx, "systemctl", "--user", action, "catdori.service")
-	proc.Stderr = os.Stderr
-	return proc.Run()
 }
 func (c *client) start(ctx context.Context) error {
 	if _, err := instance.Load(c.home); err != nil {
