@@ -1,0 +1,8 @@
+{
+  "name": "@catdori/omp-tests",
+  "private": true,
+  "dependencies": {
+    "@oh-my-pi/pi-coding-agent": "19.7.0",
+    "bun": "1.4.5"
+  }
+}

@@ -1,0 +1,72 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    outputs:
+      version: ${{ steps.changes.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select checks and check diff whitespace
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./scripts/ci-scope.sh >>"$GITHUB_OUTPUT"
+      - name: Check operator and developer documentation
+        run: |
+          for file in AGENTS README README.ko ARCHITECTURE CHANGELOG DECISIONS HANDOFF PROGRESS ROADMAP THIRD_PARTY_NOTICES; do
+            test -s "$file.md"
+          done
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.changes.outputs.code == 'true' || steps.changes.outputs.web == 'true'
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.changes.outputs.code == 'true' || steps.changes.outputs.web == 'true'
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build, type check, run unit and race tests, vet and smoke test
+        if: steps.changes.outputs.code == 'true'
+        run: make check
+      - name: Build and smoke test the embedded dashboard
+        if: steps.changes.outputs.web == 'true' && steps.changes.outputs.code == 'false'
+        run: |
+          make build
+          npm --prefix web test
+          node scripts/smoke.mjs --local
+      - name: Run browser tests
+        if: steps.changes.outputs.web == 'true'
+        working-directory: web
+        run: |
+          ./node_modules/.bin/playwright install --only-shell chromium
+          npm run test:e2e
+          npm run test:hub
+
+  release:
+    needs: verify
+    if: github.event_name == 'push' && needs.verify.outputs.version != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}

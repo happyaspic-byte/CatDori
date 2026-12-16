@@ -1,0 +1,83 @@
+# Handoff
+
+The original remote was empty. The first main commit was `c255107`.
+Development started on `development/catdori`. Review the ledger in
+[PROGRESS.md](PROGRESS.md) and reconcile it with the working copy and GitHub.
+
+```sh
+git status -sb
+git log -8 --oneline --decorate
+git ls-remote --heads --tags origin
+gh pr list --state all
+gh run list --limit 10
+```
+
+Milestones include source analysis at `62df5be`, first runtime, worker, routing
+and Git support at `2053b80`, coordination and storage at `37cf801` and
+embedded CLI/dashboard integration at `8f02e4d`. Later commits refine
+recovery, operator controls, release packaging and tests.
+
+Use a private temporary home and the pinned dependency manifests to test.
+Run `make check`, the browser and compiled integration tests and package
+verification before publication. The local provider is a simulator and cannot
+certify a user's provider pricing, credentials or quotas. Treat an unknown
+worker outcome as unresolved until the original worker reconciles it.
+
+Verify the exact reviewed PR SHA and all required checks again before merging.
+After a merge fast-forward the clean local default branch, retest its exact
+commit and package only from a clean checkout. Never publish a tag to reserve
+a name, bypass a failed check, or delete an unmerged branch. Use a separate
+release record for final merge and artifact hashes, which cannot be embedded
+in their own source commit.
+
+## Review checkpoint
+
+The [API contract](docs/api/README.md), [development setup](docs/development/README.md),
+[compiled process tests](docs/testing/e2e.md) and
+[release runbook](docs/releases/README.md) describe the current gates.
+Run the standalone OMP process tests with Superkit, then the locked npm
+integration script against the actual package. Record the candidate and
+merged runs separately. Include `TestCompiledConversationRecovery` and
+`TestCompiledParallelAdvisors`. Look at failed attempts with
+`catdori task attempts ID` before retrying. For a missing OMP history restore
+the original worker session before continuing.
+
+A version-file change on main triggers the cross-platform release verification
+after CI. Check every native job, artifact SHA and the latest remote base.
+On a fresh machine the package runner must install Chromium and OpenSSH
+independently of the first verification job. The release workflow does not
+create a tag or publish packages.
+
+## Integration record
+
+The first candidate `45b3e64` passed CI but did not pass independent review.
+See [the review fixes and measurements](docs/testing/results.ko.md) and the
+[TOON source record](CatDori-v1.0.0-summary.ko.toon). The process regression
+tests are part of `make check` on Linux. Use separate temporary homes for
+installation checks and preserve ongoing operator services.
+
+On resumption inspect [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1),
+`git rev-parse origin/main`, the tag's peeled SHA and `gh release view v1.0.0`.
+The release assets contain the final report and build provenance. Never repeat
+a completed merge, publication or branch removal from a stale local record.
+
+The follow-up review at `0784d07` also required corrections. Confirm
+`TestMergeReceiptSurvivesConfirmation`, `TestUnpricedInterruptionRequiresReadiness`,
+`TestCompiledPauseResumeCancel` and `TestCompiledConcurrentSSHRecovery` on
+the revision being evaluated. The last two need actual OMP. Use Linux with
+OpenSSH for the three-worker case. Avoid inferring the current PR state from
+this historical checkpoint.
+
+For the third review at `1aa1360`, reproduce concurrent ledger initialization
+and cold npm OMP starts with the [commands and results](docs/testing/results.ko.md).
+The subsequent fixes are `978c054`, `ee7a776`, `71f6afc` and `1bd2c87`. Check
+`TestRealSSHOMP` for the actual remote executable path in each installation
+mode. Require four attempts, four model requests and four usage rows after
+recovery in `TestCompiledConcurrentSSHRecovery`.
+
+At `a1d28c0` the locked npm process suite caught a Bun placeholder in the
+SSH test path. `7888308` fixes the fixture. Check all three runtime paths
+from `TestRealSSHOMP`. Run `scripts/verify-integrations.sh` from a clean
+checkout as well as the standalone distribution. Keep npm lifecycle scripts
+disabled. The npm check must resolve Bun inside the pinned platform package.
+See [the failure and retest record](docs/testing/results.ko.md).

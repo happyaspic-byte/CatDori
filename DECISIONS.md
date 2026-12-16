@@ -1,0 +1,42 @@
+# Decisions
+
+1. Use the upstream OMP Go RPC SDK pinned to the source under analysis. OMP owns
+   credentials for inference, model discovery, reasoning, provider transport,
+   skills and session files. No parallel provider stack.
+2. Run one hub per database. Persist dispatch records and inbox cursors before
+   network I/O. A worker owns an immutable execution attempt. Transport errors
+   never imply the absence of effects. Reconcile by identity and attempt ID.
+3. Place the web app in the Go binary. Build with pure Go SQLite for cross builds.
+   Primary deployment is a loopback HTTP listener and a non-root service.
+4. Treat repositories, extensions and test commands as trusted executable code
+   only on dedicated worker accounts. Messenger text and model output convey
+   no new capabilities. Keep hub credentials on the hub.
+5. Reimplement scheduling independently. Dori's Sustainable Use License restricts
+   reuse; no Dori source, prompts, tests or assets are incorporated.
+6. Use an initial housekeeping commit for this originally empty GitHub remote.
+   All product changes go through a separate development branch and review.
+7. The dashboard listens on a numeric loopback address. A second ephemeral
+   loopback listener authenticates the service to the local CLI using a
+   per-start certificate in private state. It does not inherit HTTP proxy
+   settings or follow redirects. The CLI never probes a dashboard port
+   with an administrator credential.
+8. A project change cannot retarget previously queued work or reuse test
+   evidence. Pin execution settings at task creation and bind the exact test
+   command, source commit and reviewer session in the receipt. For remote
+   projects use explicit relative directories below the worker root.
+9. Preserve user changes over aggressive cleanup. A published result requires
+   a clean Git tree, verified tests, independent approval, and applicable CI.
+   A rollback produces a tested local revert. It cannot silently reset shared
+   history or merge itself.
+10. The reference deployment runs one user service on Linux. The portable
+    binary also supports foreground use on macOS and Windows. A cross build
+    is recorded separately from native execution. A fresh restore is frozen
+    until explicitly activated to avoid replaying old external effects.
+11. Serialize first-use WAL conversion across worker processes. SQLite can
+    reject competing journal mode upgrades without waiting for busy_timeout.
+    The worker checks the schema again after obtaining an OS lock. Ordinary
+    ledger reads and writes need no additional application lock.
+12. Limit concurrent catalog discovery to the hub's Go CPU budget, capped at
+    four. Keep OMP's daemon available between discovery and the first turn
+    for 30 idle seconds by default. Explicit worker settings take precedence.
+    A failed session write remains a failure even after a provider reply.

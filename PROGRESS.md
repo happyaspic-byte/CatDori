@@ -1,0 +1,96 @@
+# CatDori execution ledger
+
+Reconcile this file with the Git log, current branch, remote refs and CI before
+resuming. TODO means unstarted, IN_PROGRESS means active work, BLOCKED includes
+a specific dependency, REVIEW means implemented and awaiting review or fixes,
+VERIFIED names the checks that passed, and DONE means integrated.
+
+| Phase | Status | Evidence and next gate |
+|---|---|---|
+| 0 · references | VERIFIED | [Four pinned source reviews](docs/analysis/README.md), file evidence, licenses and implementation boundaries |
+| 1 · architecture | VERIFIED | [Architecture](ARCHITECTURE.md) and [durable state transitions](docs/architecture/state.md) |
+| 2 · core | VERIFIED | Hub WAL, CLI, loopback Web/API and pinned local control channel, auth and DB tests |
+| 3 · sessions | VERIFIED | Native OMP sessions, independent agents and review lanes, metering, questions, context and model controls |
+| 4 · scheduler | VERIFIED | Staged plans, budgets, dependency and priority order, timers, duty and hourly loops, injected clock tests |
+| 5 · workers | VERIFIED | Host guards, local/SSH receipts, identity checks and reconnect, actual loopback OpenSSH tested |
+| 6 · messengers | VERIFIED | Discord, Telegram and Slack adapters with local provider simulators, role and replay tests |
+| 7 · workflows | VERIFIED | All ten activation paths exercised via OMP 19.7.0 and Superkit 0.7.6 with local model responses |
+| 8 · GitHub | VERIFIED | Real Git worktrees and exact-commit review, simulated GitHub PR/CI, regression and revert cases |
+| 9 · dashboard | VERIFIED | 15 menus, responsive mobile/desktop, translated themes, simulated and compiled-hub browser tests |
+| 10 · usage | VERIFIED | Per-attempt token and cost deltas, unknown prices, reservations and calendar rollover |
+| 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
+| 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
+| 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
+| 14 · release | REVIEW | Independent reviews led to corrective commits. The [PR](https://github.com/happyaspic-byte/CatDori/pull/1) and [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) track final approval, the integrated SHA and native tests |
+
+The development runs above apply to individual working snapshots. They do not
+certify a release or a specific final SHA. Live paid model calls, real bot
+accounts and external deployment infrastructure are outside the local fixtures.
+
+## Acceptance findings
+
+- `0e94110` reconciled interrupted chat turns, rollback state and pending
+  manual merge checks. The standalone OMP, Superkit, worker and compiled
+  process suites passed with race detection. The opt-in soak runs separately.
+- `33109ee` and `82c9ebe` expose redacted attempt history to the API, CLI and
+  dashboard. The browser run exercised 19 simulated scenarios and one real
+  hub flow. The TypeScript build and 16 client unit tests passed.
+- `baff0a5` and `b605a82` require saved OMP history before a continuation,
+  keep a lost executor out of the normal resume path, preserve model roles
+  across edits and handle exact decimal budget boundaries. An isolated CLI
+  exercise verified missing history stopped inference and the restored
+  conversation included the previous model reply.
+- `9552b2c` rejects mismatched GitHub revision evidence during a read, before
+  merging and while reconciling replies. Fixtures cover missing and pending
+  CI after an external merge and recovery from ambiguous API writes.
+
+## Integration review
+
+- [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) started at
+  `45b3e64`. The first [CI verification](https://github.com/happyaspic-byte/CatDori/actions/runs/49754716074)
+  passed. Independent review withheld approval of that revision.
+- `ef9098c` to `ae5bdd8` fix changed PR targets, merged-check freshness,
+  stopped service updates, conversation and delivery scope, isolated reviewer
+  verdicts, schedule defaults, lost usage and worker admission races.
+  `a0d0ce2` adds the three corresponding process regressions.
+- `536b65e` protects a managed executable shared by several hubs. Separate
+  homes, a failed swap and rollback, and a read-only portable installation
+  were exercised on Linux. `0290623` clarifies one worker warning.
+- Phase 14 tracks the immutable artifacts outside the source commit. Use
+  the PR for its exact approval and merge record and the [release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
+  for native verification and the final Korean TOON report. A source
+  checkout alone cannot confirm publication.
+
+## Follow-up review
+
+The second [PR check](https://github.com/happyaspic-byte/CatDori/actions/runs/49758589566)
+and operator review passed at `0784d07`. Backend review held the merge for a
+missing successful GitHub reply across a confirmation failure and a canceled
+inference shown as a known zero. Both defects were reproduced and tested after
+repair. The browser distinguishes conversational reviews from independent
+verdicts. A new three-worker SSH test combines a hub crash, a disconnected
+worker and a higher-priority dependent task. See the [repeat results](docs/testing/results.ko.md).
+
+## Concurrent worker acceptance
+
+The third [CI verification](https://github.com/happyaspic-byte/CatDori/actions/runs/49761498898)
+passed at `1aa1360`, but stress tests exposed contention during initial WAL
+conversion and slow npm OMP starts. The operator review also found an
+ambiguous executable search path in the SSH fixture. `978c054` serializes
+only initial conversion, `ee7a776` checks remote executable selection and
+16 simultaneous logins, and `71f6afc` bounds discovery and keeps the OMP
+daemon warm. A follow-up test at one CPU exposed a session lease timeout
+under competing load. In `1bd2c87`, new turns take bounded priority over
+background catalog work. See [the reproduction commands](docs/testing/results.ko.md).
+
+- The PR checks and independent reviews at `a1d28c0` passed, but a clean
+  lockfile installation exposed a second SSH fixture path-order problem.
+  The npm OMP directory contained an uninitialized Bun shim. `7888308`
+  preserves the caller's tool order, checks Bun and Node over SSH, and
+  adds a regression for both shadowing directions. The two OMP distributions
+  and the three-worker recovery scenario passed targeted retests. Repeat
+  the complete gates on the new commit before integrating.
+- A network-isolated Ubuntu 24.04.5 VM ran the managed installation, timer,
+  upgrade, rollback and process restart under a real systemd user manager.
+  The first reboot log was incomplete. Require a separate post-reboot trace
+  before recording startup before login in the release verification report.

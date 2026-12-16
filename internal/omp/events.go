@@ -1,0 +1,237 @@
+package omp
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+	"github.com/happyaspic-byte/CatDori/internal/redact"
+)
+
+func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
+	switch f := frame.(type) {
+	case rpc.PromptResultEvent:
+		if value(f.ID) != t.requestID {
+			return nil
+		}
+		switch f.Status {
+		case rpc.PromptStatusCompleted:
+			if !f.AgentInvoked {
+				return errors.New("no OMP agent invoked")
+			}
+			t.yielded, t.settled = true, f.SessionSettled
+		case rpc.PromptStatusAborted:
+			t.result.Code = "aborted"
+			return errors.New("OMP turn aborted")
+		case rpc.PromptStatusError:
+			t.result.Code = "provider"
+			if f.Error == nil {
+				return errors.New("OMP turn failed")
+			}
+			t.result.Retryable = f.Error.Retryable
+			if f.Error.Code != nil {
+				t.result.Code = string(*f.Error.Code)
+			} else if f.Error.HTTPStatus != nil {
+				t.result.Code = fmt.Sprintf("http_%d", *f.Error.HTTPStatus)
+			}
+			return fmt.Errorf("OMP %s: %s", t.result.Code, redact.Text(f.Error.Message))
+		}
+	case rpc.SessionSettledEvent:
+		if t.yielded {
+			t.settled = true
+		}
+	case rpc.RpcResponse:
+		if !f.Success && value(f.ID) == t.requestID {
+			return fmt.Errorf("OMP prompt failed: %s", redact.Text(value(f.Error)))
+		}
+	case rpc.UnknownNotification:
+		if f.Err != nil || f.Type == "rpc_frame_error" {
+			return fmt.Errorf("unsupported OMP RPC frame %q", f.Type)
+		}
+	case rpc.ExtensionError:
+		return fmt.Errorf("OMP extension failed during %s", f.Event)
+	case rpc.ExtensionUiRequest:
+		return t.dialog(f.Value)
+	case rpc.NoticeEvent:
+		if persistenceError(f) {
+			return errors.New("OMP failed to persist this session")
+		}
+		if f.Level == "error" {
+			return t.emit(Event{Kind: "error", Text: redact.Text(f.Message)})
+		}
+	case rpc.MessageEndEvent:
+		return t.message(f, "")
+	case rpc.ToolExecutionStartEvent:
+		return t.emit(Event{Kind: "tool_start", ID: f.ToolCallID, Tool: f.ToolName})
+	case rpc.ToolExecutionUpdateEvent:
+		return t.progress(f.ToolCallID, f.ToolName)
+	case rpc.ToolStreamUpdateEvent:
+		return t.progress(f.ToolCallID, f.ToolName)
+	case rpc.ToolExecutionEndEvent:
+		status := "completed"
+		if value(f.IsError) {
+			status = "failed"
+		}
+		return t.emit(Event{Kind: "tool_end", ID: f.ToolCallID, Tool: f.ToolName, Text: status})
+	case rpc.SubagentLifecycleEvent:
+		return t.emit(Event{Kind: "agent", ID: f.Payload.ID, Agent: f.Payload.Agent, Text: string(f.Payload.Status)})
+	case rpc.SubagentEvent:
+		if m, ok := f.Payload.Event.Value.(rpc.MessageEndEvent); ok {
+			return t.message(m, f.Payload.ID)
+		}
+	case rpc.AutoRetryStartEvent:
+		return t.emit(Event{Kind: "notice", Text: fmt.Sprintf("OMP retry %d/%d in %d ms", f.Attempt, f.MaxAttempts, f.DelayMs)})
+	case rpc.RetryFallbackAppliedEvent:
+		return t.emit(Event{Kind: "notice", Model: f.To, Text: "OMP fallback from " + f.From})
+	case rpc.ThinkingLevelChangedEvent:
+		level := value(f.ThinkingLevel)
+		if f.Resolved != nil {
+			level = rpc.ThinkingLevel(*f.Resolved)
+		}
+		return t.emit(Event{Kind: "notice", Text: "OMP thinking " + string(level)})
+	case rpc.ManualCompactionStartEvent, rpc.AutoCompactionStartEvent:
+		return t.emit(Event{Kind: "notice", Text: "OMP context compaction started"})
+	case rpc.ManualCompactionEndEvent, rpc.AutoCompactionEndEvent:
+		return t.emit(Event{Kind: "notice", Text: "OMP context compaction ended"})
+	}
+	return nil
+}
+
+func (t *turn) progress(id, tool string) error {
+	if time.Since(t.lastUpdate) < time.Second {
+		return nil
+	}
+	t.lastUpdate = time.Now()
+	return t.emit(Event{Kind: "tool_update", ID: id, Tool: tool})
+}
+
+type messageKey struct{ agent, id string }
+
+// Only message_end is authoritative. get_messages would include the previous
+// turn's workflow markers. Scanning text for activation could admit user input.
+func (t *turn) message(f rpc.MessageEndEvent, agent string) error {
+	switch m := f.Message.Value.(type) {
+	case rpc.CustomMessage:
+		if agent != "" || m.Display || value(m.ExcludeFromContext) {
+			return nil
+		}
+		switch m.CustomType {
+		case "ultrathink-notice", "orchestrate-notice", "jevify-notice":
+			return t.proof(strings.TrimSuffix(m.CustomType, "-notice"))
+		case "workflow-notice":
+			return t.proof("workflowz")
+		case "omp-super:directive":
+			text := value(m.Content.String)
+			for _, name := range []string{"super-plan", "super-run", "super-research", "super-graph"} {
+				tag := "omp-" + name + "-pointer"
+				if strings.HasPrefix(text, "<"+tag+">") && strings.Contains(text, "</"+tag+">") {
+					return t.proof(name)
+				}
+			}
+		}
+	case rpc.AssistantMessage:
+		if id := value(f.MessageID); id != "" {
+			if t.messages == nil {
+				t.messages = make(map[messageKey]struct{})
+			}
+			key := messageKey{agent, id}
+			if _, exists := t.messages[key]; exists {
+				return nil
+			}
+			t.messages[key] = struct{}{}
+		}
+		model := m.Provider + "/" + m.Model
+		if err := t.addUsage(model, agent, usage(m.Usage)); err != nil {
+			return err
+		}
+		var visible strings.Builder
+		for _, b := range m.Content {
+			if c, ok := b.Value.(rpc.TextContent); ok {
+				visible.WriteString(c.Text)
+			}
+		}
+		text := redact.Text(visible.String())
+		if agent == "" {
+			t.result.Text = text
+		}
+		if text != "" {
+			return t.emit(Event{Kind: "assistant", ID: value(f.MessageID), Agent: agent, Model: model, Text: text})
+		}
+	}
+	return nil
+}
+
+func (t *turn) proof(name string) error {
+	if slices.Contains(t.result.Workflows, name) {
+		return nil
+	}
+	t.result.Workflows = append(t.result.Workflows, name)
+	return t.emit(Event{Kind: "workflow", Workflow: name})
+}
+
+func usage(raw rpc.Usage) Usage {
+	missing := value(raw.TokensMissing) || raw.TotalTokens <= 0
+	return Usage{Input: raw.Input, Output: raw.Output, CacheRead: raw.CacheRead, CacheWrite: raw.CacheWrite,
+		Total: raw.TotalTokens, Reasoning: value(raw.ReasoningTokens), TokensMissing: missing,
+		CostUSD: raw.Cost.Total, CostKnown: raw.Cost.Total > 0 && !missing}
+}
+
+func (t *turn) addUsage(model, agent string, delta Usage) error {
+	if err := t.result.Usage.Add(delta); err != nil {
+		return err
+	}
+	return t.emit(Event{Kind: "usage", Model: model, Agent: agent, Usage: &delta})
+}
+
+// Add accumulates one attempt in stream order. The worker and hub use
+// identical arithmetic to reconcile an interrupted final event.
+func (u *Usage) Add(delta Usage) error {
+	for _, pair := range [][2]int64{
+		{u.Input, delta.Input}, {u.Output, delta.Output}, {u.CacheRead, delta.CacheRead},
+		{u.CacheWrite, delta.CacheWrite}, {u.Total, delta.Total}, {u.Reasoning, delta.Reasoning},
+	} {
+		if pair[1] < 0 || pair[0] > math.MaxInt64-pair[1] {
+			return errors.New("invalid OMP token usage")
+		}
+	}
+	if delta.CostUSD < 0 || math.IsInf(u.CostUSD+delta.CostUSD, 0) || math.IsNaN(delta.CostUSD) {
+		return errors.New("invalid OMP cost")
+	}
+	first := u.Total == 0 && !u.TokensMissing && u.CostUSD == 0
+	u.Input += delta.Input
+	u.Output += delta.Output
+	u.CacheRead += delta.CacheRead
+	u.CacheWrite += delta.CacheWrite
+	u.Total += delta.Total
+	u.Reasoning += delta.Reasoning
+	u.TokensMissing = u.TokensMissing || delta.TokensMissing
+	u.CostUSD += delta.CostUSD
+	u.CostKnown = (first || u.CostKnown) && delta.CostKnown
+	return nil
+}
+
+// The OMP stats window can shrink on compaction. Do not subtract streamed
+// costs or re-bill a resumed session. Supplement only the active-window
+// increase not already attributed to a visible main or subagent message.
+func (t *turn) reconcileUsage(before, after rpc.SessionStats) error {
+	if before.SessionID != after.SessionID {
+		return errors.New("OMP statistics session mismatch")
+	}
+	b, a, u := before.Tokens, after.Tokens, t.result.Usage
+	missing := value(after.TokensMissingCalls) > value(before.TokensMissingCalls) && !u.TokensMissing
+	delta := Usage{
+		Input: max(0, a.Input-b.Input-u.Input), Output: max(0, a.Output-b.Output-u.Output),
+		CacheRead: max(0, a.CacheRead-b.CacheRead-u.CacheRead), CacheWrite: max(0, a.CacheWrite-b.CacheWrite-u.CacheWrite),
+		Total: max(0, a.Total-b.Total-u.Total), Reasoning: max(0, a.Reasoning-b.Reasoning-u.Reasoning),
+		CostUSD: max(0, after.Cost-before.Cost-u.CostUSD), TokensMissing: missing,
+	}
+	if delta.Total == 0 && delta.CostUSD < 1e-12 && !missing {
+		return nil
+	}
+	delta.CostKnown = delta.CostUSD > 0 && !missing
+	return t.addUsage("", "", delta)
+}

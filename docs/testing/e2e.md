@@ -1,0 +1,126 @@
+# Worker and compiled-hub verification
+
+These tests exercise real process boundaries. The model is a loopback,
+OpenAI-compatible streaming server defined in
+[`internal/omp/omptest`](../../internal/omp/omptest). It supplies deterministic
+tool calls, text and usage. No paid model, messenger account, GitHub repository
+or external deployment is required. The tests do **not** establish the accuracy
+of a real model's review, the availability of a particular provider or production
+WAN behavior.
+
+## Prerequisites and commands
+
+Use a non-root Ubuntu account with Git, Go from `go.mod`, Node, npm, OpenSSH
+client/server, `ssh-keygen`, a writable temporary directory and loopback networking.
+The Linux SSH tests create ephemeral loopback-only servers with fresh user and
+host keys, a forced command, no forwarding, no password login and no interactive
+shell. The temporary server uses its own owner-only directory and key file
+under the system temporary directory. It does not reconfigure any existing SSH
+server, user keys or trust store.
+
+For tests against a locally installed OMP, ensure `omp --version` is
+`omp/19.7.0`. The npm distribution also needs Bun 1.4.5 on PATH. Then run from the repository root.
+
+```sh
+make build
+go vet -mod=readonly ./internal/worker/... ./tests/e2e/...
+go test -mod=readonly -race -count=1 ./internal/worker/...
+CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 CATDORI_SSH_TEST=1 \
+  go test -mod=readonly -count=1 -p 1 -v -timeout=15m ./internal/worker/... ./tests/e2e/...
+```
+
+The release integration script installs the pinned OMP toolchain into a
+temporary directory, verifies the Superkit archive and exercises its proof
+checks too. It requires access to the package registry and release archive,
+or the documented local archive input.
+
+```sh
+CATDORI_BINARY="$PWD/bin/catdori" ./scripts/verify-integrations.sh
+```
+
+A plain `go test` skips opt-in external executables. Always inspect the
+`--- PASS` and `--- SKIP` lines. `CATDORI_BINARY` must be the absolute path of
+the binary under test. The tests do not replace it with an in-process hub or
+a mock CLI. Run real OMP packages sequentially on small machines. The scheduler
+deliberately defers admission under CPU, memory or disk pressure, so running
+multiple compilers and OMPs at once can lengthen an end-to-end test.
+
+## Executed paths and pass criteria
+
+| Test | What must be observed |
+|---|---|
+| `TestCompiledHubCrashDuringApproval` | Initialize a temporary hub through the CLI, submit a staged task over authenticated HTTP, then kill the foreground process while the writer waits for approval. Restart, replay the same idempotency key, approve the original dialog and observe exactly one planner, writer and reviewer session. Check the unmodified original checkout, the exact committed file, test output and command hashes, independent reviewer evidence, CLI and API agreement and four provider requests totaling 60 fixture tokens. |
+| `TestCompiledParallelAdvisors` | Observe two distinct OMP processes making overlapping model requests. Release the barrier and verify the lead receives both advisor outputs before synthesis. |
+| `TestCompiledConversationRecovery` | Complete a real turn, restart with the worker transcript displaced, see the missing-history failure before another inference and retrieve both attempt receipts. Restore the transcript and explicitly retry with the prior native response present. |
+| `TestCompiledPauseResumeCancel` | Pause during a delayed response, wait for the executor receipt, resume into the same logical session, and cancel a different active task without replay. Both interrupted calls must report uncertain cost when the model has sent no usage. |
+| `TestCompiledConcurrentSSHRecovery` | Receive simultaneous calls through three isolated OpenSSH servers. Kill and restart the hub with one server offline. Require two independent results before reconnecting. Check the higher-priority dependent job stays blocked and all four tasks have exactly one attempt and usage record on the assigned worker. |
+| `TestCompiledHubSSHReconnection` | Queue an SSH-only project while the remote worker is offline. Start the fixture, disconnect it during an actual OMP request, observe transport failure and continued ownership, reconnect, finish fresh OMP discovery and collect the result with a single attempt, request and usage entry. |
+| `TestRealWorkerOMP` | Invoke actual OMP through a detached executor. Approve a write, verify and resume the worktree, and confirm the independent read-only reviewer receives the exact diff without the writer's transcript. |
+| `TestSSHConcurrentFirstConnection` | Release 16 simultaneous probes to a new worker through isolated OpenSSH, then reconnect and require the same nonempty identity. |
+| `TestLedgerInitializationWait` | Bound a blocked first open by the caller deadline, then verify an initialized ledger can be read while the initialization lock is held. |
+| `TestSSHDropAndReconcile` | Reject an unexpected SSH host key. Lose a successful remote launch reply, stop the SSH server, confirm the verification process keeps running, then restart, resend the original request and observe a single execution and final receipt. |
+| `TestRealSSHOMP` | Check that SSH resolves the same OMP executable as the caller and uses the same Bun and Node.js paths when available. The pinned npm suite must prefer the verified platform Bun over the uninitialized npm shim. Discover OMP capabilities without a model request. Approve a file write through the remote inbox and verify the actual file contents. |
+| `TestWorkerCrashNeverReplays` | Kill a test-owned executor during a verification command. Observe an uncertain `lost` receipt and prove that the same ID cannot start it again. |
+| `TestConcurrentDispatchAndExactCommit` | Submit twelve concurrent starts for the same ID. Verify the exact commit once. A subsequent request for a different SHA must fail before the test command starts. |
+| `TestConcurrentToolStagesAndLease` | Overlap tools and dialogs. A short subtask cannot make a busy tool look stalled. An old heartbeat alone cannot mark a live executor lost. |
+| `TestValidateControl` / `TestControlLifecycle` | Enforce syntax and the encoded 64 KiB boundary. Distinguish temporary backpressure from permanently rejected requests. Verify cancellation remains available at capacity. |
+| `TestProjectPathRejectsAliasesBelowRoot` | Allow a symlink for the worker root, reject in-tree symlink aliases and reject a local canonical path replaced with a link. |
+| `TestEventLedgerAndRetention` | Read all 261 events in contiguous pages, reject conflicting control replays and premature acknowledgments, then prune only acknowledged details while keeping the attempt tombstone. |
+
+The tests also cover session reservations, simultaneous worker initialization,
+cancellation before delayed launch, invalid roots and symlinks, unsupported
+ledger versions and Linux cgroup parsing. All Git repositories and secrets
+generated by these tests are disposable fixtures.
+
+## Local measurements
+
+```sh
+go test -mod=readonly -run '^$' -bench 'BenchmarkWorkerLedgerEvent|BenchmarkLocalPoll' \
+  -benchmem -benchtime=2s -count=3 ./internal/worker
+```
+
+`BenchmarkWorkerLedgerEvent` measures an event plus the attempt cursor and
+progress update committed in one SQLite WAL transaction with synchronous FULL.
+`BenchmarkLocalPoll` opens the local worker ledger and retrieves a completed
+receipt without further events. Neither measurement includes an SSH round trip,
+model latency, Git verification or web rendering. Record the host and competing
+load when comparing results. A short benchmark cannot prove long-term stability.
+
+On the shared Linux amd64 development host (Go 1.27.5, GOMAXPROCS=4,
+concurrent builds), three two-second samples gave median event latency
+0.740 ms (0.688–1.070 ms, 54 allocations per operation) and median local
+receipt polling time 0.686 ms (0.538–0.739 ms, 242 allocations per operation).
+These figures describe this host and workload only.
+
+For a separate Linux stability run, set an explicit duration. This test
+submits one independent question every two minutes, samples the API once
+per second between turns and checks for idle provider calls, usage drift
+and hub memory or descriptor growth. Set the Go timeout above the requested
+duration to allow startup and cleanup.
+
+```sh
+CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 CATDORI_SOAK=1h \
+  go test -mod=readonly -count=1 -run '^TestSoak$' -v -timeout=75m ./tests/e2e
+```
+
+## 한국어 실행 요약
+
+저장소 루트에서 위 명령을 실행합니다. `CATDORI_BINARY`는 검사할 실행 파일의
+절대 경로입니다. `CATDORI_OMP_TEST=1`은 실제 OMP를,
+`CATDORI_SSH_TEST=1`은 비루트 Linux의 임시 OpenSSH 서버를 사용합니다.
+기본 테스트만 실행하면 해당 검사는 건너뛰므로 개별 통과 목록을 확인하세요.
+
+허브 강제 종료와 재기동, 대기 중이던 승인 처리, 같은 요청의 중복 방지, Git
+워크트리와 커밋별 검증, 독립 세션 리뷰, 일시 정지와 재개·취소, SSH 장애 중
+실행권 유지와 재연결을 실제 프로세스에서 검증합니다. 새 워커에 SSH 접속
+16개를 동시에 요청하고 재접속 후에도 워커 식별자가 유지되는지 확인합니다.
+OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 파일 경로가 의도한
+설치본인지 각 실행에서 확인하세요. 잠금 파일을 사용한 npm 시험에서는 Bun이
+플랫폼별 패키지에서 선택돼야 합니다. 모델 응답과 사용량은
+루프백 모의 제공자가 생성합니다. 유료 제공자, 실제 외부 서버와의 네트워크,
+운영 조직의 접근 정책은 별도 검증 대상입니다.
+
+별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
+독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와
+열린 파일 수를 확인합니다. 위 성능 수치는 공유 개발 환경의 SQLite 기록 및
+로컬 조회 시간입니다. SSH 왕복과 모델 응답 시간은 포함하지 않습니다.

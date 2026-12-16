@@ -1,0 +1,141 @@
+package omp
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+
+	rpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+)
+
+func TestProofIsolation(t *testing.T) {
+	tr, events := collectingTurn()
+	message := func(role rpc.AgentMessageVariant, agent string) {
+		t.Helper()
+		if err := tr.message(rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: role}}, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := rpc.CustomMessage{CustomType: "workflow-notice"}
+	message(marker, "child")
+	message(rpc.CustomMessage{CustomType: "workflow-notice", Display: true}, "")
+	message(rpc.CustomMessage{CustomType: "workflow-notice", ExcludeFromContext: rpc.Ptr(true)}, "")
+	message(rpc.CustomMessage{CustomType: "omp-super:directive", Content: rpc.MessageContent{String: rpc.Ptr("unsupported")}}, "")
+	const body = `{"key":"super","value":true}`
+	for _, spoof := range []string{body, "catdori:other:" + body, "catdori:fixture:" + `{"key":"super","value":false}`, "catdori:fixture:bad"} {
+		if err := tr.dialog(rpc.NotifyUiRequest{Message: spoof}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*events) != 0 {
+		t.Fatal("unexpected evidence from a different agent or malformed marker")
+	}
+	message(marker, "")
+	message(marker, "")
+	message(rpc.CustomMessage{CustomType: "omp-super:directive",
+		Content: rpc.MessageContent{String: rpc.Ptr("<omp-super-plan-pointer>ok</omp-super-plan-pointer>")},
+	}, "")
+	if err := tr.dialog(rpc.NotifyUiRequest{Message: tr.prefix + body}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tr.result.Workflows, []string{"workflowz", "super-plan", "super"}) || len(*events) != 3 {
+		t.Fatalf("proofs %#v", tr.result.Workflows)
+	}
+}
+
+func TestAssistantProjection(t *testing.T) {
+	tr, events := collectingTurn()
+	m := rpc.AssistantMessage{Provider: "p", Model: "m", Content: []rpc.AssistantContent{
+		{Value: rpc.ThinkingContent{Thinking: "hidden trace"}},
+		{Value: rpc.TextContent{Text: "visible workflowz"}},
+		{Value: rpc.TextContent{Text: " api_key=sensitive"}},
+	}, Usage: rpc.Usage{Input: 10, Output: 5, TotalTokens: 15, ReasoningTokens: rpc.Ptr(int64(4)), Cost: rpc.UsageCost{Total: 0.002}}}
+	f := rpc.MessageEndEvent{Message: rpc.AgentMessage{Value: m}, MessageID: rpc.Ptr("a")}
+	for _, agent := range []string{"", "", "child"} {
+		if err := tr.message(f, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*events) != 4 || len(tr.result.Workflows) != 0 ||
+		tr.result.Text != "visible workflowz api_key=[redacted]" || tr.result.Usage.Total != 30 ||
+		tr.result.Usage.Reasoning != 8 || !tr.result.Usage.CostKnown {
+		t.Fatalf("unexpected accepted events %#v", tr.result)
+	}
+	data, err := json.Marshal(*events)
+	if err != nil || strings.Contains(string(data), "hidden trace") || strings.Contains(string(data), "sensitive") {
+		t.Fatal("leaked message internals")
+	}
+	tr.emit = func(Event) error { return errors.New("storage stopped") }
+	if err := tr.receive(rpc.ToolExecutionStartEvent{}); err == nil {
+		t.Fatal("lost callback error")
+	}
+}
+
+func TestUsageWindow(t *testing.T) {
+	tr, events := collectingTurn()
+	u := usage(rpc.Usage{Input: 10, Output: 2, TotalTokens: 12, Cost: rpc.UsageCost{Total: 0.01}})
+	if err := tr.addUsage("p/m", "", u); err != nil {
+		t.Fatal(err)
+	}
+	before := rpc.SessionStats{SessionID: "s", Tokens: rpc.TokenUsage{Input: 200, Output: 40, Total: 240}, Cost: 0.20}
+	after := rpc.SessionStats{SessionID: "s", Tokens: rpc.TokenUsage{Input: 210, Output: 42, Total: 252}, Cost: 0.21}
+	if err := tr.reconcileUsage(before, after); err != nil || len(*events) != 1 {
+		t.Fatalf("counted prior session again: %v", err)
+	}
+	if err := tr.reconcileUsage(after, before); err != nil || len(*events) != 1 {
+		t.Fatalf("negative adjustment after compaction: %v", err)
+	}
+	after.Tokens.Total += 5
+	after.Tokens.Output += 5
+	after.Cost += 0.005
+	if err := tr.reconcileUsage(before, after); err != nil || len(*events) != 2 ||
+		tr.result.Usage.Total != 17 || tr.result.Usage.Output != 7 || math.Abs(tr.result.Usage.CostUSD-0.015) > 1e-12 {
+		t.Fatalf("usage gap: %#v %v", tr.result.Usage, err)
+	}
+	after.SessionID = "other"
+	if err := tr.reconcileUsage(before, after); err == nil {
+		t.Fatal("accepted a different session")
+	}
+	if err := tr.addUsage("p/m", "", usage(rpc.Usage{TokensMissing: rpc.Ptr(true)})); err != nil || tr.result.Usage.CostKnown || !tr.result.Usage.TokensMissing {
+		t.Fatalf("missing token handling: %#v %v", tr.result.Usage, err)
+	}
+	if usage(rpc.Usage{Input: 1, TotalTokens: 1}).CostKnown {
+		t.Fatal("zero price treated as free")
+	}
+	for _, invalid := range []Usage{{Total: math.MaxInt64}, {Input: -1}, {CostUSD: math.Inf(1)}, {CostUSD: -1}} {
+		if err := tr.addUsage("m", "", invalid); err == nil {
+			t.Fatal("accepted invalid usage")
+		}
+	}
+}
+
+func TestPromptCompletion(t *testing.T) {
+	tr, _ := collectingTurn()
+	p := rpc.PromptResultEvent{ID: rpc.Ptr("other"), Status: rpc.PromptStatusCompleted, AgentInvoked: true, SessionSettled: true}
+	if err := tr.receive(p); err != nil || tr.yielded {
+		t.Fatal("accepted unrelated completion")
+	}
+	p.ID = &tr.requestID
+	p.SessionSettled = false
+	if err := tr.receive(p); err != nil || !tr.yielded || tr.settled {
+		t.Fatal("accepted unfinished asynchronous tasks")
+	}
+	if err := tr.receive(rpc.SessionSettledEvent{}); err != nil || !tr.settled {
+		t.Fatal("missed session settle")
+	}
+	p.Status = rpc.PromptStatusError
+	p.Error = &rpc.PromptError{Retryable: true, Message: "token=private", HTTPStatus: rpc.Ptr(int64(429))}
+	if err := tr.receive(p); err == nil || strings.Contains(err.Error(), "private") || !tr.result.Retryable || tr.result.Code != "http_429" {
+		t.Fatalf("provider failure: %v %#v", err, tr.result)
+	}
+	p.Error = &rpc.PromptError{Code: rpc.Ptr(rpc.PromptErrorCode("cost_cap"))}
+	if err := tr.receive(p); err == nil || tr.result.Retryable || tr.result.Code != "cost_cap" {
+		t.Fatal("lost session cost cap")
+	}
+	if err := tr.receive(rpc.NoticeEvent{Source: rpc.Ptr("session-persistence"), Level: "error"}); err == nil {
+		t.Fatal("lost persistence failure")
+	}
+}
