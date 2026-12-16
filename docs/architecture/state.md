@@ -61,9 +61,28 @@ also remains unpriced. This marker does not imply a saved OMP conversation.
 Daily and monthly windows reset at UTC boundaries. Zero disables a bound.
 Positive estimates reserve that amount per turn. With a limit enabled but no
 estimate, a turn conservatively reserves the remaining balance. Accepted
-deltas replace reservations and settlement releases unused capacity. The
-OMP session cap includes known earlier spend on that session. Do not interpret
-missing prices as a promise that usage is free. Use provider-side quotas too.
+deltas replace reservations and settlement releases unused capacity.
+
+The hub passes only the current reservation in `turn_budget`. A worker
+translates it into OMP's absolute `--max-cost` by adding the starting
+spend in the native root journal. The hub also counts calls from child
+sessions that can be missing from that journal. Adding the hub total
+would make that difference available again on retry or resume. The
+worker still understands `max_cost` on previously issued jobs as an
+absolute limit. Upgrade the hub and workers together.
+
+The worker checks a positive starting balance against the opened session
+before submitting the prompt. An edit uses the extension API. A read-only
+turn rechecks the selected file without enabling extensions. OMP charges
+requests when they finish. Concurrent calls can exceed the allowance
+before the next check. Use provider-side quotas too.
+
+An asynchronous prompt can report completion while its children are
+running. A `cost-gate` error on either stream prevents a subsequent
+commit even if the earlier `prompt_result` said `completed`. If OMP
+fails to save the session or exits abnormally, preserve the amounts
+already measured and mark the total incomplete. Each marker has zero
+monetary value and survives receipt replay.
 
 User, cron and messenger sources are recorded separately. Cron expressions use
 five UTC fields. Schedules default to disabled. A late restart coalesces missed ticks for a schedule. Each

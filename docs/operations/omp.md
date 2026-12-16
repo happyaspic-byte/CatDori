@@ -48,7 +48,8 @@ or the worker stops responding. A continuous stream of new tasks cannot extend
 the same delay. Resource checks for workers with current catalogs continue.
 
 If OMP reports a session storage error or exits abnormally during shutdown,
-CatDori records the failure and any measured usage. The hub stops automatic
+CatDori records the failure, keeps measured charges and marks the total
+as incomplete. The hub stops automatic
 retries and model failover for that attempt, even if the provider also
 reported a transient error. If this overlaps a pause or cancellation,
 the task can end as `failed` with a history warning. Ordinary resume is
@@ -184,9 +185,21 @@ catdori usage
   usage adds an unknown cost record to the task and session. It does not
   create a charge or prove that OMP saved a transcript. OMP may send
   separate thinking capability probes for a new
-  gateway model. These can incur charges beyond session statistics. The OMP
-  cost limit stops subsequent calls once the session cap is reached. A single
-  request can exceed the remaining budget. Reconcile charges with the provider.
+  gateway model. These can incur charges beyond session statistics.
+- Daily and monthly budgets cover both prior charges and active reservations.
+  For each retry or resumed turn the worker adds the new allowance to
+  OMP's own starting spend. Some child calls are recorded only in child
+  sessions. They reduce the hub balance without increasing the allowance.
+  When a limit is active, the worker reads the root session one record
+  at a time, with a 64 MiB limit per record. If it cannot verify the
+  history, check the worker's original session files before retrying.
+  OMP checks the cost of completed calls before admitting the next
+  request. An expensive response or several concurrent requests can
+  exceed the remaining budget. Also set limits with the provider.
+- If OMP refuses a follow-up request after a child task, the worker
+  reports `cost_cap`. It leaves approved edits in the worktree without
+  committing them or running the project test command. Check the
+  worktree, the task attempts and the available budget before retrying.
 - Read-only questions and reviews keep their restricted tools during
   compaction. CatDori reads summary charges with OMP's `get_entries`.
   For a resumed session it can use an ID from the last 64 KiB of the
@@ -270,7 +283,8 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 연장하지 않는다. 목록이 최신인 워커의 자원 점검은 계속한다.
 
 OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
-실패와 측정된 사용량을 기록한다. 공급자의 일시 오류가 함께 발생해도 허브는
+실패와 측정된 사용량을 기록하고 총액을 미확인으로 표시한다.
+공급자의 일시 오류가 함께 발생해도 허브는
 자동 재시도와 대체 모델 전환을 중단한다. 일시정지나 취소와 겹치면 작업이
 이력 경고와 함께 `failed`로 끝날 수 있다. 이때 일반 재개도 막는다.
 이전 이력이 남아 있어도 마지막 대화가 빠졌을 수 있다. 모델 호출이나 도구 실행은
@@ -371,9 +385,18 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   비용이 불확실하다는 뜻이다. OMP가 준비된 뒤 사용량을 받기 전에 작업이
   중단되면 작업과 세션에 비용 미확인 기록을 남긴다. 이때 금액을 임의로 더하거나
   대화가 저장됐다고 가정하지 않는다. OMP가 신규 게이트웨이 모델의 추론 기능을 시험할
-  때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다. OMP의 비용
-  상한은 세션이 한도에 도달한 뒤 다음 호출을 중단한다. 단일 요청이 남은 예산을
-  초과할 수 있으므로 실제 청구 금액은 공급자와 대조한다.
+  때 세션 통계에 포함되지 않는 추가 요청 비용이 발생할 수 있다.
+- 일간·월간 예산에서는 이미 쓴 금액과 실행 중인 작업의 예약액을 뺀다.
+  재시도와 재개 시 워커는 OMP가 계산한 시작 비용에 이번 배정액만 더한다.
+  하위 세션에만 남은 비용은 허브 잔액에서 차감되며 다음 시도의 한도를
+  늘리지 않는다. 한도가 있으면 워커는 최상위 세션 파일을 한 줄씩 읽는다.
+  항목당 최대 크기는 64 MiB다. 이력 대조가 실패하면 재시도 전에 워커의
+  원래 세션 파일을 확인한다. OMP는 완료된 호출의 비용을 기준으로 다음
+  요청을 허용한다. 한 번의 큰 요청이나 동시에 실행 중인 여러 요청으로
+  잔액을 넘길 수 있으므로 공급자 측 한도도 설정한다.
+- 하위 작업 뒤 OMP가 후속 호출을 거부하면 워커는 `cost_cap`을
+  보고한다. 승인한 파일 변경은 작업 경로에 남고 커밋과 프로젝트 시험은
+  실행하지 않는다. 재시도 전에 변경 파일, 시도 내역과 남은 예산을 확인한다.
 - 읽기 전용 질문과 검토는 압축 중에도 도구 제한을 유지한다. OMP의
   `get_entries`로 요약 비용을 조회한다. 재개 시에는 워커 전용 세션
   파일의 마지막 64 KiB에서 가져온 ID를 활용할 수 있다. 입력 전에 OMP와

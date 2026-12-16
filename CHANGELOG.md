@@ -42,6 +42,9 @@
   confirmed charges and mark the total incomplete. Read-only sessions
   keep their original tool restrictions. Include background summaries in
   the next budget decision even when OMP leaves them out of the conversation.
+- Preserve daily and monthly limits when resuming a delegated turn. A late
+  cost refusal stops the worker before commit. A session storage failure
+  retains measured charges and flags the remaining cost as unknown.
 - Review and delivery are scoped to the task and destination. The hub checks
   the reported merge commit and refreshes CI after regression.
 - New schedules require explicit activation. Weekly upgrades skip stopped

@@ -212,3 +212,15 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   the race detector, including 23 journal cases also run 100 times.
 - REVIEW · Repeat the 46 opt-in checks and the independent, CI and
   deployment checks for the precise candidate and integrated revisions.
+
+### Resumed spending and settlement
+
+- BLOCKED · Both reviewers held `b267095`. Retry or resume could reuse
+  the cost of a child, a late cost refusal could allow a commit and an
+  interrupted history write could leave a partial total marked complete.
+- VERIFIED · At `d7c48c5` both OMP distributions admitted one call at the
+  exact price. The compiled hub allowed one additional call after restart.
+  A refused follow-up left the edit uncommitted. All 213 default Go tests
+  passed with race detection. The 33 new unit cases ran 100 times each.
+- REVIEW · Run all 49 opt-in checks, independent review, CI and deployment
+  checks against the new candidate. Revalidate the integrated revision.

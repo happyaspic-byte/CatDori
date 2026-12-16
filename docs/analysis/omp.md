@@ -152,3 +152,33 @@ OMP 19.7.0의 `task/executor.ts`는 하위 작업의 세션 파일 위치를 알
 상위 경로와 세션 관계를 검증하고 그 위치 이후의 보조 호출만 집계한다.
 같은 요청에서 두 번 재개해도 같은 ID 쌍은 한 번만 집계한다.
 [하위 작업 검증](../testing/results.ko.md#하위-작업의-요약과-예산)을 참조한다.
+
+### 재개할 때의 비용 상한
+
+`session/agent-session.ts`의 `#createCostGate`는
+`sessionManager.getUsageStatistics().cost`를 시작 금액으로 사용한다.
+`session/session-manager.ts`의 `entryUsage`와 `SessionEntryIndex`는
+최상위 파일의 전체 기록에서 답변, `model_usage`, `task` 도구 결과의
+`details.usage`를 합산한다. 빈 응답을 옮긴 `discarded-turn`도 이
+계산에는 포함된다. 이미 정산한 호출을 허브에 추가 청구하지는 않는다.
+
+`session/session-stats.ts`의 RPC 통계는 활성 대화 범위를 사용한다.
+반면 허브의 정산 기록에는 별도 하위 파일에서 확인한 비용도 포함된다.
+따라서 두 값 모두 재개한 OMP의 시작 금액과 다를 수 있다.
+`session/cost-gate.ts`는 이 시작 금액에서 출발해 각 응답이 끝날 때마다
+비용을 더하고 다음 호출 직전에 상한을 확인한다. 실행 중인 하위 작업은
+`task/executor.ts`에서 같은 한도를 공유한다.
+
+CatDori는 허브가 이번 시도에 배정한 금액을 워커로 보낸다. 워커는
+실행 전에 최상위 파일에서 확인한 시작 금액에 배정액을 더해
+`--max-cost`를 정한다. 소수 계산 오차로 같은 금액을 한 번 더 쓰지
+않도록 최대 0.000000000001달러의 여유를 둔다. 시작 금액이 양수이면
+편집 세션은 `session_start`에서 확장 API로 확인한다. 읽기 전용
+세션은 도구 제한을 유지하고 선택된 파일의 시작 금액을 다시 확인한다.
+
+`modes/rpc/rpc-prompt-results.ts`에서는 하위 작업을 기다리는 중에도
+`prompt_result`가 먼저 완료될 수 있다. 이때 `sessionSettled`는
+`false`다. 후속 호출이 비용 한도에 걸리면 `session/agent-session.ts`는
+`source=cost-gate`, `level=error`인 알림을 보낸다. CatDori는 상위와
+하위 알림을 모두 확인하고 종료 중 받은 거절도 반영한다. 최종 답변까지
+완료된 호출의 비용이 잔액을 넘는 경우와는 구별한다.

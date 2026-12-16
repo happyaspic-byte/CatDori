@@ -96,3 +96,11 @@
     new auxiliary records only for RPC-reported children with a verified
     parent chain. Bound both directory reads and journal scans. Mark
     uncertain totals and keep measured amounts on cancellation.
+
+22. Send the worker only the new reservation. OMP applies an absolute
+    limit starting at the native root journal's spend. Reconstruct that
+    starting amount on the original worker and check it before prompting.
+    Child-only charges reduce the hub balance but must never become
+    credit on resume. Honor explicit cost refusals through shutdown
+    before allowing a commit. A lost lease can hide further charges,
+    so keep measurements and flag an incomplete total.

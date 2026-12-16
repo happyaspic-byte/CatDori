@@ -167,3 +167,12 @@ Sending an asynchronous message alone does not prove that the child ran.
 Expect 150 tokens for nested tasks, 75 measured on interruption, and a
 hold after restart with $0.00086 remaining. Keep the exact release and
 review records with the corresponding GitHub release.
+
+Both reviewers held `b267095` for the [remaining budget and final
+settlement](docs/testing/results.ko.md#같은-세션의-잔액과-늦은-거절).
+From `d7c48c5` run [the budget checks](docs/testing/e2e.md#check-the-remaining-budget-on-resume).
+Compare the native root balance with the sum including child calls. A
+cost refusal after an approved edit must prevent a commit. A storage
+failure must retain measured amounts and flag the incomplete total.
+If a session lease times out under load, check the OMP daemon and
+reconcile usage before explicitly retrying the turn.

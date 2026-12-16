@@ -166,6 +166,25 @@ Keep the completed charges, flag the total as unknown and suppress late
 callbacks. The compiled hub should retain all seven charges on restart
 and hold the next task when its estimate exceeds the remaining budget.
 
+### Check the remaining budget on resume
+
+```sh
+go test -race -count=100 -run '^Test(TurnBudget|CostRefusalSettlement|UncertainHistoryUsage)$' ./internal/omp
+CATDORI_OMP_TEST=1 CATDORI_BINARY="$PWD/bin/catdori" \
+  go test -race -count=1 -p 1 -v \
+  -run '^Test(RealOMPCostLimit|RealOMPResumedCostLimit|RealWorkerLateCostRefusal|CompiledChildRetryBudget)$' \
+  ./internal/omp ./internal/worker ./tests/e2e
+```
+
+With the local fixture each request costs $0.00002. Resume a question
+and an edit at that exact allowance. No second call may start. A slightly
+higher allowance admits a second call. After a delegated task consumes
+$0.00020 of a $0.000219 monthly budget, restart the hub and retry.
+Only one further call can finish. Confirm that a refusal after an
+approved edit keeps the change uncommitted. An accepted final answer
+should permit the commit and its test. Simulate a lost session lease
+to check that the measured amount remains and the total is uncertain.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -285,6 +304,14 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 건이 합계에 들어가야 합니다. 두 요약을 저장한 뒤 답변을 기다리는 중에
 취소하면 확인한 비용은 남기고 총액은 미확인으로 표시합니다. 허브 재시작
 후에도 호출 7건과 잔액을 보존하고 예산을 초과하는 작업은 보류합니다.
+
+[재개 시 잔액 검사](#check-the-remaining-budget-on-resume)에서는 질문과
+편집에 각각 1회 비용만 배정하고 두 번째 호출이 차단되는지 확인합니다.
+월간 0.000219달러에서 하위 작업을 포함해 0.00020달러를 쓴 뒤 허브를
+재시작하고 재시도하면 추가 호출은 1건이어야 합니다. 승인된 변경은
+후속 호출 거절 시 커밋되지 않아야 하며 정상 답변까지 받으면 커밋과
+검증이 진행돼야 합니다. 세션 저장 실패 시 확인한 금액과 총액 미확인
+표시가 함께 남는지도 확인합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와
