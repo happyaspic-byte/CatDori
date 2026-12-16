@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,8 +72,8 @@ func program(executable string) string {
 // major upgrades. Probe additionally verifies the wire and extension APIs.
 func Version(ctx context.Context, executable string) (string, error) {
 	// npm OMP loads Bun and its dependency graph even for --version.
-	// Several cold starts can share one CPU. Leave time for the subsequent
-	// 45s RPC handshake within the worker's 90s inspection budget.
+	// Limit this step independently. The worker's 90s inspection deadline
+	// also bounds the subsequent handshake and catalog reads.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program(executable), "--version")
@@ -274,23 +275,51 @@ func (p *runtime) start(ctx context.Context, r Request, probe bool) error {
 		}
 		_ = stdout.Close()
 	})
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	stop := context.AfterFunc(ctx, p.kill)
-	// NewClient closes its writer and waits for EOF on startup failure. An
-	// unresponsive peer cannot hold the worker lease indefinitely.
-	client, err := rpc.NewClient(ctx, stdout, stdin)
-	stop()
+	client, err := p.connect(ctx, stdout, stdin)
 	if err != nil {
 		p.kill()
 		<-p.done
 		if diagnostic.err != nil {
 			return diagnostic.err
 		}
-		return fmt.Errorf("OMP RPC startup (check profile, model, lease and extensions): %w", err)
+		return err
 	}
 	p.Client = client
 	return nil
+}
+
+func (p *runtime) connect(ctx context.Context, stdout io.Reader, stdin io.WriteCloser) (*rpc.Client, error) {
+	// OMP announces ready before finishing extension startup. Allow for a
+	// 45s cold start plus the SDK's negotiation timeout. The SDK still limits
+	// negotiation independently and an earlier task or probe deadline wins.
+	const startupLimit = 45*time.Second + rpc.DefaultTimeout
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, startupLimit)
+	defer cancel()
+	stop := context.AfterFunc(ctx, p.kill)
+	// NewClient closes its writer and waits for EOF on startup failure. An
+	// unresponsive peer cannot hold the worker lease indefinitely.
+	client, err := rpc.NewClient(ctx, stdout, stdin)
+	if !stop() && err == nil {
+		// Cancellation raced the last response. The shutdown callback owns
+		// the pipes, so never return a client that it is about to kill.
+		p.kill()
+		_ = client.Close()
+		for range client.Frames() {
+		}
+		err = ctx.Err()
+	}
+	if err == nil {
+		return client, nil
+	}
+	if cause := ctx.Err(); cause != nil && !errors.Is(err, cause) {
+		// Killing a blocked read can surface a pipe error instead.
+		err = cause
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("OMP RPC startup timed out after %s before task input (check worker load and extension startup): %w", time.Since(started).Round(time.Millisecond), err)
+	}
+	return nil, fmt.Errorf("OMP RPC startup (check profile, model, lease and extensions): %w", err)
 }
 
 func (p *runtime) close(abort bool) error {

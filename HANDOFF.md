@@ -81,3 +81,20 @@ from `TestRealSSHOMP`. Run `scripts/verify-integrations.sh` from a clean
 checkout as well as the standalone distribution. Keep npm lifecycle scripts
 disabled. The npm check must resolve Bun inside the pinned platform package.
 See [the failure and retest record](docs/testing/results.ko.md).
+
+## First integration and slow worker follow-up
+
+[PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) integrated
+`4707165` at `03fd07c`. Its native checks passed after GitHub assigned a
+macOS arm64 runner on the second attempt. A separate pair of Ubuntu guests
+exposed an RPC startup timeout. See [the measurements](docs/testing/results.ko.md)
+and [the operator procedure](docs/operations/omp.md#cold-start-and-negotiation).
+The correction starts at `7ea9ce6`. Check that the release includes it.
+
+Run `go test -mod=readonly -race -count=100 -run '^TestRPCStartup' ./internal/omp`
+and repeat the real OMP and SSH suites. Check that a late ready frame can
+complete negotiation while cancellation and earlier deadlines still take
+effect. The version file already exists on main. After merging a correction
+without a version change, run the Release verification workflow manually
+for `1.0.0` on the integrated main SHA. Compare the downloaded artifact with
+the local build and recheck each native job before publishing.

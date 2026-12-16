@@ -17,7 +17,7 @@ comparisons[4]{project,sha,change}:
   Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
   oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
   omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
-development_checks[15]{scope,result,evidence}:
+development_checks[18]{scope,result,evidence}:
   45b3e64,통과,"빌드, 타입 검사, 웹 단위 16건, go vet, Go 경쟁 상태 검사, 설치와 복구"
   45b3e64,통과,"Chromium 시뮬레이션 19건과 컴파일된 허브 1건, 6종 교차 빌드"
   45b3e64,통과,"실제 OMP와 Superkit, MCP, OpenSSH 단절·복구, 병렬 상담, 승인 중 허브 강제 종료, 세션 재개와 취소"
@@ -33,6 +33,9 @@ development_checks[15]{scope,result,evidence}:
   1bd2c87,동시 복구 시험 7회 통과,"npm판 OMP로 단일 CPU 3회, CPU 2개와 4개에서 각 2회. 매회 3개 워커와 4개 작업, 복구 후 시도·모의 모델 요청·사용량 기록이 각 4건이었다."
   a1d28c0,통합 보류,"PR 검사와 독립 검수를 통과했지만 새 npm 설치에서 SSH 시험이 사용 불가능한 Bun을 선택해 OMP 버전 확인, 세 워커 동시 기동과 단일 워커 재연결에 실패했다."
   "7888308",수정 후 통과,"경로 조합 3개를 경쟁 상태 검사로 20회 반복했다. npm OMP와 단독 실행판의 실제 SSH 승인 편집, 워커 3개 동시 복구와 한 곳의 단절 복구를 통과했다."
+  "4707165",통과,"상위 Go 시험 222건, Chromium 21건, 1시간에 완료 30건과 모델 요청 30건, 독립 검수 2건"
+  03fd07c,통합 후 추가 수정,"6개 플랫폼 기동 검사 통과. 별도 Ubuntu arm64 워커의 초기 협상 실패, 동일 사양 재실행 통과, 계측 시 준비 신호 43.081초 후 협상 기한 만료"
+  7ea9ce6,표적 시험 통과,"공식 SDK와 가상 시계로 5개 경계 사례를 100회 반복했다. 실제 OMP 응답 전달을 지연해 47.004초에 협상 완료, 실행과 로컬 모델 호출 각 1회"
 development_measurements:
   platform: "Debian 13 linux/amd64, AMD EPYC 9V74, CPU 할당량 4코어, 메모리 한도 32 GiB"
   sample: 개발 중 측정. 허브 RSS에는 별도 워커와 OMP 프로세스가 포함되지 않는다.
@@ -55,7 +58,7 @@ development_measurements:
     admission: 2.516123
     event: 0.60489
     local_poll: 0.38077
-milestones[25]{sha,change}:
+milestones[28]{sha,change}:
   62df5be96914bb7339676e523c4896bc80ca7aff,"원작 소스와 실행 흐름, 라이선스 및 재사용 범위 조사"
   2053b80d29a00f57b1417564d65b81a69b1742b1,"OMP RPC와 작업 배정, 워커 및 Git 검증"
   37cf80152ee717356071e2024e33c35819c26b04,"SQLite 허브 상태, 메신저, 예산과 복구"
@@ -81,6 +84,9 @@ milestones[25]{sha,change}:
   1bd2c87acd5e3ce00b2412c7fe6bcd612876f8a4,연속적인 작업 배정에도 최대 30초 후에는 모델 목록 조회 재개
   a1d28c0967b981cde57dd3eb0a7b4fc2ece5425a,두 방식의 SSH 시험을 대조하고 저사양 복구 결과와 초기 연결 검사를 문서화
   7888308fb0cc73f7b934a8d81898ad07e7cf41e4,SSH 시험에서 잠금 파일로 검증된 Bun의 실행 경로를 보존하고 OMP·Bun·Node.js 선택을 대조
+  47071656b46cac37716f1d49f03026ae5a0f0530,"첫 PR 최종 검수와 1시간 연속 실행, OMP 단독 실행판과 npm판에서 실제 OpenSSH 시험"
+  03fd07c0e7995161ae60b6495e353537ad853ded,PR #1 병합과 6개 플랫폼 실행 확인. 별도 Ubuntu arm64 가상 머신에서 간헐적인 초기 협상 시간 초과 발견
+  7ea9ce6914d4d40f6adb04a7ea61feaf4241b9eb,"첫 기동 뒤 RPC 협상에 필요한 시간 확보, 취소와 상위 기한 유지, 작업 입력 전 시간 초과 진단"
 integration:
   base: c255107a960e207a5f788b74e8c39869d6c08d01
   pull: "https://github.com/happyaspic-byte/CatDori/pull/1"
@@ -88,9 +94,13 @@ integration:
   second_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49758589566"
   third_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49761498898"
   fourth_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49768625077"
-  status: 정확한 최종 SHA의 독립 검수와 병합 전 결과는 PR에서 확인한다.
-open_items[1]: "소스 기록 작성 시점에 마지막 후보 검수와 CI, 기본 브랜치 회귀, 플랫폼별 실행 확인 및 릴리스 게시가 남아 있다."
-limitations[5]: "실제 유료 모델 계정, 공급자 청구서와 할당량, 사용자의 9router-go 인스턴스는 검증하지 않았다. 모델 응답은 로컬 서버에서 생성했다.",Discord·Telegram·Slack 실계정과 제품 내부의 GitHub 자동 병합은 모의 서비스로 시험했다. CatDori 개발 PR 자체의 실제 GitHub 작업은 별도다.,원격 통신은 루프백 OpenSSH로 검증했다. 실서버 간 장거리 네트워크와 물리 장애는 재현하지 않았다.,"Ubuntu 가상 머신의 PAM 세션에서 systemd 등록, 타이머, 롤백과 강제 종료 후 복구를 확인했다. 첫 시험의 재부팅 후 기록은 불완전해 제외했다. 최종 검증은 릴리스에 별도로 기록한다.",코드 서명과 macOS 공증은 제공하지 않는다. 워커는 신뢰하는 프로젝트 및 운영 계정으로 분리해야 한다.
+  status: 첫 통합 후 원격 워커의 초기 협상 기한을 수정했다. 최종 통합과 실행 검증 결과는 배포 보고서에 기록한다.
+  head: 47071656b46cac37716f1d49f03026ae5a0f0530
+  merge: 03fd07c0e7995161ae60b6495e353537ad853ded
+  pr_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49772931016"
+  main_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/49783665099"
+open_items[1]: 초기화 수정 커밋과 이후 병합본을 각각 검증한 뒤 출시한다.
+limitations[5]: "실제 유료 모델 계정, 공급자 청구서와 할당량, 사용자의 9router-go 인스턴스는 검증하지 않았다. 모델 응답은 로컬 서버에서 생성했다.",Discord·Telegram·Slack 실계정과 제품 내부의 GitHub 자동 병합은 모의 서비스로 시험했다. CatDori 개발 PR 자체의 실제 GitHub 작업은 별도다.,실제 OpenSSH는 루프백과 별도 Ubuntu 가상 머신 두 대에서 확인했다. 물리 서버 간 장거리 네트워크와 물리 장애는 검증하지 않았다.,Ubuntu amd64와 arm64에서 systemd 등록과 재부팅 뒤 로그인 전 기동을 확인했다. 주간 타이머의 설치를 확인했으며 일주일의 경과는 관찰하지 않았다.,코드 서명과 macOS 공증은 제공하지 않는다. 워커는 신뢰하는 프로젝트 및 운영 계정으로 분리해야 한다.
 install[6]: Ubuntu 일반 사용자로 릴리스의 install.sh와 SHA256SUMS 및 CPU에 맞는 바이너리를 같은 디렉터리에 받는다.,"awk '$2 == \"install.sh\" {print $1 \"  install.sh\"}' SHA256SUMS | sha256sum --check --strict -","bash ./install.sh --from-dir \"$PWD\"","export PATH=\"$HOME/.local/bin:$PATH\"",omp --version,기존 프로필이 없으면 omp에서 공급자 로그인 또는 로컬 모델을 설정한다.
 run[5]: catdori setup,catdori start,catdori health,catdori doctor,catdori dashboard
 next[4]: 장기 이력 보관과 쿼리 비용 개선,새 OMP와 Superkit 조합별 호환 시험 확대,실제 운영 계정 연동과 가용성 측정,격리된 워커 및 서명된 배포 출처 검증 강화

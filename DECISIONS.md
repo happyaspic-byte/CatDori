@@ -40,3 +40,8 @@
     four. Keep OMP's daemon available between discovery and the first turn
     for 30 idle seconds by default. Explicit worker settings take precedence.
     A failed session write remains a failure even after a provider reply.
+13. Give RPC startup room for both cold initialization and negotiation. OMP
+    19.7.0 can send `ready` before extension initialization completes. Allow
+    45 seconds plus the pinned SDK's default timeout for the connection.
+    Keep the SDK call limit, parent deadline and cancellation. A timeout can
+    follow a startup hook, so do not blindly repeat the command.

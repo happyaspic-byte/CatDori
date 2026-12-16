@@ -21,7 +21,7 @@ VERIFIED names the checks that passed, and DONE means integrated.
 | 11 · recovery | VERIFIED | Process kill during approval, replay, quarantine, pause, loss, policy drift, dialogs and real native history loss and restoration tested |
 | 12 · integration | VERIFIED | [Verification matrix](docs/testing/README.md). [Development results](docs/testing/results.ko.md) include real OMP, browser and one-hour endurance runs. Repeat at the reviewed revision |
 | 13 · operations | VERIFIED | Linux smoke, [operator guide](docs/operations/README.ko.md), six cross-builds, systemd unit verification and upgrade recovery. Multi-home replacement and uninstall protections checked at 536b65e |
-| 14 · release | REVIEW | Independent reviews led to corrective commits. The [PR](https://github.com/happyaspic-byte/CatDori/pull/1) and [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) track final approval, the integrated SHA and native tests |
+| 14 · release | REVIEW | Independent reviews led to corrective commits. [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) merged at 03fd07c. Recheck the slow-start correction at its exact SHA. The [release record](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0) tracks the final approvals, merge and platform checks |
 
 The development runs above apply to individual working snapshots. They do not
 certify a release or a specific final SHA. Live paid model calls, real bot
@@ -94,3 +94,20 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   upgrade, rollback and process restart under a real systemd user manager.
   The first reboot log was incomplete. Require a separate post-reboot trace
   before recording startup before login in the release verification report.
+
+### Default branch verification and follow-up
+
+- DONE · [PR #1](https://github.com/happyaspic-byte/CatDori/pull/1) merged
+  the reviewed `4707165` at `03fd07c` with the same tree. GitHub's first
+  macOS arm64 job was not assigned a runner. The retry ran at the same SHA.
+  [All seven checks](https://github.com/happyaspic-byte/CatDori/actions/runs/49783665099)
+  passed. The ten downloaded package files matched the local build.
+- VERIFIED · Separate Ubuntu amd64 and arm64 guests recorded two boot IDs,
+  service startup before login with lingering enabled, timer registration
+  and project retention. Another isolated guest ran real 9router-go 1.9.19
+  with OMP and a simulated model. Production accounts were not connected.
+- REVIEW · A separate amd64 hub and arm64 worker exposed an intermittent
+  cold-start timeout. The first trial on main failed, a fresh run passed,
+  and a timed run reproduced the failure after a 43.081s wait for ready.
+  `7ea9ce6` allows the subsequent negotiation to finish. The SDK deadline
+  and cancellation still apply. Repeat the release gates on the correction.
