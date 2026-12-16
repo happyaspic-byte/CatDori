@@ -100,15 +100,21 @@ export function dependenciesOf(tasks: Task[], id: string, direction: "up" | "dow
 export type UsageTotals = ReturnType<typeof summarize>;
 export function summarize(entries: Usage[]) {
   let cost = 0, unknown = 0, input = 0, output = 0, read = 0, write = 0;
+  let tokens = 0, missing = 0, reasoning = 0;
   for (const entry of entries) {
     if (entry.cost_known && Number.isFinite(entry.cost)) cost += entry.cost;
     else unknown++;
+    // Providers may count reasoning in output. Never add it a second time.
+    tokens += entry.total && entry.total > 0
+      ? entry.total : entry.input + entry.output + entry.cache_read + entry.cache_write;
+    if (entry.tokens_missing) missing++;
+    reasoning += entry.reasoning ?? 0;
     input += entry.input;
     output += entry.output;
     read += entry.cache_read;
     write += entry.cache_write;
   }
-  return { cost, unknown, input, output, read, write, tokens: input + output + read + write, count: entries.length };
+  return { cost, unknown, input, output, read, write, tokens, missing, reasoning, count: entries.length };
 }
 export type UsageGroup = "attempt_id" | "project_id" | "worker_id" | "provider" | "model" | "session_id" | "task_id";
 export function usageBy(entries: Usage[], by: UsageGroup) {
@@ -119,7 +125,10 @@ export function usageBy(entries: Usage[], by: UsageGroup) {
     grouped.set(entry[by], items);
   }
   return [...grouped.entries()]
-    .map(([key, list]) => ({ key, ...summarize(list) }))
+    .map(([key, list]) => ({
+      key, ...summarize(list),
+      attempt: by === "attempt_id" && key ? list.find(entry => (entry.attempt_number ?? 0) > 0) : undefined,
+    }))
     .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
 }
 export const day = 86_400_000;

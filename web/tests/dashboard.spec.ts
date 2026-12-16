@@ -266,3 +266,71 @@ test("64 KiB approval is fully readable and scrollable before confirmation on mo
   await expect(dialog.getByRole("button", { name: "Approve" })).toBeInViewport();
   expect(errors).toEqual([]);
 });
+
+test("model capabilities and rates are scoped to worker, retry totals keep uncertainty", async ({ page }) => {
+  const { errors } = await open(page, "models");
+  const cards = page.locator(".model-card");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last()).toContainText("Unknown / Unknown");
+  await page.getByLabel("Defaults only").check();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("$1.25 / $9.50");
+  await expect(cards).toContainText("120,000 tokens");
+  await expect(cards).toContainText("low · medium · high");
+  await page.getByLabel("Defaults only").uncheck();
+  await page.getByRole("combobox", { name: "Role" }).selectOption("backend");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("Build worker");
+  await page.locator("nav a[href='#/usage']").click();
+  await expect(page.locator(".billing")).toContainText("3,474 tokens");
+  await expect(page.locator(".notice.warn")).toContainText("1 incomplete token");
+  await expect(page.locator(".token-grid")).toContainText("192");
+  await page.getByLabel("Group by").selectOption("attempt_id");
+  await expect(page.locator("tbody")).toContainText("First attempt");
+  await page.getByRole("checkbox", { name: "Retries only" }).check();
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody")).toContainText("Retry 1");
+  await expect(page.locator(".billing")).toContainText("1,730 tokens");
+  await expect(page.locator(".billing")).toContainText("Unknown");
+  expect(errors).toEqual([]);
+});
+
+test("operators can resolve an incident once with a byte-limited note", async ({ page }) => {
+  const { seen, errors, button } = await open(page, "projects/p1", "operator");
+  await page.setViewportSize({ width: 320, height: 720 });
+  const lesson = page.locator(".lesson");
+  await expect(lesson).toContainText("Occurrence 2");
+  await lesson.locator("summary").click();
+  await expect(lesson).toContainText("Missing <script> import");
+  await expect(lesson.locator("script")).toHaveCount(0);
+  const note = lesson.getByRole("textbox", { name: /Resolution note/ });
+  await note.fill("한".repeat(1366));
+  await expect(button("Mark resolved")).toBeDisabled();
+  await expect(lesson).toContainText("4,098 / 4,096 bytes");
+  await note.fill("  Fixed import and tested  ");
+  await expect(button("Mark resolved")).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await capture(page, "lesson-small");
+  await button("Mark resolved").click();
+  await expect(lesson).toContainText("dashboard-user · Fixed import and tested");
+  expect(seen).toEqual([{ method: "POST", path: "projects/p1/lessons", body: { id: "L1", note: "Fixed import and tested" }, key: undefined }]);
+  await expect(note).toHaveCount(0);
+  await page.getByLabel("Resolution status").selectOption("open");
+  await expect(lesson).toHaveCount(0);
+  await page.getByLabel("Resolution status").selectOption("resolved");
+  await expect(lesson).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("lesson history stays read-only for viewers, missing history leaves project usable", async ({ page }) => {
+  const { seen, errors } = await open(page, "projects/p1", "viewer");
+  await page.locator(".lesson summary").click();
+  await expect(page.locator(".lesson")).toContainText("Missing <script> import");
+  await expect(page.locator(".lesson textarea")).toHaveCount(0);
+  await page.goto("/#/projects/p2");
+  await expect(page.getByText("This hub does not provide project lessons.")).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Beta");
+  await expect(page.locator("main")).toContainText("Prepare environment");
+  expect(seen).toHaveLength(0);
+  expect(errors).toEqual([]);
+});

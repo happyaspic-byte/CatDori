@@ -57,6 +57,7 @@ test("embedded hub login, WebSocket invalidations, queue mutation, policy, sched
     await submit("Add project");
     await expect(page.getByRole("heading", { name: "Local e2e" })).toBeVisible();
     await expect(other.getByRole("link", { name: "Local e2e" })).toBeVisible();
+    await expect(page.getByText("No failures recorded yet.")).toBeVisible();
     await button("New task").click();
     await page.getByLabel("Title (optional)").fill("Prepare docs");
     await page.getByLabel("Instructions", { exact: true }).fill("Write a release guide.");

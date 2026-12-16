@@ -158,6 +158,7 @@ export function Overview() {
       <Stat icon={Wallet} color="blue" title={t("오늘의 비용", "Today's cost")}
         value={usd(today.cost, !today.unknown || today.unknown !== today.count)}
         detail={today.unknown ? t(`미확인 ${today.unknown}건 제외 · UTC`, `${today.unknown} unpriced · UTC`) :
+          today.missing ? t(`토큰 미확인 ${today.missing}건 · UTC`, `${today.missing} incomplete · UTC`) :
           !project && budget !== null ? t(`일간 예산의 ${num(budget)}% · UTC`, `${num(budget)}% of daily budget · UTC`) :
             t(`${num(today.tokens)} 토큰 · UTC`, `${num(today.tokens)} tokens · UTC`)}
         href={link("usage")} />

@@ -204,45 +204,71 @@ export function Execution() {
 
 export function Models() {
   const { data, workers, route } = useDashboard();
-  const { t, term } = useLocale();
+  const { t, term, num, usd } = useLocale();
   const [q, setQ] = useState(route.id);
   const [provider, setProvider] = useState("");
+  const [role, setRole] = useState("");
   const [thinking, setThinking] = useState(false);
+  const [defaults, setDefaults] = useState(false);
   const groups = new Map<string, typeof data.models>();
+  const roles = new Set<string>();
   for (const model of data.models) {
-    if (provider && model.provider !== provider || thinking && !model.thinking || !matches(q, model.id, model.provider, model.name)) continue;
-    const group = groups.get(model.id) ?? [];
+    model.roles?.forEach(value => roles.add(value));
+    if (provider && model.provider !== provider || role && !model.roles?.includes(role) ||
+      defaults && !model.default || thinking && !model.thinking && !model.thinking_levels?.length ||
+      !matches(q, model.id, model.provider, model.name, model.worker_id, workers.get(model.worker_id)?.name,
+        model.thinking_levels?.join(" "), model.roles?.map(term).join(" "))) continue;
+    // Keep worker-specific defaults, price and capability differences visible.
+    const key = JSON.stringify([model.id, model.name, model.provider, model.thinking, model.thinking_levels,
+      model.roles, model.context_window, model.input_usd, model.output_usd, model.default]);
+    const group = groups.get(key) ?? [];
     group.push(model);
-    groups.set(model.id, group);
+    groups.set(key, group);
   }
+  const rate = (amount?: number) => amount && amount > 0 ? usd(amount) : term("unknown");
   return <>
-    <PageTitle description={t("워커의 OMP가 보고한 모델입니다.", "Models reported by OMP on your workers.")}>
+    <PageTitle description={t("워커별 OMP 모델입니다. 입력 및 출력 단가는 각각 100만 토큰 기준입니다.",
+      "Models reported by OMP. Input and output prices are in USD per million tokens.")}>
       <a href={link("settings", "roles")} className="btn">{t("역할별 모델", "Models by role")}<ArrowRight size={15} /></a>
     </PageTitle>
     <div className="toolbar">
-      <SearchBox value={q} set={setQ} label={t("모델 검색", "Search models")} />
+      <SearchBox value={q} set={setQ} label={t("모델 및 워커 검색", "Search models and workers")} />
       <select aria-label={term("provider")} value={provider} onChange={e => setProvider(e.target.value)}>
         <option value="">{t("모든 공급자", "All providers")}</option>
         {[...new Set(data.models.map(m => m.provider))].filter(Boolean).map(name => <option key={name} value={name}>{name}</option>)}
       </select>
+      {!!roles.size && <select aria-label={term("role")} value={role} onChange={e => setRole(e.target.value)}>
+        <option value="">{t("모든 역할", "All roles")}</option>
+        {[...roles].sort().map(name => <option key={name} value={name}>{term(name)}</option>)}
+      </select>}
       <label className="inline"><input type="checkbox" checked={thinking} onChange={e => setThinking(e.target.checked)} />{t("추론 지원", "Thinking supported")}</label>
+      <label className="inline"><input type="checkbox" checked={defaults} onChange={e => setDefaults(e.target.checked)} />{t("기본 모델만", "Defaults only")}</label>
     </div>
-    <Panel>
-      {!data.models.length ? <Empty icon={Boxes} title={t("감지된 모델이 없습니다", "No models detected")}
-        hint={t("워커에서 OMP 공급자를 설정한 뒤 상태를 다시 확인하세요.", "Configure OMP providers on a worker and probe it again.")}>
-        <a href={link("workers")} className="btn">{term("workers")}</a>
-      </Empty> : !groups.size ? <NoResults /> : <Paged items={[...groups.entries()]}>{items =>
-        <div className="data-table"><table><thead><tr>
-          <th>{term("model")}</th><th>{term("provider")}</th><th>{t("추론", "Thinking")}</th><th>{term("workers")}</th><th>{term("tasks")}</th>
-        </tr></thead>
-        <tbody>{items.map(([id, list]) => <tr key={id}>
-          <td><strong>{list[0].name}</strong><small>{id} <CopyButton value={id} /></small></td>
-          <td>{list[0].provider}</td><td>{list.some(m => m.thinking) ? t("지원", "Supported") : "—"}</td>
-          <td>{list.map(m => workers.get(m.worker_id)?.name || m.worker_id).join(", ")}</td>
-          <td><CreateTask model={id} small /></td>
-        </tr>)}</tbody></table></div>
-      }</Paged>}
-    </Panel>
+    {!data.models.length ? <Panel><Empty icon={Boxes} title={t("감지된 모델이 없습니다", "No models detected")}
+      hint={t("워커에서 OMP 공급자를 설정한 뒤 상태를 다시 확인하세요.", "Configure OMP providers on a worker and probe it again.")}>
+      <a href={link("workers")} className="btn">{term("workers")}</a>
+    </Empty></Panel> : !groups.size ? <NoResults reset={() => {
+      setQ(""); setProvider(""); setRole(""); setThinking(false); setDefaults(false);
+    }} /> : <Paged items={[...groups.entries()]}>{items => <div className="tiles">
+      {items.map(([key, list]) => {
+        const m = list[0];
+        return <Panel key={key} className="model-card" title={m.name || m.id} aside={<CreateTask model={m.id} small />}>
+          <div className="panel-body stack tiny">
+            <div className="between"><small>{m.provider}</small>
+              {m.default && <span className="badge green">{t("기본 모델", "Default")}</span>}</div>
+            <div className="between"><code className="plain">{m.id}</code><CopyButton value={m.id} /></div>
+          </div>
+          <Meta items={[
+            [t("컨텍스트", "Context"), m.context_window && m.context_window > 0 ? num(m.context_window) + t(" 토큰", " tokens") : term("unknown")],
+            [t("입력 / 출력", "Input / output"), rate(m.input_usd) + " / " + rate(m.output_usd)],
+            [t("추론", "Thinking"), m.thinking_levels?.join(" · ") || (m.thinking ? t("지원", "Supported") : "—")],
+            [term("role"), m.roles?.map(term).join(", ")],
+            [term("workers"), <div className="row wrap">{list.map(({ worker_id: id }) => id &&
+              <a href={link("workers", id)} key={id}>{workers.get(id)?.name || id}</a>)}</div>],
+          ]} />
+        </Panel>;
+      })}
+    </div>}</Paged>}
   </>;
 }
 

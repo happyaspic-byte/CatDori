@@ -87,7 +87,7 @@ const usage = [
 ];
 
 test("unknown costs are excluded from known totals and remain visible in per-model, per-attempt counts", () => {
-  assert.deepEqual(summarize(usage), { cost: 1, unknown: 1, count: 3, input: 3, output: 6, read: 9, write: 12, tokens: 30 });
+  assert.deepEqual(summarize(usage), { cost: 1, unknown: 1, count: 3, input: 3, output: 6, read: 9, write: 12, tokens: 30, reasoning: 0, missing: 0 });
   assert.deepEqual(usageBy(usage, "model").map(row => [row.key, row.cost, row.unknown]), [["one", 1, 0], ["two", 0, 1]]);
   assert.deepEqual(usageBy(usage, "attempt_id").map(row => [row.key, row.tokens]), [["first", 20], ["retry", 10]]);
 });
@@ -145,4 +145,18 @@ test("the OMP advisory checks local paths, explicit SSH mappings and worker scop
   assert.equal(hasOMPWorker([local], { ...project, path: "app" }), false);
   assert.equal(hasOMPWorker([{ ...local, projects: ["other"] }], project), false);
   assert.equal(hasOMPWorker([{ ...local, omp_version: "" }], project), false);
+});
+
+test("reported totals take precedence, reasoning is not double counted and retry attribution is per attempt", () => {
+  const records = [
+    { ...entry, total: 11, reasoning: 1, attempt_number: 1 },
+    { ...entry, total: 0, reasoning: 2, attempt_number: 1 },
+    { ...entry, attempt_id: "retry", attempt_number: 2, tokens_missing: true },
+    { ...entry, attempt_id: "historical" },
+  ];
+  const sum = summarize(records);
+  assert.deepEqual([sum.tokens, sum.reasoning, sum.missing], [41, 3, 1]);
+  assert.deepEqual(usageBy(records, "attempt_id").map(row => [row.key, row.attempt?.attempt_number, row.tokens]),
+    [["first", 1, 21], ["retry", 2, 10], ["historical", undefined, 10]]);
+  assert.equal(usageBy(records, "task_id")[0].attempt, undefined);
 });

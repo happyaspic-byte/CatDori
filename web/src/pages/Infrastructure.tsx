@@ -10,6 +10,7 @@ import {
   Back, CreateTask, Empty, ErrorMessage, Meta, NoResults, PageTitle, Paged, Panel, Progress, SearchBox, Spinner, Status,
 } from "../components/UI.tsx";
 import { TaskRows } from "./Tasks.tsx";
+import { ProjectLessons } from "./ProjectLessons.tsx";
 
 function ProjectDetail({ item }: { item: Project }) {
   const { all, workers, admin, show } = useDashboard();
@@ -42,6 +43,7 @@ function ProjectDetail({ item }: { item: Project }) {
         ]} />
       </Panel>
     </div>
+    <ProjectLessons key={item.id} project={item.id} />
     <Panel title={term("tasks")} aside={<span className="count">{tasks.length}</span>}>
       {tasks.length ? <TaskRows tasks={tasks} /> : <Empty title={t("이 프로젝트에 작업이 없습니다", "No tasks in this project")} />}
     </Panel>

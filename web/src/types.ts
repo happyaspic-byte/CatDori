@@ -18,6 +18,21 @@ export type Project = {
   created_at: string;
 };
 
+export type Lesson = {
+  id: string;
+  project_id: string;
+  task_id: string;
+  agent_id: string;
+  role: string;
+  kind: string;
+  class: string;
+  reason: string;
+  occurrence: number;
+  created_at: string;
+  resolved_at: string;
+  resolution: string;
+};
+
 export const taskStates = [
   "queued", "running", "paused", "waiting", "blocked", "review", "completed", "failed", "canceled",
 ] as const;
@@ -136,6 +151,12 @@ export type Model = {
   provider: string;
   name: string;
   thinking: boolean;
+  thinking_levels?: string[];
+  roles?: string[];
+  context_window?: number;
+  input_usd?: number;
+  output_usd?: number;
+  default?: boolean;
   worker_id: string;
 };
 export type Workflow = {
@@ -205,7 +226,11 @@ export type Usage = {
   provider: string;
   input: number;
   output: number;
+  total?: number;
+  reasoning?: number;
+  tokens_missing?: boolean;
   attempt_id: string;
+  attempt_number?: number;
   cache_read: number;
   cache_write: number;
   cost: number;

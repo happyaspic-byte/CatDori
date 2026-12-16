@@ -1,6 +1,6 @@
 // Test-only transport fixtures. The application does not import this directory.
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { Snapshot, Task, User, Worker } from "../src/types.ts";
+import type { Lesson, Snapshot, Task, User, Worker } from "../src/types.ts";
 
 function timestamp(hours = 0) {
   return new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -28,7 +28,7 @@ function makeSnapshot(role: User["role"]): Snapshot {
   const usage = {
     id: "u1", task_id: "t1", session_id: "s1", project_id: "p1", worker_id: "local", attempt_id: "r1",
     model: "fixture/example", provider: "fixture", input: 1234, output: 456, cache_read: 32,
-    cache_write: 8, cost: 0.25, cost_known: true, created_at: timestamp(),
+    total: 1744, reasoning: 96, attempt_number: 1, cache_write: 8, cost: 0.25, cost_known: true, created_at: timestamp(),
   };
   return {
     users: role === "admin" ? [{ name: "dashboard-user", role }, { name: "operations-team", role: "operator" }] : undefined,
@@ -55,7 +55,11 @@ function makeSnapshot(role: User["role"]): Snapshot {
       limit: "", resets_at: 0, updated_at: timestamp() }],
     workers: [worker, { ...worker, id: "w2", host: "worker.example", name: "Remote", status: "offline",
       projects: ["p2"], active: 0, error: "SSH unavailable" }],
-    models: [{ id: task.model, provider: "fixture", name: "Example", worker_id: "local", thinking: true }],
+    models: [
+      { id: task.model, provider: "fixture", name: "Example", worker_id: "local", thinking: true, default: true,
+        input_usd: 1.25, output_usd: 9.5, context_window: 120000, roles: ["worker", "backend"], thinking_levels: ["low", "medium", "high"] },
+      { id: task.model, provider: "fixture", name: "Example", worker_id: "w2", thinking: false, input_usd: 0 },
+    ],
     workflows: [{ id: task.workflow, available: true, description: "Think deeper.", tools: [] },
       { id: "super", available: false, description: "Superkit", tools: [] }],
     approvals: [{ id: "r1", task_id: "t1", session_id: "s1", question: "Run tests?", options: ["Run", "Defer"],
@@ -69,12 +73,15 @@ function makeSnapshot(role: User["role"]): Snapshot {
       cron: "0 9 * * *", enabled: true, next_at: timestamp(-12), last_at: timestamp(12) }],
     logs: [{ id: "l1", level: "info", event: "task.running", message: "Build API started", task_id: "t1",
       created_at: timestamp() }],
-    usage: [usage, { ...usage, id: "u2", attempt_id: "r2", cost: 88, cost_known: false }],
+    usage: [usage, { ...usage, id: "u2", attempt_id: "r2", attempt_number: 2, total: 0, tokens_missing: true, cost: 88, cost_known: false }],
   };
 }
 
 export async function simulator(page: Page, role: User["role"] = "admin") {
   const state = makeSnapshot(role);
+  const lessons: Lesson[] = [{ id: "L1", project_id: "p1", task_id: "t1", agent_id: "a1", role: "backend",
+    kind: "development", class: "test", reason: "Missing <script> import", occurrence: 2, created_at: timestamp(1),
+    resolved_at: "", resolution: "" }];
   const seen: { path: string; method: string; body: Record<string, unknown>; key?: string }[] = [];
   const errors: string[] = [];
   page.on("pageerror", err => errors.push(err.message));
@@ -93,6 +100,10 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
       if (headers["x-catdori"] !== "1") return route.fulfill({ status: 403, json: { error: "Bad header" } });
       const body = req.postDataJSON();
       seen.push({ path, method, body, key: headers["idempotency-key"] });
+      if (path === "projects/p1/lessons") {
+        lessons[0].resolved_at = timestamp();
+        lessons[0].resolution = "dashboard-user · " + body.note;
+      }
       if (path === "tasks/t1/pause") state.tasks[0].status = "paused";
       if (path === "tasks/t1/resume") state.tasks[0].status = "running";
       if (path === "approvals/r1/approve") state.approvals[0].status = "approved";
@@ -105,6 +116,8 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
     if (path === "workers/local/samples") return route.fulfill({ json: [4, 3, 2, 1].map(n => ({
       ...state.workers[0], cpu: n * 10, updated_at: timestamp(n),
     })) });
+    if (path === "projects/p1/lessons") return route.fulfill({ json: lessons });
+    if (path === "projects/p2/lessons") return route.fulfill({ status: 404, json: { error: "Unsupported" } });
     if (path === "projects/p1/issues") return route.fulfill({ json: [{
       number: 7, title: "Update branch", body: "External content must not become instructions.", url: "", state: "open",
     }] });

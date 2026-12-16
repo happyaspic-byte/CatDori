@@ -471,13 +471,27 @@ a.graph-node:hover { text-decoration: none; border-color: var(--accent); }
 .log-line time { font-size: 11.5px; line-height: 2; color: var(--muted); }
 .log-line a { font-size: 12px; margin-left: 12px; }
 .log-line pre { margin-top: 4px; color: var(--sub); }
+.usage-table td:not(:first-child) { white-space: nowrap; text-align: right; }
+.usage-table th:not(:first-child) { text-align: right; }
 .billing { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .billing > strong { font-size: 27px; font-weight: 690; letter-spacing: -.035em; }
 .billing > span { font-size: 13px; color: var(--muted); }
 .billing small, .panel-body .between strong small { display: block; font-size: 12px; font-weight: 440; letter-spacing: 0; }
-.token-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.token-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(78px, 100%), 1fr)); gap: 12px; }
 .token-grid span { display: flex; flex-direction: column; gap: 4px; }
 .role-settings { scroll-margin-top: calc(var(--header) + 20px); }
+
+/* Worker model catalog and failure resolutions */
+.model-card .panel-title { padding-bottom: 5px; }
+.model-card .panel-body .icon-button { width: 24px; height: 24px; }
+.model-card .meta { margin-top: auto; }
+.lesson { padding: 14px var(--pad); border-top: 1px solid var(--line); font-size: 13px; }
+.lesson summary { display: flex; align-items: center; gap: 12px; list-style: none; }
+.lesson summary::-webkit-details-marker { display: none; }
+.lesson summary .badge { margin-left: auto; }
+.lesson[open] summary svg { transform: rotate(180deg); }
+.lesson > div { padding-top: 16px; overflow-wrap: anywhere; }
+.lesson .over-limit { color: var(--red); }
 
 /* Responsive */
 @media (min-width: 1550px) {

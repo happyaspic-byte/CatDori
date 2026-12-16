@@ -11,10 +11,11 @@ import {
   SearchBox, Spinner, Status,
 } from "../components/UI.tsx";
 
+type Receipt = { sha: string; passed: boolean; exit_code: number; duration_ms: number; output_sha256: string; command_sha256: string };
 type Evidence = {
   author: string; reviewer: string; test_sha: string; review_sha: string; pushed_sha: string; merged_sha: string;
   pull_id: string;
-  test: null | { sha: string; passed: boolean; exit_code: number; duration_ms: number; output_sha256: string; command_sha256: string };
+  test: null | Receipt; regression?: Receipt; revert?: Receipt; uncertain?: boolean;
 };
 
 function Sha({ sha }: { sha: string }) {
@@ -37,7 +38,7 @@ export function TaskEvidence({ task }: { task: Task }) {
   const e = evidence;
   const current = !!e && e.test?.passed && e.test.exit_code === 0 && !!e.test_sha && e.test_sha === task.commit && e.test.sha === task.commit;
   const reviewed = !!e && !!e.review_sha && e.review_sha === task.commit && !!e.reviewer && !!e.author && e.reviewer !== e.author;
-  const canRevert = admin && e?.merged_sha && terminal.includes(task.status) && !all.agents.some(a => a.task_id === task.id && a.role === "rollback");
+  const canRevert = admin && e?.merged_sha && !e.revert && !e.uncertain && terminal.includes(task.status) && !all.agents.some(a => a.task_id === task.id && a.role === "rollback");
   return <Panel title={t("커밋 검증 근거", "Commit evidence")} icon={GitPullRequest}>
     <ErrorMessage error={error} retry={() => setCount(n => n + 1)} />
     {!e && !error && <Spinner />}
@@ -52,17 +53,26 @@ export function TaskEvidence({ task }: { task: Task }) {
         [t("현재 커밋 테스트", "Current commit test"), current ? t("통과", "Passed") : t("미확인", "Unverified")],
         [t("독립 리뷰", "Independent review"), reviewed ? t("확인됨", "Verified") : t("미확인", "Unverified")],
       ]} />
-      {e.test && <details className="advanced evidence-details">
-        <summary>{t("테스트 기록", "Test receipt")}</summary>
+      {e.uncertain && <p className="notice warn">{t("원격 변경 결과를 확인하지 못했습니다. GitHub에서 상태를 확인하세요.",
+        "Remote change unconfirmed. Verify the current state on GitHub.")}</p>}
+      {([
+        [t("테스트 기록", "Test receipt"), e.test],
+        [t("병합 후 회귀 테스트", "Post-merge regression"), e.regression],
+        [t("로컬 되돌리기 테스트", "Local revert test"), e.revert],
+      ] as const).map(([label, receipt]) => receipt && <details key={label} className="advanced evidence-details">
+        <summary>{label} · {receipt.passed && receipt.exit_code === 0 ? t("통과", "Passed") : t("실패", "Failed")}</summary>
         <Meta items={[
-          ["Exit code", e.test.exit_code], [t("소요 시간", "Duration"), e.test.duration_ms + " ms"],
-          ["Output SHA256", <Sha sha={e.test.output_sha256} />], ["Command SHA256", <Sha sha={e.test.command_sha256} />],
+          ["SHA", <Sha sha={receipt.sha} />],
+          ["Exit code", receipt.exit_code], [t("소요 시간", "Duration"), receipt.duration_ms + " ms"],
+          ["Output SHA256", <Sha sha={receipt.output_sha256} />], ["Command SHA256", <Sha sha={receipt.command_sha256} />],
         ]} />
-      </details>}
+      </details>)}
+      {e.revert && <p className="notice warn">{t("되돌리기는 로컬에만 적용됩니다. 최종 검증 전까지 상위 작업은 실패 상태로 유지됩니다.",
+        "The revert is local only. The parent task stays failed until final verification.")}</p>}
       {canRevert && <div className="panel-body"><button type="button" className="btn outline-danger" onClick={() => show({
         kind: "confirm", title: t("변경 되돌리기 준비", "Prepare revert"), label: t("준비", "Prepare"), danger: true,
-        body: t("병합된 변경을 되돌릴 로컬 브랜치를 생성하고 테스트합니다. 게시 전 별도 리뷰가 필요합니다.",
-          "Prepare and test a local revert branch. Independent review is required before publication.") + "\n\n" + e.merged_sha,
+        body: t("되돌릴 브랜치를 로컬에만 생성하고 테스트합니다. 게시 전 별도 리뷰가 필요하며 최종 검증 전까지 상위 작업은 실패 상태로 유지됩니다.",
+          "Prepare and test a local revert only. Publication requires independent review. The parent task stays failed until final verification.") + "\n\n" + e.merged_sha,
         action: () => request(resource("tasks", task.id, "rollback"), "POST"),
       })}><RotateCcw size={15} />{t("되돌리기 준비", "Prepare revert")}</button></div>}
     </>}
