@@ -250,13 +250,14 @@ type node struct {
 }
 type planStep struct {
 	Agent
-	Attempts  int
-	AttemptID string
-	Tries     int
-	Next      time.Time
-	Mode      string
-	Result    string
-	Prompt    string
+	HasHistory bool
+	Attempts   int
+	AttemptID  string
+	Tries      int
+	Next       time.Time
+	Mode       string
+	Result     string
+	Prompt     string
 }
 type attempt struct {
 	NextAck      int64

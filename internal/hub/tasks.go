@@ -239,7 +239,7 @@ func (q *transaction) action(t *Task, action string) error {
 		}
 		ev, _ := get[evidence](q, "evidence", t.ID)
 		if ev.MergedSHA != "" {
-			if ev.Revert != nil {
+			if ev.Revert != nil && status != Paused && status != Canceled {
 				return conflict("revert already prepared locally")
 			}
 			for _, a := range agents {

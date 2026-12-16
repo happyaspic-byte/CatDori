@@ -159,6 +159,27 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		n.Active--
 		q.put("worker", n.ID, "", n)
 	}
+	// Any unsent command could race the last response. Do not replay a
+	// potentially delivered instruction as a new user turn.
+	for _, pending := range children[command](q, "command", r.ID) {
+		if pending.Control.Kind == "cancel" {
+			continue
+		}
+		msg := fmt.Sprintf("Attempt ended before delivery of %s was confirmed. Check the transcript before resending.", pending.Control.Kind)
+		q.log("warn", "control.unconfirmed", t.ID, msg+" "+pending.ID)
+		if a.SessionID != "" {
+			q.message(a.SessionID, "system", msg)
+		}
+		q.notify(t, "alert", msg, nil)
+		if pending.Control.Kind == "answer" {
+			for _, d := range children[dialog](q, "dialog", t.ID) {
+				if d.AttemptID == r.ID && d.RemoteID == pending.Control.ID {
+					d.Status = "expired"
+					q.put("dialog", d.ID, d.TaskID, d)
+				}
+			}
+		}
+	}
 	q.exec("DELETE FROM records WHERE kind='command' AND parent=?", r.ID)
 	for _, d := range children[dialog](q, "dialog", t.ID) {
 		if d.Status == "pending" && d.AttemptID == r.ID {
@@ -181,6 +202,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	}
 	a.AttemptID = ""
 	a.Result = short(redact.Text(snap.Result.Text), 64000)
+	a.HasHistory = a.HasHistory || r.Measured || a.Result != "" || a.Prompt != ""
 	for _, name := range snap.Result.Workflows {
 		if !slices.Contains(a.Evidence, name) {
 			a.Evidence = append(a.Evidence, name)
@@ -201,7 +223,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		a.Status = Failed
 		q.saveAgent(&a)
 		q.log("warn", "git.cleanup.retained", t.ID, snap.Error)
-		q.transition(&t, Completed, "tests passed; worktree retained for manual cleanup")
+		q.transition(&t, Completed, "worktree retained for manual cleanup")
 		return q.err
 	}
 	if snap.State != worker.Succeeded {
@@ -360,6 +382,7 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 		}
 		q.clearWaiting(t)
 	case "assistant":
+		a.HasHistory = true
 		q.message(a.SessionID, "assistant", v.Text)
 	case "workflow":
 		if v.Workflow != "" && !slices.Contains(a.Evidence, v.Workflow) {
@@ -405,7 +428,7 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 			a.Model = a.Failover[0]
 			a.Failover = a.Failover[1:]
 		}
-		if a.ReadOnly && a.Result == "" {
+		if a.ReadOnly && !a.HasHistory {
 			a.WorkerID = ""
 			if t.AgentCount == 1 {
 				t.WorkerID = ""

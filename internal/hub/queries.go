@@ -10,17 +10,42 @@ import (
 	"github.com/happyaspic-byte/CatDori/internal/routing"
 )
 
-func (h *Hub) snapshot(q *transaction, user User) Snapshot {
-	s := Snapshot{RestorePending: h.frozen, User: user, Version: instance.Version, StartedAt: stamp(h.started),
-		Projects: all[Project](q, "project"), Tasks: list[Task](q, "task", "ORDER BY rowid DESC"),
-		Sessions: list[Session](q, "session", "ORDER BY rowid DESC"), Agents: all[Agent](q, "agent"),
-		Workers: []Worker{}, Models: []Model{}, Workflows: []Workflow{},
-		Approvals: list[Approval](q, "dialog", "ORDER BY rowid DESC"), Pulls: list[Pull](q, "pull", "ORDER BY rowid DESC"),
-		Schedules: all[Schedule](q, "schedule"), Logs: list[Log](q, "log", "ORDER BY rowid DESC LIMIT 500"),
-		Usage:    list[Usage](q, "usage", "ORDER BY rowid DESC"),
-		Settings: must[Settings](q, "settings", "global"),
+// Each CLI collection reads its own documents. Only the dashboard needs all
+// projections in the same SQLite snapshot.
+func (h *Hub) snapshot(q *transaction, user User, resource string) Snapshot {
+	s := Snapshot{RestorePending: h.frozen, User: user, Version: instance.Version, StartedAt: stamp(h.started)}
+	want := func(section string) bool { return resource == "snapshot" || resource == section }
+	if want("projects") {
+		s.Projects = all[Project](q, "project")
 	}
-	if user.Role == "admin" {
+	if want("tasks") {
+		s.Tasks = list[Task](q, "task", "ORDER BY rowid DESC")
+	}
+	if want("sessions") {
+		s.Sessions = list[Session](q, "session", "ORDER BY rowid DESC")
+	}
+	if want("agents") {
+		s.Agents = all[Agent](q, "agent")
+	}
+	if want("approvals") {
+		s.Approvals = list[Approval](q, "dialog", "ORDER BY rowid DESC")
+	}
+	if want("pulls") {
+		s.Pulls = list[Pull](q, "pull", "ORDER BY rowid DESC")
+	}
+	if want("schedules") {
+		s.Schedules = all[Schedule](q, "schedule")
+	}
+	if want("logs") {
+		s.Logs = list[Log](q, "log", "ORDER BY rowid DESC LIMIT 500")
+	}
+	if want("usage") {
+		s.Usage = list[Usage](q, "usage", "ORDER BY rowid DESC")
+	}
+	if want("settings") || resource == "workflows" || resource == "status" {
+		s.Settings = must[Settings](q, "settings", "global")
+	}
+	if resource == "snapshot" && user.Role == "admin" {
 		for _, account := range h.config.Users {
 			s.Users = append(s.Users, User{Name: account.Name, Role: account.Role})
 		}
@@ -36,6 +61,9 @@ func (h *Hub) snapshot(q *transaction, user User) Snapshot {
 			s.Projects[i].Test[j] = redact.Text(arg)
 		}
 	}
+	if !want("settings") && !want("workers") && !want("models") && !want("workflows") && resource != "status" {
+		return s
+	}
 	if h.config.GitHubToken != "" {
 		s.Settings.Integrations = append(s.Settings.Integrations, "github")
 	}
@@ -44,9 +72,23 @@ func (h *Hub) snapshot(q *transaction, user User) Snapshot {
 			s.Settings.Integrations = append(s.Settings.Integrations, b.Service)
 		}
 	}
+	if resource == "settings" {
+		return s
+	}
+	s.Workers = []Worker{}
+	s.Models = []Model{}
+	s.Workflows = []Workflow{}
 	active := map[string]int{}
-	for _, a := range all[attempt](q, "active") {
+	for _, a := range all[struct{ WorkerID string }](q, "active") {
 		active[a.WorkerID]++
+	}
+	if resource == "workers" || resource == "status" {
+		s.Workers = all[Worker](q, "worker")
+		for i := range s.Workers {
+			n := &s.Workers[i]
+			n.Active = max(n.Active, active[n.ID])
+		}
+		return s
 	}
 	nodes := all[node](q, "worker")
 	for _, n := range nodes {
@@ -133,10 +175,32 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 			}
 			return nil
 		}
-		s := h.snapshot(q, user)
+		s := h.snapshot(q, user, resource)
 		switch resource {
 		case "snapshot":
 			out = s
+		case "status":
+			var nProjects, nSessions int
+			q.fail(q.QueryRow("SELECT count(*) FROM records WHERE kind='project'").Scan(&nProjects))
+			q.fail(q.QueryRow("SELECT count(*) FROM records WHERE kind='session'").Scan(&nSessions))
+			counts := map[string]int{}
+			rows, e := q.Query("SELECT json_extract(data,'$.status'), count(*) FROM records WHERE kind='task' GROUP BY 1")
+			if e != nil {
+				return e
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var state string
+				var n int
+				if e = rows.Scan(&state, &n); e != nil {
+					return e
+				}
+				counts[state] = n
+			}
+			if e = rows.Err(); e != nil {
+				return e
+			}
+			out = map[string]any{"version": s.Version, "started_at": s.StartedAt, "restore_pending": s.RestorePending, "workers": s.Workers, "projects": nProjects, "tasks": counts, "sessions": nSessions, "integrations": s.Settings.Integrations}
 		case "projects":
 			out = s.Projects
 		case "tasks":

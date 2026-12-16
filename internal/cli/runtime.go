@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -37,21 +36,7 @@ func (c *client) runtime(root *cobra.Command) {
 		}))
 	}
 	root.AddCommand(c.get("health", "Check the authenticated API and service state", "health"))
-	root.AddCommand(cmd("status", "Show hub, worker and queue status", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
-		data, e := c.request(cmd.Context(), "GET", "snapshot", nil)
-		if e != nil {
-			return e
-		}
-		var s hub.Snapshot
-		if e = json.Unmarshal(data, &s); e != nil {
-			return e
-		}
-		counts := map[string]int{}
-		for _, t := range s.Tasks {
-			counts[t.Status]++
-		}
-		return c.emit(map[string]any{"version": s.Version, "started_at": s.StartedAt, "workers": s.Workers, "projects": len(s.Projects), "tasks": counts, "sessions": len(s.Sessions), "integrations": s.Settings.Integrations})
-	}))
+	root.AddCommand(c.get("status", "Show hub, worker and queue status", "status"))
 	root.AddCommand(c.get("logs", "Print recent audit and service events", "logs"))
 	root.AddCommand(cmd("dashboard", "Show the private dashboard address and token file", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 		cfg, e := instance.Load(c.home)

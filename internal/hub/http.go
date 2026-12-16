@@ -31,6 +31,7 @@ type api struct {
 	mu       sync.Mutex
 	sessions map[string]browserSession
 	buckets  map[string]bucket
+	view     snapshotCache
 }
 type bucket struct {
 	start time.Time
@@ -209,6 +210,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case route == "logout" && r.Method == "POST":
 		a.cookie(w, r, User{})
 		return
+	case route == "snapshot" && r.Method == "GET":
+		a.snapshot(w, r, user)
+		return
 	case route == "events" && r.Method == "GET":
 		a.events(w, r)
 		return
@@ -319,4 +323,49 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// Cache only one bounded, user-specific serialized view per handler.
+// The notification channel is replaced after every visible transaction.
+// Session revocation and permissions are checked before this method.
+type snapshotCache struct {
+	mu         sync.Mutex
+	generation <-chan struct{}
+	user       User
+	body       []byte
+}
+
+func (a *api) snapshot(w http.ResponseWriter, r *http.Request, user User) {
+	view := &a.view
+	view.mu.Lock()
+	generation := a.hub.changes()
+	if view.generation == generation && view.user == user && view.body != nil {
+		body := view.body
+		view.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(body)
+		return
+	}
+	value, err := a.hub.query(r.Context(), user, "snapshot", "", "")
+	var body []byte
+	if err == nil {
+		body, err = json.Marshal(value)
+	}
+	if err != nil {
+		view.mu.Unlock()
+		if r.Context().Err() == nil {
+			a.hub.report("api.snapshot", err)
+		}
+		reject(w, 500, "snapshot unavailable")
+		return
+	}
+	view.body = nil
+	if len(body) <= 8<<20 {
+		view.user = user
+		view.generation = generation
+		view.body = body
+	}
+	view.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(body)
 }

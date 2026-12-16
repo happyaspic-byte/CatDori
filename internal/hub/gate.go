@@ -19,6 +19,9 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 	switch a.Mode {
 	case "run":
 		if a.ReadOnly || !p.Worktree {
+			if strings.TrimSpace(s.Result.Text) == "" {
+				return errors.New("no final result was delivered")
+			}
 			return nil
 		}
 		if s.SHA == "" || s.Worktree.SHA != s.SHA || s.Worktree.Branch == "" {
@@ -28,6 +31,9 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		if s.Worktree.Base == s.SHA {
 			if t.Kind != "analysis" && t.Workflow != "super-plan" && (t.Kind != "test" || len(p.Test) == 0) {
 				return errors.New("no changed commit to verify; inspect the worktree and task request")
+			}
+			if (t.Kind != "test" || t.Workflow == "super-plan") && strings.TrimSpace(s.Result.Text) == "" {
+				return errors.New("no plan or analysis was delivered")
 			}
 			e.Unchanged = true
 			e.BaseSHA = s.SHA
@@ -130,6 +136,18 @@ func (q *transaction) advance(t *Task, p Project) {
 	case !testPassed(e.Regression, e.MergedSHA, p.Test):
 		q.transition(t, Failed, "post-merge regression evidence missing")
 	case len(steps) > 0 && steps[len(steps)-1].Mode == "regression":
+		pr := must[Pull](q, "pull", e.PullID)
+		if !pr.Merged || pr.MergeSHA != e.MergedSHA || pr.SHA != t.Commit {
+			q.transition(t, Failed, "post-merge pull request evidence changed")
+			return
+		}
+		if len(p.RequiredChecks) > 0 || pr.CI != "missing" {
+			gate := gitops.Gate{SHA: t.Commit, RequiredChecks: p.RequiredChecks}
+			if err := gate.CheckCI(pr.Pull); err != nil {
+				q.transition(t, Review, "merged, awaiting CI before completion: "+err.Error())
+				return
+			}
+		}
 		q.systemStep(t, "cleanup", last+1)
 	default:
 		q.transition(t, Completed, "")
@@ -144,7 +162,7 @@ func (q *transaction) rollback(t *Task) error {
 		return err
 	}
 	e := must[evidence](q, "evidence", t.ID)
-	if e.MergedSHA == "" || !terminal(t.Status) || len(children[attempt](q, "active", t.ID)) != 0 {
+	if e.MergedSHA == "" || !terminal(t.Status) && t.Status != Review || len(children[attempt](q, "active", t.ID)) != 0 {
 		return conflict("rollback requires a confirmed merge and idle worker")
 	}
 	steps := children[planStep](q, "agent", t.ID)
@@ -227,9 +245,17 @@ func (h *Hub) syncPull(ctx context.Context, taskID string) error {
 			q.transition(&current, Failed, "PR changed; verification invalidated. Re-evaluate the new revision in a clean task.")
 		} else if live.Merged && live.MergeSHA != "" {
 			e.Merging = false
-			e.MergedSHA = live.MergeSHA
-			q.log("info", "git.merged", t.ID, live.MergeSHA)
-			q.systemStep(&current, "regression", len(children[planStep](q, "agent", t.ID))+1)
+			if e.MergedSHA == "" {
+				e.MergedSHA = live.MergeSHA
+				q.log("info", "git.merged", t.ID, live.MergeSHA)
+				q.systemStep(&current, "regression", len(children[planStep](q, "agent", t.ID))+1)
+			} else if e.MergedSHA != live.MergeSHA {
+				q.transition(&current, Failed, "merge identity changed; inspect GitHub")
+			} else {
+				// Required CI may settle after an external merge. Preserve the
+				// completed regression and never enqueue a second merge.
+				q.advance(&current, p)
+			}
 		} else if live.State == "closed" {
 			e.Merging = false
 			q.transition(&current, Failed, "PR closed without a merge")

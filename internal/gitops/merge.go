@@ -37,10 +37,17 @@ func (gate Gate) Check(p Pull) error {
 		return errors.New("pull request must be open and ready for review")
 	case p.Review != "none" && p.Review != "approved":
 		return errors.New("GitHub review is incomplete or requests changes")
-	case p.CI != "success" || summarize(p.Checks) != "success":
-		return errors.New("CI has not passed")
 	case !p.Mergeable:
 		return errors.New("GitHub has not confirmed a clean, mergeable pull request")
+	}
+	return gate.CheckCI(p)
+}
+
+// CheckCI is shared by pre-merge admission and the completion check for
+// externally merged PRs. Neither a closed PR nor a local test can attest CI.
+func (gate Gate) CheckCI(p Pull) error {
+	if p.SHA != gate.SHA || p.CI != "success" || summarize(p.Checks) != "success" {
+		return errors.New("CI has not passed for this head")
 	}
 	for _, required := range gate.RequiredChecks {
 		found := false

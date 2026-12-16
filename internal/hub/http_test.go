@@ -132,3 +132,50 @@ func TestWorkerProjectAndSettingValidation(t *testing.T) {
 		t.Fatal("settings mutation lost")
 	}
 }
+
+func TestSnapshotCacheGenerationsAndAccountIsolation(t *testing.T) {
+	h := newTestHub(t)
+	administrator := instance.Token()
+	viewer := instance.Token()
+	h.config.Users = append(h.config.Users, instance.Account{Name: "alice", Role: "admin", Digest: instance.Digest(administrator)}, instance.Account{Name: "bob", Role: "viewer", Digest: instance.Digest(viewer)})
+	handler := h.Handler(t.Context(), nil, nil)
+	request := func(resource, token string, dst any) {
+		t.Helper()
+		req := httptest.NewRequest("GET", prefix+resource, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		if out.Code != 200 {
+			t.Fatal(out.Code)
+		}
+		check(t, json.Unmarshal(out.Body.Bytes(), dst))
+	}
+	view := func(token string) Snapshot {
+		var s Snapshot
+		request("snapshot", token, &s)
+		return s
+	}
+	for range 2 {
+		first := view(administrator)
+		if first.User.Name != "alice" || len(first.Users) != 3 || len(first.Projects) != 0 {
+			t.Fatal("wrong admin view")
+		}
+	}
+	second := view(viewer)
+	if second.User.Name != "bob" || len(second.Users) > 0 {
+		t.Fatal("admin view was reused")
+	}
+	p := h.project(t)
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Kind: "question", Prompt: "show status"})
+	if latest := view(viewer); len(latest.Projects) != 1 || len(latest.Tasks) != 1 {
+		t.Fatal("stale view")
+	}
+	var status struct {
+		Projects, Sessions int
+		Tasks              map[string]int
+	}
+	request("status", viewer, &status)
+	if status.Projects != 1 || status.Sessions != 1 || status.Tasks[Queued] != 1 {
+		t.Fatal(status)
+	}
+}
