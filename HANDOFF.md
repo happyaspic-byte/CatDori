@@ -98,3 +98,19 @@ effect. The version file already exists on main. After merging a correction
 without a version change, run the Release verification workflow manually
 for `1.0.0` on the integrated main SHA. Compare the downloaded artifact with
 the local build and recheck each native job before publishing.
+
+## Second integration and provider isolation
+
+[PR #2](https://github.com/happyaspic-byte/CatDori/pull/2) merged at
+`2b21e6b`. Its manual release run exposed host-dependent model discovery.
+A different offline gateway test found a failed session write after a slow
+first start. Retain the [incident record](docs/testing/results.ko.md) when
+reporting the subsequent release checks. Do not publish that earlier build.
+
+Use [the focused checks](docs/testing/e2e.md#check-provider-isolation-and-persistence)
+with both OMP distributions. Verify automatic discovery is isolated only
+in test profiles. On a slow worker, wait 40 seconds after discovery and
+check the daemon identity, the saved native conversation, the provider
+request count and measured usage. Recheck the failure path with a storage
+notice or abnormal exit after a transient provider error, including a
+concurrent pause. Ordinary resume must be blocked for uncertain history.

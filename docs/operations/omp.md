@@ -29,11 +29,14 @@ Ensure the corresponding PATH is set for systemd or the [SSH worker](workers.md)
 In a container, run with an init process that reaps child processes, e.g.
 `docker run --init`. OMP manages a shared per-user daemon. When no clients
 or units remain, upstream defaults to three seconds before exit. When starting
-OMP RPC, CatDori defaults `OMP_DAEMON_IDLE_GRACE_MS` to `30000` to keep a newly
-started daemon available between catalog discovery and the first turn.
-An explicit value in the worker environment takes precedence. An already
-running daemon keeps its own lifecycle. Language servers can hold it longer.
-Avoid killing the daemon during a turn or health probe.
+OMP RPC, CatDori defaults `OMP_DAEMON_IDLE_GRACE_MS` to `120000`. This keeps a
+new daemon available across discovery, dispatch and a slow first turn startup.
+The daemon can therefore occupy memory for two idle minutes. Language servers
+can hold it longer. CatDori passes through any nonempty worker setting. Use
+positive milliseconds for a custom interval. OMP 19.7.0 interprets `0` as its
+own three-second default. An already running daemon keeps its own lifecycle.
+Task deadlines stay the same. Avoid killing the daemon during a turn or health
+probe.
 
 On a CPU-constrained worker prefer the standalone executable. Loading several
 copies of the npm CLI can delay version detection and the session lease.
@@ -43,8 +46,15 @@ When as many turns are starting, the hub gives them priority over new catalog
 launches for up to 30 seconds. A turn stops counting as soon as OMP is ready
 or the worker stops responding. A continuous stream of new tasks cannot extend
 the same delay. Resource checks for workers with current catalogs continue.
-If a persistence error occurs, check the worker's OMP history before retrying.
-A provider may have received a request even when a session could not be saved.
+
+If OMP reports a session storage error or exits abnormally during shutdown,
+CatDori records the failure and any measured usage. The hub stops automatic
+retries and model failover for that attempt, even if the provider also
+reported a transient error. If this overlaps a pause, ordinary resume is
+blocked. An older transcript can exist without the last turn. A model call
+or tool action may already have taken effect. Inspect `catdori task attempts ID`,
+the original worker's OMP history, disk space, daemon health, workspace changes
+and provider usage. Use `catdori task retry ID` only if a repeat is safe.
 
 Check the active OMP profile in a trusted directory. Run `omp` and select a
 provider with `/login` or an available local model with `/model`. Complete any
@@ -83,6 +93,11 @@ environments. Other provider variables and files remain accessible to OMP.
 Use a private provider profile. Never put keys in a checkout, prompt or action
 log. Only run trusted projects and extensions. OMP loads project configuration
 and the worker's tools run with that account's permissions.
+
+Check `omp models` as the service user even when the profile is new. On EC2,
+OMP can discover Bedrock models from the host environment. It can also discover
+a local model server. A listing alone does not prove that inference will be
+authorized or free. CatDori preserves the worker's provider discovery policy.
 
 If a provider already works in OMP, select its exact `provider/id`. For an
 OpenAI-compatible gateway such as 9router-go, merge the following example into
@@ -197,10 +212,13 @@ catdori usage
 컨테이너에서는 `docker run --init` 등으로 종료한 자식 프로세스를 수거할
 수 있는 init 프로세스를 실행한다. OMP는 사용자별 공유 데몬을 관리한다.
 클라이언트와 작업 단위가 모두 없어지면 OMP의 기본 종료 유예 시간은 3초다.
-CatDori에서 RPC를 시작할 때는 모델 조회 직후 첫 작업이 같은 데몬을 쓸 수
-있도록 `OMP_DAEMON_IDLE_GRACE_MS`의 기본값을 `30000`으로 정한다. 워커 환경에
-이미 지정된 값이 우선하며 실행 중인 데몬의 설정은 유지된다. 언어 서버가 남아
-있으면 더 오래 유지될 수 있다. 작업 중이나 상태 점검 때 공유 데몬을 강제 종료하지 않는다.
+CatDori는 모델 조회와 배정 후 첫 작업이 느리게 시작돼도 같은 데몬을 쓸 수
+있도록 RPC의 `OMP_DAEMON_IDLE_GRACE_MS` 기본값을 `120000`으로 정한다.
+유휴 상태에서도 데몬이 2분간 메모리를 차지할 수 있고 언어 서버가 남아 있으면
+더 오래 유지될 수 있다. 워커 환경에 비어 있지 않은 값을 지정하면 그대로
+전달한다. 유예 시간을 직접 정할 때는 양수 밀리초를 지정한다. OMP 19.7.0은
+`0`을 자체 기본값인 3초로 처리한다. 실행 중인 데몬의 설정과 작업 기한은 유지된다.
+작업 중이나 상태 점검 때 공유 데몬을 강제 종료하지 않는다.
 
 CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여러 개가 동시에
 시작하면 버전 확인과 세션 쓰기 권한 확보가 지연될 수 있다. 버전 확인은 호출자의
@@ -209,8 +227,14 @@ CPU 여유가 적은 워커에는 독립 실행형을 권장한다. npm CLI 여�
 새 목록 조회를 최대 30초 미뤄 작업을 우선한다. OMP가 준비되거나 워커가 응답하지
 않으면 해당 작업은 제한에서 빠진다. 새 작업이 계속 들어와도 같은 대기 시간을
 연장하지 않는다. 목록이 최신인 워커의 자원 점검은 계속한다.
-저장에 실패해도 공급자가 요청을 받았을 수 있으므로 재시도 전
-워커의 OMP 대화 이력을 확인한다.
+
+OMP가 세션 저장 오류를 보고하거나 종료 과정에서 비정상 종료하면 CatDori는
+실패와 측정된 사용량을 기록한다. 공급자의 일시 오류가 함께 발생해도 허브는
+자동 재시도와 대체 모델 전환을 중단한다. 일시정지와 겹치면 일반 재개도 막는다.
+이전 이력이 남아 있어도 마지막 대화가 빠졌을 수 있다. 모델 호출이나 도구 실행은
+이미 이뤄졌을 수 있으므로 `catdori task attempts ID`, 원래 워커의 OMP 기록과
+디스크 여유 공간, 데몬 상태, 작업 경로의 변경 사항과 공급자 사용량을 대조한다.
+반복해도 안전한 경우에만 `catdori task retry ID`로 재시도한다.
 
 신뢰하는 디렉터리에서 `omp`를 실행하고 `/login`으로 공급자에 로그인하거나
 `/model`로 로컬 모델을 선택한다. MCP의 최초 인증도 여기서 완료한다.
@@ -245,6 +269,11 @@ GitHub 토큰 변수를 제외한다. OMP는 그 밖의 공급자 환경변수�
 있는 파일에 접근할 수 있다. 키는 전용 프로필이나 서비스 환경에만 두고
 저장소, 프롬프트, 작업 로그에 남기지 않는다. OMP는 프로젝트 설정을 로드하며
 워커 계정의 권한으로 도구를 실행하므로 신뢰하는 프로젝트와 확장만 사용한다.
+
+새 프로필에서도 서비스 계정으로 `omp models`를 확인한다. OMP는 EC2에서
+호스트 정보를 바탕으로 Bedrock 모델을 발견하거나 로컬 모델 서버를 찾을 수 있다.
+목록에 보이는 모델도 실제 호출에는 별도 권한이 필요하거나 비용이 들 수 있다.
+CatDori는 워커에 설정된 공급자 탐색 정책을 유지한다.
 
 OMP에 이미 등록한 모델은 정확한 `provider/id`로 선택한다. 9router-go 등
 OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워커의

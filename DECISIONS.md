@@ -38,10 +38,21 @@
     ledger reads and writes need no additional application lock.
 12. Limit concurrent catalog discovery to the hub's Go CPU budget, capped at
     four. Keep OMP's daemon available between discovery and the first turn
-    for 30 idle seconds by default. Explicit worker settings take precedence.
-    A failed session write remains a failure even after a provider reply.
+    for 120 idle seconds by default. The original 30 seconds could expire
+    while a slow worker was still starting the turn. Version detection and
+    RPC startup together can take 105 seconds. Explicit worker settings
+    take precedence. A failed session write remains a failure even after a
+    provider reply.
 13. Give RPC startup room for both cold initialization and negotiation. OMP
     19.7.0 can send `ready` before extension initialization completes. Allow
     45 seconds plus the pinned SDK's default timeout for the connection.
     Keep the SDK call limit, parent deadline and cancellation. A timeout can
     follow a startup hook, so do not blindly repeat the command.
+14. Give a native session storage failure precedence over retryable provider
+    errors, including notices received while draining RPC output after EOF.
+    An abnormal exit can prevent the final notice. In either case preserve
+    measured usage and block ordinary resume even if a pause raced the
+    failure. The provider or a tool may already have acted.
+15. Make provider isolation explicit in tests. OMP can select models without
+    a configured profile using host metadata or a local server. Keep those
+    sources available to real workers and exclude them from test fixtures.

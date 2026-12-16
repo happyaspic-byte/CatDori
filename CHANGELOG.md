@@ -20,7 +20,11 @@
 - Allowed for a slow OMP cold start followed by protocol negotiation. Kept
   caller deadlines and cancellation, and identified startup timeouts that
   occur before CatDori sends the task prompt.
-
+- Kept a new OMP daemon available for two idle minutes between model
+  discovery and a slow first launch. A failed session write or abnormal
+  shutdown stops automatic retries, model failover and ordinary resume
+  even when paired with a transient provider error.
+- Isolated OMP test profiles from EC2 and local provider discovery.
 - A rejected worker request cannot run again if a delayed copy arrives.
   An unconfirmed control produces a warning. Terminal usage receipts recover
   metering gaps without charging the same interval twice.

@@ -53,3 +53,18 @@
 이 분석에서 실제 설치본을 독립된 프로필과 로컬 모의 채팅 공급자에 연결했다. RPC 준비 프레임, 동일 UUID로 재실행한 세션의 기존 메시지와 누적 토큰, 네 종류의 공지, Superkit 0.7.6의 정책·지시 블록, 쓰기 거부와 단일 양식 응답을 확인했다. `--no-tools --tools read,grep,glob`로 실행한 세션에는 도구가 세 개였으며 `find`는 이 버전에서 거부됐다. `internal/omp/integration_test.go`에서 인증 헤더를 요구하는 로컬 `/v1/models` 자동 탐색, `@smol` 역할, 실행 중 모델과 추론 강도 변경, 이미지, 추가 지시, 하위 에이전트, 압축, `cost_cap`, 프로필 스킬 목록과 stdio MCP 호출을 실측한다. 실제 유료 모델의 응답 품질·청구서 및 별도 9router-go 서버는 이 실험 대상 밖이다.
 
 저장소 루트와 `packages/coding-agent/LICENSE`는 MIT이다. 저작권자는 Mario Zechner, Can Bölük, Stencil Labs, Inc.이다. Go SDK를 모듈 의존성으로 사용하므로 바이너리 배포에 저작권 고지와 MIT 허가문을 동봉해야 한다. OMP CLI와 Bun은 외부 설치 도구로 사용한다. OMP 원본에 패치를 적용하거나 프롬프트·확장 구현을 복사하지 않는다.
+
+## 호스트 기반 탐색과 세션 저장
+
+- 저장소 루트의 `packages/ai/src/registry/aws.ts`는 AWS 환경 변수 외에
+  Linux의 장비 식별 정보도 활용한다. `config/model-registry.ts`와 `sdk.ts`의
+  사용 가능 모델 선별과 기본 선택을 거치면 빈 홈에서도 OMP가 시작할 수 있다.
+  SSH 시험은 별도 로그인 환경에 같은 격리 설정을 전달한다.
+- `session/lease-client.ts`의 `LeaseBridge.request`는 초기 응답을 최대 10초
+  기다린다. 기존 데몬이 없는 동안 연 세션은 데몬이 나타나면 쓰기 권한을
+  요청한다. 이때 등록에 실패하면 잠금 없이 기록하지 않는다. 관리 중인 세션은
+  이후 저장을 거부할 수 있다.
+- `modes/rpc/rpc-mode.ts`의 `registerRpcPersistenceSurface`와
+  `disposeAndExit`는 종료 시점에도 저장 오류를 통지한다. CatDori는 입력을
+  닫은 뒤에도 SDK가 전달하는 프레임과 종료 결과를 확인한다. 저장 실패는
+  제공자의 일시 오류와 겹쳐도 자동 재호출하지 않는다.

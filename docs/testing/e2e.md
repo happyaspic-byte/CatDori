@@ -45,6 +45,30 @@ a mock CLI. Run real OMP packages sequentially on small machines. The scheduler
 deliberately defers admission under CPU, memory or disk pressure, so running
 multiple compilers and OMPs at once can lengthen an end-to-end test.
 
+### Check provider isolation and persistence
+
+The fixtures disable EC2 metadata inference in local and SSH test processes
+and disable automatic local providers in temporary OMP profiles. Explicit
+fixture models still load. The production adapter preserves discovery settings.
+`TestRealOMPNoProfile` also exposes a disposable local discovery endpoint and
+requires zero requests to it. A fresh home or empty environment alone cannot
+exclude EC2 hardware identification. Run these focused checks with the
+toolchain described above.
+
+```sh
+CATDORI_OMP_TEST=1 CATDORI_SSH_TEST=1 go test -mod=readonly -count=1 -p 1 -v \
+  -run '^(TestRealOMPProbe|TestRealOMPNoProfile|TestRealSSHOMP)$' ./internal/omp ./internal/worker
+go test -mod=readonly -race -count=100 \
+  -run '^(TestRPCDaemonGrace|TestSessionPersistence.*|TestRuntimeReviewAvailableFallback)$' ./internal/omp ./internal/hub
+```
+
+The shutdown test sends a simulated RPC storage failure only after EOF. The
+hub test combines an HTTP 503 with a failed write. Require one usage record
+and a failed task with no replay on the fallback model. Also check a nonzero
+exit without a notice and a failure that races a pause. Require explicit
+retry after an uncertain shutdown. A provider failure alone still supports a
+configured fallback.
+
 ## Executed paths and pass criteria
 
 | Test | What must be observed |
@@ -119,6 +143,12 @@ OMP를 두 가지 방식으로 설치했다면 원격 시험 로그의 실행 �
 플랫폼별 패키지에서 선택돼야 합니다. 모델 응답과 사용량은
 루프백 모의 제공자가 생성합니다. 유료 제공자, 실제 외부 서버와의 네트워크,
 운영 조직의 접근 정책은 별도 검증 대상입니다.
+
+빈 홈에서도 EC2 호스트 정보나 로컬 서버로 모델이 발견될 수 있습니다.
+임시 프로필에서만 자동 탐색을 제한합니다. 위의 회귀 시험은 로컬과 SSH 목록이
+각각 모의 모델 두 개로 한정되는지, 빈 프로필이 모의 탐색 서버에 접속하지 않고
+시작을 거부하는지 확인합니다. 종료 시 저장 실패가 일시적인 공급자 오류와
+겹치면 사용량을 보존하고 대체 모델 재호출을 막아야 합니다.
 
 별도 Linux 지속성 검사는 `CATDORI_SOAK=1h`로 실행합니다. 2분 간격으로
 독립 질문을 보내고 대기 중 불필요한 모델 호출, 사용량, 허브 메모리와

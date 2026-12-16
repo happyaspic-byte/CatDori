@@ -111,3 +111,24 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   and a timed run reproduced the failure after a 43.081s wait for ready.
   `7ea9ce6` allows the subsequent negotiation to finish. The SDK deadline
   and cancellation still apply. Repeat the release gates on the correction.
+
+### Second integration and session durability
+
+- DONE · [PR #2](https://github.com/happyaspic-byte/CatDori/pull/2) merged
+  `242f08a` at `2b21e6b` with the same tree. The reviewed tip passed 224
+  top-level Go tests including an hour-long run, real OMP and SSH, and a
+  90-second virtual link interruption while the hub restarted.
+- BLOCKED · [Release verification on that merge](https://github.com/happyaspic-byte/CatDori/actions/runs/49806377204)
+  failed on a hosted AWS runner. A separate gateway run lost the native
+  transcript after the daemon changed. That merge was never tagged.
+- VERIFIED · Reproduced the 256-model inventory on a loopback-only Ubuntu
+  guest with synthetic EC2 identification. The test isolation in `766164e`
+  restored two fixture models and the empty-profile diagnostic. Worker
+  profiles outside tests keep their own discovery settings.
+- VERIFIED · With `bc4943f` the same OMP daemon survived a 40-second gap
+  and the first task on a slow Ubuntu guest. The journal contained the
+  user request and reply. One upstream call accounted for 15 fixture tokens.
+- REVIEW · `c3b2ec3` stops implicit replay if an OMP shutdown failed without
+  a storage notice or if an uncertain write raced a pause. The focused
+  receipt and retry checks passed. Require independent review, a fresh
+  full run on the exact head and a separate run on the next merge.
