@@ -64,8 +64,12 @@ func archiveDestination(home, archive string) error {
 	if err != nil {
 		return err
 	}
-	if os.SameFile(target, dir) && (slices.Contains(installNames, filepath.Base(archive)) || filepath.Base(archive) == instance.RestoreJournal) {
-		return errors.New("backup must not interfere with managed installation files")
+	if os.SameFile(target, dir) {
+		base := strings.ToLower(filepath.Base(archive))
+		if slices.Contains(installNames, base) || base == instance.RestoreJournal || base == "service.log" ||
+			base == "instance.lock" || base == ".backup.lock" {
+			return errors.New("backup must not interfere with managed installation files")
+		}
 	}
 	return nil
 }

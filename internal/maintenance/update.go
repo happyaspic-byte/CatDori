@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -31,13 +32,31 @@ type updateSource struct {
 // caller stops the Hub and holds the data directory lock. A second lock guards
 // installations shared between more than one data directory.
 func Update(ctx context.Context, executable, version, sourceFile, sha256 string) error {
-	return update(ctx, executable, version, sourceFile, sha256, releaseClient(nil))
+	p, err := PrepareUpdate(ctx, executable, version, sourceFile, sha256)
+	if err != nil {
+		return err
+	}
+	err = p.Apply(ctx)
+	return errors.Join(err, p.Close())
+}
+
+// PrepareUpdate verifies and stages an update without interrupting the Hub.
+// Always call Close, including on an unchanged build. Stop the Hub and obtain
+// its instance lock before calling Apply.
+func PrepareUpdate(ctx context.Context, executable, version, sourceFile, sha256 string) (*PreparedUpdate, error) {
+	return prepareUpdate(ctx, executable, version, sourceFile, sha256, releaseClient(nil))
 }
 
 // Rollback restores the last verified binary paired with this exact executable.
 // It never downloads code or restores application data.
 func Rollback(executable string) error {
-	return replaceCLI(context.Background(), executable, nil)
+	ctx := context.Background()
+	p, err := prepareCLI(ctx, executable, nil)
+	if err != nil {
+		return err
+	}
+	err = p.Apply(ctx)
+	return errors.Join(err, p.Close())
 }
 
 func validDigest(s string) bool {
@@ -218,88 +237,215 @@ func savePrevious(path string, old *os.File, digest string) error {
 	return os.Rename(f.Name(), path)
 }
 
-func replaceCLI(ctx context.Context, executable string, load func() (updateSource, error)) error {
-	if err := ctx.Err(); err != nil {
+// PreparedUpdate owns a private staged file and an exclusive installation lock.
+// Use it in one goroutine. Close releases both, including after failed Apply.
+type PreparedUpdate struct {
+	executable, dir, candidate string
+	before, after              string
+	current                    os.FileInfo
+	lock                       *flock.Flock
+	rollback                   bool
+}
+
+// Changed reports whether installing the verified candidate would change bytes.
+func (p *PreparedUpdate) Changed() bool { return p.before != p.after }
+
+func (p *PreparedUpdate) record(digest string) string {
+	return filepath.Join(p.dir, digest+".rollback")
+}
+
+// Close is idempotent. Release this lock before attempting another update or rollback.
+func (p *PreparedUpdate) Close() error {
+	if p.lock == nil {
+		return nil
+	}
+	var err error
+	if p.candidate != "" {
+		err = os.Remove(p.candidate)
+		if os.IsNotExist(err) {
+			err = nil
+		}
+	}
+	unlock := p.lock.Unlock()
+	p.lock = nil
+	return errors.Join(err, unlock)
+}
+
+var updateFileName = regexp.MustCompile(`^(\.(candidate|previous)-[0-9]{1,10}|[0-9a-f]{64}\.rollback)$`)
+
+// A crash may leave a stage or a superseded backup. The active digest is the
+// recovery boundary. Discard only known regular files under the exclusive lock.
+func (p *PreparedUpdate) prune() error {
+	files, err := os.ReadDir(p.dir)
+	if err != nil {
 		return err
 	}
+	for _, f := range files {
+		if !updateFileName.MatchString(f.Name()) {
+			continue
+		}
+		if !f.Type().IsRegular() {
+			return errors.New("unexpected link or directory in update state")
+		}
+		path := filepath.Join(p.dir, f.Name())
+		if path != p.candidate && path != p.record(p.before) {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func prepareCLI(ctx context.Context, executable string, load func() (updateSource, error)) (*PreparedUpdate, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !filepath.IsAbs(executable) {
-		return errors.New("expected absolute executable path")
+		return nil, errors.New("expected absolute executable path")
 	}
 	parent := filepath.Dir(executable)
 	st, err := os.Stat(parent)
 	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0002 != 0 {
-		return errors.New("install CatDori in a trusted, non-public directory")
+		return nil, errors.New("install CatDori in a trusted, non-public directory")
 	}
 	dir := filepath.Join(parent, "."+filepath.Base(executable)+".updates")
-	l, err := updateLock(dir)
+	lock, err := updateLock(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer l.Unlock()
+	p := &PreparedUpdate{executable: executable, dir: dir, lock: lock, rollback: load == nil}
+	ready := false
+	defer func() {
+		if !ready {
+			p.Close()
+		}
+	}()
 	old, current, err := openUpdateFile(executable)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer old.Close()
 	if runtime.GOOS != "windows" && (current.Mode().Perm()&0122 != 0100 || current.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0) {
-		return errors.New("unsafe installed executable permissions")
+		return nil, errors.New("unsafe installed executable permissions")
 	}
-	before, err := inspectCLI(old, "")
+	p.current = current
+	p.before, err = inspectCLI(old, "")
 	if err != nil {
-		return fmt.Errorf("installed binary: %w", err)
+		return nil, fmt.Errorf("installed binary: %w", err)
 	}
-	previous := filepath.Join(dir, before+".rollback")
-	rollback := load == nil
-	if rollback {
-		load = func() (updateSource, error) { return previousUpdate(previous) }
+	if p.rollback {
+		load = func() (updateSource, error) { return previousUpdate(p.record(p.before)) }
 	}
 	source, err := load()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	candidate, err := stageCLI(dir, source, current.Mode())
+	p.candidate, err = stageCLI(dir, source, current.Mode())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer os.Remove(candidate)
-	after := strings.ToLower(source.digest)
+	p.after = strings.ToLower(source.digest)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := checkUpdateFile(executable, current); err != nil {
+		return nil, err
+	}
+	// Invalid sources or a missing recovery record must never cause pruning.
+	if err := p.prune(); err != nil {
+		return nil, err
+	}
+	ready = true
+	return p, nil
+}
+
+func checkUpdateFile(path string, expected os.FileInfo) error {
+	st, err := os.Lstat(path)
+	if err != nil || !os.SameFile(expected, st) || expected.Mode() != st.Mode() || expected.Size() != st.Size() || !expected.ModTime().Equal(st.ModTime()) {
+		return fmt.Errorf("binary changed during update: %s", path)
+	}
+	return nil
+}
+
+// Apply rechecks the staged bytes after the Hub has stopped. No network access
+// is needed inside the service interruption window.
+func (p *PreparedUpdate) Apply(ctx context.Context) error {
+	if p.lock == nil || p.candidate == "" {
+		return errors.New("update already closed or applied")
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if before == after {
+	if err := checkUpdateFile(p.executable, p.current); err != nil {
+		return err
+	}
+	if !p.Changed() {
 		return nil // A repeated install must retain the earlier rollback.
 	}
-	if !rollback {
-		if err := savePrevious(filepath.Join(dir, after+".rollback"), old, before); err != nil {
+	candidate, st, err := openUpdateFile(p.candidate)
+	if err != nil {
+		return err
+	}
+	_, err = inspectCLI(candidate, p.after)
+	candidate.Close()
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm() != p.current.Mode().Perm() || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return errors.New("staged permissions changed during update")
+	}
+	if !p.rollback {
+		old, current, err := openUpdateFile(p.executable)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(current, p.current) {
+			old.Close()
+			return errors.New("installed binary changed during update")
+		}
+		record := p.record(p.after)
+		err = savePrevious(record, old, p.before)
+		old.Close()
+		if err != nil {
 			return fmt.Errorf("save previous executable: %w", err)
 		}
+		defer func() {
+			if p.candidate != "" {
+				os.Remove(record)
+			}
+		}()
 	}
-	if err := old.Close(); err != nil {
+	if err := syncDirectory(p.dir); err != nil {
 		return err
 	}
-	if err := syncDirectory(dir); err != nil {
-		return err
-	}
+	parent := filepath.Dir(p.executable)
 	if err := syncDirectory(parent); err != nil {
 		return err
 	}
-	st, err = os.Lstat(executable)
-	if err != nil || !os.SameFile(current, st) || current.Size() != st.Size() || !current.ModTime().Equal(st.ModTime()) {
-		return errors.New("installed binary changed during update")
+	if err := checkUpdateFile(p.executable, p.current); err != nil {
+		return err
+	}
+	if err := checkUpdateFile(p.candidate, st); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// One same-filesystem replacement. Never unlink a running executable
 	// first, even on platforms that may deny replacement while it is open.
-	if err := os.Rename(candidate, executable); err != nil {
+	if err := os.Rename(p.candidate, p.executable); err != nil {
 		return fmt.Errorf("replace executable: %w", err)
 	}
+	p.candidate = ""
 	if err := syncDirectory(parent); err != nil {
 		return fmt.Errorf("executable replaced but directory sync failed: %w", err)
 	}
-	if err := os.Remove(previous); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(p.record(p.before)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("executable replaced but old rollback cleanup failed: %w", err)
 	}
-	return syncDirectory(dir)
+	if err := syncDirectory(p.dir); err != nil {
+		return fmt.Errorf("executable replaced but update state sync failed: %w", err)
+	}
+	return nil
 }

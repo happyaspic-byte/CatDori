@@ -110,11 +110,119 @@ func TestUpdateAndRollback(t *testing.T) {
 			t.Fatal("obsolete rollback file left behind")
 		}
 	})
+	t.Run("prepare then stop before apply", func(t *testing.T) {
+		exe, _ := updateInstallation(t, before)
+		p, err := PrepareUpdate(t.Context(), exe, "", source, newDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		if !p.Changed() {
+			t.Fatal("different build classified as unchanged")
+		}
+		checkInstalled(t, exe, "before", before)
+		if err := Update(t.Context(), exe, "", source, newDigest); err == nil {
+			t.Fatal("prepared installation did not hold the update lock")
+		}
+		if err := p.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Apply(t.Context()); err == nil {
+			t.Fatal("applied twice")
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := Rollback(exe); err != nil {
+			t.Fatal(err)
+		}
+		checkInstalled(t, exe, "before", before)
+	})
+	t.Run("recheck staged and installed files", func(t *testing.T) {
+		for _, part := range []string{"candidate", "installed", "canceled"} {
+			t.Run(part, func(t *testing.T) {
+				exe, state := updateInstallation(t, before)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				p, err := PrepareUpdate(ctx, exe, "", source, newDigest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer p.Close()
+				switch part {
+				case "candidate":
+					writeUpdateFile(t, p.candidate, before, 0700)
+				case "installed":
+					writeUpdateFile(t, exe+".new", before, 0700)
+					if err := os.Rename(exe+".new", exe); err != nil {
+						t.Fatal(err)
+					}
+				case "canceled":
+					cancel()
+				}
+				if err := p.Apply(ctx); err == nil {
+					t.Fatal("unexpectedly installed")
+				}
+				if err := p.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := p.Apply(t.Context()); err == nil {
+					t.Fatal("closed update accepted")
+				}
+				files, err := os.ReadDir(state)
+				if err != nil || len(files) != 1 || files[0].Name() != "lock" {
+					t.Fatalf("staged files remained %v %v", files, err)
+				}
+				checkInstalled(t, exe, "before", before)
+			})
+		}
+	})
+	t.Run("recover staged files after interruption", func(t *testing.T) {
+		exe, state := updateInstallation(t, before)
+		if err := Update(t.Context(), exe, "", source, newDigest); err != nil {
+			t.Fatal(err)
+		}
+		unrelated := filepath.Join(state, "operator-note")
+		writeUpdateFile(t, unrelated, []byte("keep"), 0600)
+		stale := []string{".candidate-1234", ".previous-12345", updateSum(before) + ".rollback"}
+		for _, name := range stale {
+			writeUpdateFile(t, filepath.Join(state, name), []byte("stale"), 0600)
+		}
+		p, err := PrepareUpdate(t.Context(), exe, "", source, newDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Changed() {
+			t.Fatal("identical build marked as change")
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range stale {
+			if _, err := os.Lstat(filepath.Join(state, name)); !os.IsNotExist(err) {
+				t.Fatalf("stale file retained %s", name)
+			}
+		}
+		if got := string(readUpdateFile(t, unrelated)); got != "keep" {
+			t.Fatal("unrelated file changed")
+		}
+		if err := Rollback(exe); err != nil {
+			t.Fatal(err)
+		}
+		checkInstalled(t, exe, "before", before)
+	})
 	t.Run("release simulation and offline rollback", func(t *testing.T) {
 		for _, version := range []string{"latest", "v1.2.3", "v1.2.3-rc.2"} {
 			exe, _ := updateInstallation(t, before)
 			sim := newReleaseSimulation(after, version)
-			if err := update(t.Context(), exe, version, "", newDigest, sim.client(t)); err != nil {
+			p, err := prepareUpdate(t.Context(), exe, version, "", newDigest, sim.client(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(p.Apply(t.Context()), p.Close()); err != nil {
 				t.Fatal(err)
 			}
 			checkInstalled(t, exe, "after", after)
@@ -130,7 +238,8 @@ func TestUpdateAndRollback(t *testing.T) {
 			sim := newReleaseSimulation(after, "latest")
 			sim.binary = bad
 			sim.chunked = true
-			if err := update(t.Context(), exe, "latest", "", "", sim.client(t)); err == nil {
+			if p, err := prepareUpdate(t.Context(), exe, "latest", "", "", sim.client(t)); err == nil {
+				p.Close()
 				t.Fatal("incorrect binary accepted")
 			}
 		}
@@ -180,6 +289,9 @@ func TestUpdateAndRollback(t *testing.T) {
 		if err := Rollback(exe); err == nil {
 			t.Fatal("rollback applied to another build")
 		}
+		if got := readUpdateFile(t, receipt); !bytes.Equal(got, valid) {
+			t.Fatal("unmatched recovery record lost during failed rollback")
+		}
 	})
 	t.Run("lock and cancellation", func(t *testing.T) {
 		exe, state := updateInstallation(t, before)
@@ -195,7 +307,7 @@ func TestUpdateAndRollback(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		err = replaceCLI(ctx, exe, func() (updateSource, error) {
+		_, err = prepareCLI(ctx, exe, func() (updateSource, error) {
 			cancel()
 			return localUpdate(source, newDigest)
 		})

@@ -256,3 +256,36 @@ func TestBackupPermissionsAndCancellation(t *testing.T) {
 		t.Fatal("accepted wrong admin token")
 	}
 }
+
+func TestBackupManagedPathsAndSidecars(t *testing.T) {
+	ctx, home := t.Context(), backupHome(t)
+	for _, name := range []string{"service.log", hub.Database + "-wal", instance.RestoreJournal} {
+		if Backup(ctx, home, filepath.Join(home, name)) == nil {
+			t.Fatalf("accepted managed destination %s", name)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "saved.zip")
+	backupOK(t, Backup(ctx, home, archive))
+	reject := func() {
+		t.Helper()
+		if err := Backup(ctx, home, archive+".new"); err == nil || !strings.Contains(err.Error(), "sidecar") {
+			t.Fatalf("backup ignored unsafe sidecar: %v", err)
+		}
+		if err := Restore(ctx, home, archive); err == nil || !strings.Contains(err.Error(), "sidecar") {
+			t.Fatalf("restore ignored unsafe sidecar: %v", err)
+		}
+	}
+	wal := filepath.Join(home, hub.Database+"-wal")
+	backupOK(t, os.WriteFile(wal, []byte("orphan"), 0600))
+	reject()
+	if string(backupRead(t, wal)) != "orphan" {
+		t.Fatal("orphan changed")
+	}
+	backupOK(t, os.Remove(wal))
+	if runtime.GOOS != "windows" {
+		db := testHubDB(t, home)
+		backupOK(t, db.Close())
+		backupOK(t, os.Symlink(archive, wal))
+		reject()
+	}
+}

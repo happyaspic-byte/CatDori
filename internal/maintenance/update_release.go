@@ -49,20 +49,20 @@ func releaseName() string {
 	return name
 }
 
-func update(ctx context.Context, executable, version, sourceFile, digest string, client *http.Client) error {
+func prepareUpdate(ctx context.Context, executable, version, sourceFile, digest string, client *http.Client) (*PreparedUpdate, error) {
 	if version == "" {
 		version = "latest"
 	}
 	if sourceFile != "" && version != "latest" {
-		return errors.New("choose either a local file or a release")
+		return nil, errors.New("choose either a local file or a release")
 	}
 	if sourceFile != "" && digest == "" || digest != "" && !validDigest(digest) {
-		return errors.New("provide a 64-character SHA-256 digest")
+		return nil, errors.New("provide a 64-character SHA-256 digest")
 	}
 	if version != "latest" && !validRelease(version) {
-		return errors.New("expected latest, vX.Y.Z or vX.Y.Z-rc.N")
+		return nil, errors.New("expected latest, vX.Y.Z or vX.Y.Z-rc.N")
 	}
-	return replaceCLI(ctx, executable, func() (updateSource, error) {
+	return prepareCLI(ctx, executable, func() (updateSource, error) {
 		if sourceFile != "" {
 			return localUpdate(sourceFile, digest)
 		}

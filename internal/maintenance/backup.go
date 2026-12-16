@@ -32,7 +32,13 @@ func backupLock(home string) (*flock.Flock, error) {
 	if err := instance.CheckDir(home); err != nil {
 		return nil, err
 	}
-	lock := flock.New(filepath.Join(home, ".backup.lock"))
+	path := filepath.Join(home, ".backup.lock")
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, errors.New("invalid backup lock file")
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	lock := flock.New(path)
 	ok, err := lock.TryLock()
 	if err != nil {
 		return nil, err
@@ -66,6 +72,24 @@ func snapshotSettings(home string) (map[string][]byte, error) {
 	return result, nil
 }
 
+// SQLite can access sidecars even on a read-only connection. Check them
+// before opening, and do not mistake an orphaned WAL for a fresh install.
+func checkSidecars(dir string, hasDB bool) error {
+	for _, name := range sidecars {
+		st, err := os.Lstat(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !hasDB || !st.Mode().IsRegular() {
+			return fmt.Errorf("orphaned or invalid SQLite sidecar %s", name)
+		}
+	}
+	return nil
+}
+
 func dbFile(path, mode string) (*sql.DB, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -73,6 +97,9 @@ func dbFile(path, mode string) (*sql.DB, error) {
 	}
 	if !st.Mode().IsRegular() {
 		return nil, errors.New("expected a regular hub database")
+	}
+	if err := checkSidecars(filepath.Dir(path), true); err != nil {
+		return nil, err
 	}
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
@@ -132,6 +159,9 @@ func snapshotDB(ctx context.Context, home, stage string) error {
 		defer l.Unlock()
 		if _, err := os.Lstat(src); !os.IsNotExist(err) {
 			return errors.New("database appeared during backup. Retry the backup")
+		}
+		if err = checkSidecars(home, false); err != nil {
+			return err
 		}
 		db, err := hub.OpenDB(ctx, stage)
 		if err != nil {
@@ -280,6 +310,8 @@ func Restore(ctx context.Context, home, archive string) error {
 		if err = checkSnapshot(ctx, home); err != nil {
 			return fmt.Errorf("current hub: %w", err)
 		}
+	} else if err = checkSidecars(home, false); err != nil {
+		return err
 	}
 	return installSnapshot(ctx, home, stage)
 }
