@@ -1,0 +1,207 @@
+{
+  "package": {
+    "version": "1.1.1",
+    "commit": "4a52c17850506fdb3ed24ff8605e324ad44016aa",
+    "dirty": false,
+    "targets": [
+      "linux-amd64",
+      "linux-arm64",
+      "darwin-amd64",
+      "darwin-arm64",
+      "windows-amd64",
+      "windows-arm64"
+    ],
+    "go": "go1.27.5",
+    "node": "v24.22.3",
+    "go_sum_sha256": "f60fd71d3baf5a6194704891ed668cea980b191e82d110fb0ff682ad42034269",
+    "web_lock_sha256": "8c1bf7631d6d03d5695e6ff4f74b1bdd0a7a6d6bf69cbcb12aaf9c32f16f0b18"
+  },
+  "release": "https://github.com/happyaspic-byte/CatDori/releases/tag/v1.1.1",
+  "previous": "0ce78a8b62375f1c18df06db847d204e829d3455",
+  "pr": "https://github.com/happyaspic-byte/CatDori/pull/6",
+  "reviewed": "e10d846a846d8a4dd67c5ced4d1f4fbcdbfdb832",
+  "checks": [
+    {
+      "revision": "e10d846a846d8a4dd67c5ced4d1f4fbcdbfdb832",
+      "url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50086948508",
+      "conclusion": "success"
+    },
+    {
+      "revision": "4a52c17850506fdb3ed24ff8605e324ad44016aa",
+      "url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50087425902",
+      "conclusion": "success"
+    }
+  ],
+  "review_sha256": {
+    "Review-backend.ko.md": "10518a218dd3e3c05e5cd2aeab5fff03b57f81a91c15f6359d0a338a3245aee8",
+    "Review-operations.ko.md": "fc5f796f0254eb8d66cf165c3d948a4bd74a82a13488573fcb793270863563db"
+  },
+  "regression": [
+    {
+      "revision": "e10d846a846d8a4dd67c5ced4d1f4fbcdbfdb832",
+      "omp": "19.7.0",
+      "distribution": "standalone",
+      "provider": "loopback",
+      "initial_500_responses": 6,
+      "http_requests": 7,
+      "omp_retry_events": 1,
+      "completed": true
+    },
+    {
+      "revision": "e10d846a846d8a4dd67c5ced4d1f4fbcdbfdb832",
+      "omp": "19.7.0",
+      "distribution": "npm",
+      "provider": "loopback",
+      "initial_500_responses": 6,
+      "http_requests": 7,
+      "omp_retry_events": 1,
+      "completed": true
+    },
+    {
+      "revision": "4a52c17850506fdb3ed24ff8605e324ad44016aa",
+      "omp": "19.7.0",
+      "distribution": "standalone",
+      "provider": "loopback",
+      "initial_500_responses": 6,
+      "http_requests": 7,
+      "omp_retry_events": 1,
+      "completed": true
+    },
+    {
+      "revision": "4a52c17850506fdb3ed24ff8605e324ad44016aa",
+      "omp": "19.7.0",
+      "distribution": "npm",
+      "provider": "loopback",
+      "initial_500_responses": 6,
+      "http_requests": 7,
+      "omp_retry_events": 1,
+      "completed": true
+    }
+  ],
+  "extra_local_fixture": {
+    "scope": "temporary test overlay on the integrated source, local model, real OMP worker",
+    "persistent_project": true,
+    "turns": 1,
+    "http_requests": 8,
+    "status": "completed",
+    "exhausted_retry_worker_case": "passed"
+  },
+  "native_checks": [
+    {
+      "name": "package",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154486360777",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:45:39Z",
+      "completed_at": "2026-12-17T16:48:33Z",
+      "labels": [
+        "ubuntu-24.04"
+      ]
+    },
+    {
+      "name": "Native smoke (windows-arm64)",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154488568039",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:48:35Z",
+      "completed_at": "2026-12-17T16:49:12Z",
+      "labels": [
+        "windows-11-arm"
+      ]
+    },
+    {
+      "name": "Native smoke (darwin-arm64)",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154488568116",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:48:40Z",
+      "completed_at": "2026-12-17T16:49:03Z",
+      "labels": [
+        "macos-15"
+      ]
+    },
+    {
+      "name": "Native smoke (linux-arm64)",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154488568126",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:48:37Z",
+      "completed_at": "2026-12-17T16:48:52Z",
+      "labels": [
+        "ubuntu-24.04-arm"
+      ]
+    },
+    {
+      "name": "Native smoke (darwin-amd64)",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154488568160",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:48:36Z",
+      "completed_at": "2026-12-17T16:49:07Z",
+      "labels": [
+        "macos-15-intel"
+      ]
+    },
+    {
+      "name": "Native smoke (windows-amd64)",
+      "html_url": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249/job/154488568291",
+      "conclusion": "success",
+      "started_at": "2026-12-17T16:48:35Z",
+      "completed_at": "2026-12-17T16:49:03Z",
+      "labels": [
+        "windows-2025"
+      ]
+    }
+  ],
+  "release_build": {
+    "command": "make package VERSION=1.1.1",
+    "workflow_head": "82ae16251f58437fee281e25ed7077714d7272c9",
+    "checkout": "4a52c17850506fdb3ed24ff8605e324ad44016aa",
+    "run": "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249",
+    "artifact": 17139093594,
+    "digest": "sha256:9a0b5cb909c64ea0667f50240ddfe72784a8e701505ed11dac256e15de316043",
+    "local_reproduction": "all ten files identical"
+  },
+  "files": {
+    "BUILD.json": {
+      "size": 456,
+      "sha256": "2b422c6e1001ffc7a6dd60d8bf7c83fbab1177e37b2f582db561260490ecbe8d"
+    },
+    "SHA256SUMS": {
+      "size": 774,
+      "sha256": "504290f156570e915471b65209b44bc594cb9c9738b256a861e5c0b6672f5bcb"
+    },
+    "THIRD_PARTY_NOTICES.txt": {
+      "size": 165019,
+      "sha256": "716e1fbfa49eb65f3f38fd91302d531258adc0e582777fe2aed8b3c4d635c8e7"
+    },
+    "catdori-darwin-amd64": {
+      "size": 22865440,
+      "sha256": "dc5df7addfbc34bcd74a05001a634ae61f3f356cb19742eafb082ab330cf45c4"
+    },
+    "catdori-darwin-arm64": {
+      "size": 21751042,
+      "sha256": "568504642a4728730ed334042cc2b979e98e3e8924db854bf81dd129b422e1ca"
+    },
+    "catdori-linux-amd64": {
+      "size": 22716540,
+      "sha256": "ca1ce85d1bd79813679e5bd6675442fd42f1c78dd49b7f1c9c0928060067dd9f"
+    },
+    "catdori-linux-arm64": {
+      "size": 21430396,
+      "sha256": "e5ab779e97f757154c32307ccccd0b1624afaf777d0178fbc6284b9b5a93fccd"
+    },
+    "catdori-windows-amd64.exe": {
+      "size": 22950912,
+      "sha256": "7c941cb66918f183086310b52e607228bf6873dbd5f4c96e38e3108919bc4fcc"
+    },
+    "catdori-windows-arm64.exe": {
+      "size": 21416960,
+      "sha256": "62c13153bfd0afaedad7f299ae66d6b7eafbab7fb0748afcbf95b9ff4690711e"
+    },
+    "install.sh": {
+      "size": 4953,
+      "sha256": "ce1f7efe6ce3d129ca6b220003a74e11cca99cadad5f309b64ab1bbf91aab25e"
+    }
+  },
+  "scope": [
+    "기존 공급자 장애의 원인은 개별 서비스 기록으로 확인해야 합니다.",
+    "이번 패치에서는 부하 및 장시간 시험을 새로 실행하지 않았습니다.",
+    "소스의 VERSION 파일은 1.1.0이며 패키지 버전은 빌드 인자로 지정했습니다."
+  ]
+}

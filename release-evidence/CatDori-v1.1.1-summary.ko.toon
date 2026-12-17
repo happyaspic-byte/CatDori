@@ -1,0 +1,28 @@
+project: CatDori
+version: 1.1.1
+release: "https://github.com/happyaspic-byte/CatDori/releases/tag/v1.1.1"
+source: 4a52c17850506fdb3ed24ff8605e324ad44016aa
+previous: 0ce78a8b62375f1c18df06db847d204e829d3455
+pr: "https://github.com/happyaspic-byte/CatDori/pull/6"
+reviewed: e10d846a846d8a4dd67c5ced4d1f4fbcdbfdb832
+changes[3]: OMP 19.7.0이 auto_retry_start에 소수 밀리초를 보내도 같은 작업에서 재시도를 계속합니다.,안내에 표시하는 대기 시간만 밀리초 단위로 올립니다. OMP가 재시도 시점과 결과를 결정합니다.,"프로젝트별 모델 선택, Persistent 모드, 도구 실행 승인 정책을 그대로 유지합니다."
+verification[5]: 두 독립 검수에서 병합 승인,PR과 병합 커밋의 CI 통과,OMP 단독 실행판과 npm판에서 로컬 모의 공급자의 일시 오류 후 같은 턴에서 완료,GitHub 빌드와 로컬 패키지 10개 파일의 바이트 일치,6개 대상의 기본 기동과 상태 확인 통과
+platforms[6]: linux-amd64,linux-arm64,darwin-amd64,darwin-arm64,windows-amd64,windows-arm64
+build: make package VERSION=1.1.1
+build_run: "https://github.com/happyaspic-byte/CatDori/actions/runs/50104989249"
+checksums: 504290f156570e915471b65209b44bc594cb9c9738b256a861e5c0b6672f5bcb
+limits[3]: 기존 공급자 장애의 원인은 개별 서비스 기록으로 확인해야 합니다.,이번 패치에서는 부하 및 장시간 시험을 새로 실행하지 않았습니다.,소스의 VERSION 파일은 1.1.0이며 패키지 버전은 빌드 인자로 지정했습니다.
+upgrade[5]: 진행 중인 작업을 확인하고 백업합니다.,catdori update --restart,catdori version,catdori health,"이전 실패 작업의 세션, 작업 트리와 외부 변경을 대조한 뒤 재시도를 결정합니다."
+rollback: catdori rollback --restart
+architecture:
+  entry: "Go 단일 실행 파일 안에 CLI, 허브, 로컬 워커와 한국어·영어 React 대시보드 포함"
+  flow: CLI·REST·메신저 → 인증과 권한 확인 → SQLite WAL 작업·세션 → 스케줄러 → 로컬 또는 SSH 워커 → OMP RPC v2
+  feedback: 워커 이벤트와 최종 결과를 실행 ID로 대조한다. 허브가 사용량·검증·알림을 저장하고 WebSocket으로 화면 갱신을 알린다.
+  storage: "허브 DB, 워커별 실행 원장, OMP 원본 세션과 Git 저장소를 분리한다. 복원 후 자동 실행은 운영자 검토를 거친다."
+  runtime: OMP 19.7.0과 선택형 Superkit 0.7.6. 모델 호출과 사용자 프로필은 OMP가 관리한다.
+features[12]: "프로젝트별 작업·대화, 단계별 병렬 조사, 단일 작성자와 독립 검수, 우선순위·의존성·예약 실행","역할 10개와 작업 유형 10개, 모델 목록 및 사고 수준, 실행 중 모델 변경, 장애 대체와 세션 복원","작업 감시, 재촉·에스컬레이션, 제한적 재시도와 중단·재개·취소, 체크포인트 및 인계","로컬·SSH 워커의 CPU·메모리·디스크·도구 감시, 동적 동시성, 단절 시 원래 실행 결과 대조","Discord·Telegram·Slack의 대화와 스레드, 질문과 승인, 진행 알림 및 결과 파일","Git 워크트리와 커밋, 이슈와 PR, 동일 SHA 테스트와 독립 검수, 선택형 자동 병합, 병합 후 회귀와 되돌리기","작업·세션·모델·프로젝트·워커별 사용량, 일·월 예산과 미확인 비용 표시, 실행별 재시도 비용","실시간 대시보드 15개 메뉴, 모바일 대응과 테마, 검색과 필터, 역할별 제어, CLI JSON 출력","설치·초기 설정과 진단, systemd 사용자 서비스와 선택형 주간 타이머, 백업·복원 검토, 업데이트·롤백·제거",OMP 19.7.0이 auto_retry_start에 소수 밀리초를 보내도 같은 작업에서 재시도를 계속합니다.,안내에 표시하는 대기 시간만 밀리초 단위로 올립니다. OMP가 재시도 시점과 결과를 결정합니다.,"프로젝트별 모델 선택, Persistent 모드, 도구 실행 승인 정책을 그대로 유지합니다."
+comparisons[4]{project,sha,change}:
+  Cataly,4ba005846c932248fd179c115f89df3ebe196628,실행 소유자와 알림 경로를 영속화하고 재연결·설정 변경 후 중복과 오발송을 방지한다.
+  Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
+  oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
+  omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
