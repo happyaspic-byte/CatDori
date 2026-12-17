@@ -1,0 +1,75 @@
+name: Package CatDori v1.1.1 and verify native startup
+on:
+  push:
+    branches: [release-build/v1.1.1]
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'happyaspic-byte/CatDori' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4a52c17850506fdb3ed24ff8605e324ad44016aa
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            scripts/omp-tests/package-lock.json
+      - name: Package the verified main commit and check Linux startup
+        run: |
+          test "$(git rev-parse HEAD)" = "4a52c17850506fdb3ed24ff8605e324ad44016aa"
+          export GITHUB_SHA="$(git rev-parse HEAD)"
+          make package VERSION=1.1.1
+          node scripts/smoke.mjs
+          (cd dist && sha256sum --strict -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catdori-4a52c17850506fdb3ed24ff8605e324ad44016aa
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+  native:
+    needs: package
+    name: Native smoke (${{ matrix.target }})
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04-arm, target: linux-arm64}
+          - {runner: macos-15-intel, target: darwin-amd64}
+          - {runner: macos-15, target: darwin-arm64}
+          - {runner: windows-2025, target: windows-amd64}
+          - {runner: windows-11-arm, target: windows-arm64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4a52c17850506fdb3ed24ff8605e324ad44016aa
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catdori-4a52c17850506fdb3ed24ff8605e324ad44016aa
+          path: dist/
+          digest-mismatch: error
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          architecture: ${{ endsWith(matrix.target, '-arm64') && 'arm64' || 'x64' }}
+          package-manager-cache: false
+      - name: Verify all checksums and exercise this native executable
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node -e "process.env.GITHUB_SHA='4a52c17850506fdb3ed24ff8605e324ad44016aa'; import('./scripts/smoke.mjs')"
