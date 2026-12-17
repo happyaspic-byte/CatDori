@@ -73,7 +73,9 @@ mnemopi:
 		// Promotion and compaction consult models.yml directly. Even
 		// without a compactionModel OMP tries an unused large-context
 		// model. Disable those paths, including cold and idle maintenance.
-		settings += `contextPromotion:
+		settings += `advisor:
+  enabled: false
+contextPromotion:
   enabled: false
 compaction:
   enabled: false

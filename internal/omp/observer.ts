@@ -275,9 +275,25 @@ export default function observe(pi) {
       const id = ctx.model?.provider + "/" + ctx.model?.id;
       return projectModels.includes(id) ? id : undefined;
     };
-    pi.on("before_subagent_spawn", (_, ctx) => {
+    pi.on("before_subagent_spawn", async (event, ctx) => {
       const model = allowed(ctx);
-      return model ? {model} : {block: true, reason: "No permitted project model"};
+      if (!model) return {block: true, reason: "No permitted project model"};
+      // A custom agent can opt back into a separate WATCHDOG reviewer
+      // or switch to another model for implementation. Only override this
+      // launcher's in-memory settings, including for user-defined agents.
+      try {
+        const {findScopedSettings} = await import("@oh-my-pi/pi-coding-agent/config/settings");
+        const {cfgTaskAgentAdvisor, cfgTaskAgentPrewalk, cfgTaskAgentPrewalkAuto} =
+          await import("@oh-my-pi/pi-coding-agent/task/settings");
+        const settings = findScopedSettings(ctx.cwd);
+        if (!settings || !event.agent) throw new Error("Missing task settings");
+        for (const setting of [cfgTaskAgentAdvisor, cfgTaskAgentPrewalk, cfgTaskAgentPrewalkAuto]) {
+          setting.override(settings, {...setting.get(settings), [event.agent]: "off"});
+        }
+      } catch {
+        return {block: true, reason: "Unable to enforce project model selection for this agent"};
+      }
+      return {model};
     });
     pi.on("before_provider_request", (_, ctx) => {
       if (!allowed(ctx)) ctx.abort();

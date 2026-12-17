@@ -29,7 +29,7 @@ func TestProjectModelScope(t *testing.T) {
 		config := r.limitSettings()
 		for _, want := range []string{
 			`enabledModels: ["gateway/vendor/model","p/b"]`, "retry:\n  modelFallback: false\n  fallbackChains:",
-			"contextPromotion:\n  enabled: false", "compaction:\n  enabled: false", "  idleEnabled: false",
+			"advisor:\n  enabled: false", "contextPromotion:\n  enabled: false", "compaction:\n  enabled: false", "  idleEnabled: false",
 			"  describeForTextModels: false", "  questionRouting: active",
 		} {
 			if !strings.Contains(config, want) {
@@ -72,8 +72,17 @@ func TestRealOMPProjectModels(t *testing.T) {
 	})
 	omptest.WriteConfig(t, mock.AgentDir, map[string]any{
 		"modelRoles": map[string]string{"tiny": omptest.ReasoningModel, "task": omptest.ReasoningModel},
-		"task":       map[string]any{"agentModelOverrides": map[string]string{"task": omptest.ReasoningModel}},
+		"advisor":    map[string]bool{"enabled": true},
+		"task": map[string]any{
+			"agentModelOverrides": map[string]string{"task": omptest.ReasoningModel},
+			"agentAdvisor":        map[string]string{"task": omptest.ReasoningModel},
+			"agentPrewalk":        map[string]string{"task": omptest.ReasoningModel},
+		},
 	})
+	roster := "advisors: [{name: audit, model: " + omptest.ReasoningModel + "}]\n"
+	if err := os.WriteFile(filepath.Join(mock.AgentDir, "WATCHDOG.yml"), []byte(roster), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var child bool
 	inbox := make(chan Control, 4)
 	res, err := Run(ctx, r, func(e Event) error {
