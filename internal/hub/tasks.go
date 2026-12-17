@@ -364,12 +364,12 @@ func (q *transaction) editTask(t *Task, in Input) error {
 				if a.Status == Completed || a.SessionID == "" {
 					continue
 				}
-				model, thinking := a.Model, a.Thinking
+				var model, thinking *string
 				if t.Model != in.Model {
-					model = in.Model
+					model = &in.Model
 				}
 				if t.Thinking != in.Thinking {
-					thinking = in.Thinking
+					thinking = &in.Thinking
 				}
 				if err := q.changeModel(a.SessionID, model, thinking); err != nil {
 					return err
@@ -392,43 +392,54 @@ func validateModel(model, thinking string) error {
 	}
 	return invalid("unsupported thinking level")
 }
-func (q *transaction) changeModel(sid, model, thinking string) error {
-	if err := validateModel(model, thinking); err != nil {
-		return err
-	}
+
+// A missing field preserves the plan's request. The effective session level
+// may be lower than requested on a model without native Persistent support.
+func (q *transaction) changeModel(sid string, model, thinking *string) error {
 	s := must[Session](q, "session", sid)
 	p := must[Project](q, "project", s.ProjectID)
-	thinking = p.thinking(thinking)
-	if err := p.checkModel(model); err != nil {
-		return err
-	}
-	if s.Model != model {
-		s.Limit, s.ResetsAt = "", 0
-	}
-	s.Model = model
-	s.Thinking = thinking
-	s.UpdatedAt = stamp(q.now)
-	q.put("session", sid, s.TaskID, s)
 	for _, a := range children[planStep](q, "agent", s.TaskID) {
 		if a.SessionID != sid {
 			continue
 		}
-		if len(p.AllowedModels) > 0 && model != a.Model {
-			if a.AttemptID != "" && !slices.Contains(must[attempt](q, "active", a.AttemptID).Job.AllowedModels, model) {
-				return invalid("choose a project model available on this running worker")
+		if model != nil {
+			if err := p.checkModel(*model); err != nil {
+				return err
 			}
-			a.Failover = nil
+			if len(p.AllowedModels) > 0 {
+				if !q.sessionOffers(p, a, *model) {
+					return invalid("choose a project model available on this session's worker")
+				}
+				// Explicitly pinning the current automatic pick also ends rotation.
+				a.Failover = nil
+			}
+			if s.Model != *model {
+				s.Limit, s.ResetsAt = "", 0
+				s.Thinking = a.Thinking
+			}
+			s.Model, a.Model = *model, *model
+			a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == a.Model })
 		}
-		a.Model = model
-		a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == model })
-		a.Thinking = thinking
+		if thinking != nil {
+			a.Thinking = p.thinking(*thinking)
+			s.Thinking = a.Thinking
+		}
+		if err := validateModel(a.Model, a.Thinking); err != nil {
+			return err
+		}
+		q.put("session", sid, s.TaskID, s)
 		q.saveAgent(&a)
 		if a.AttemptID != "" {
-			q.control(a.AttemptID, omp.Control{Kind: "model", Model: model, Thinking: thinking})
+			ctrl := omp.Control{Kind: "model", Thinking: a.Thinking}
+			if model != nil || ctrl.Thinking == "" {
+				ctrl.Model = s.Model
+			}
+			q.control(a.AttemptID, ctrl)
 		}
+		q.log("info", "model.change", s.TaskID, s.Model+" "+a.Thinking)
+		return q.err
 	}
-	q.log("info", "model.change", s.TaskID, model+" "+thinking)
-	return q.err
+	return missing("agent")
 }
 
 // A standalone review request is conversational. A reviewer assigned

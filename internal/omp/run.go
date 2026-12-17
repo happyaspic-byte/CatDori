@@ -581,6 +581,11 @@ func (t *turn) control(ctx context.Context, c Control) error {
 	case "steer":
 		err = t.Steer(ctx, rpc.SteerCommand{Message: c.Text})
 	case "compact":
+		// Native OMP may choose a different model for the summary. RPC
+		// currently offers no way to pin its target to the project list.
+		if len(t.allowedModels) > 0 {
+			return t.emit(Event{Kind: "error", Text: "OMP compaction cannot guarantee the project model list"})
+		}
 		if !t.compactRequested {
 			t.compactRequested = true
 			return t.emit(Event{Kind: "notice", Text: "OMP compact queued for end of turn"})
@@ -590,7 +595,13 @@ func (t *turn) control(ctx context.Context, c Control) error {
 	if err != nil {
 		return t.emit(Event{Kind: "error", Text: redact.Text("OMP control rejected: " + err.Error())})
 	}
-	return t.snapshot(ctx, "state")
+	if err := t.snapshot(ctx, "state"); err != nil {
+		return err
+	}
+	if c.Thinking == "persistent" && t.result.State.Thinking != "persistent" {
+		return t.emit(Event{Kind: "notice", Text: "OMP did not activate native Persistent. Goal and verification instructions apply on the next dispatch."})
+	}
+	return nil
 }
 
 func (t *turn) setModel(ctx context.Context, model, thinking string) error {

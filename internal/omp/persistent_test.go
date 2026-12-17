@@ -100,6 +100,7 @@ func TestRealOMPPersistentSelector(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Model = "openai-codex/gpt-6.3-astra"
+	r.AllowedModels = []string{r.Model}
 	p, err := launch(ctx, r, false)
 	if err != nil {
 		t.Fatal(err)
@@ -119,5 +120,28 @@ func TestRealOMPPersistentSelector(t *testing.T) {
 	state, err = p.GetState(ctx)
 	if err != nil || projectState(state).Thinking != "persistent" {
 		t.Fatalf("native thinking=%q err=%v", projectState(state).Thinking, err)
+	}
+}
+
+// Gateways such as 9router-go may provide their catalog only via discovery.
+// The temporary model policy must still permit an allowed discovered ID.
+func TestRealOMPPersistentGateway(t *testing.T) {
+	ctx, r := realOMP(t)
+	mock := omptest.Start(t, func(req omptest.Request) omptest.Reply {
+		if req.Model != "local-model" {
+			t.Errorf("unexpected model %s", req.Model)
+		}
+		return omptest.Reply{Text: "ok"}
+	})
+	mock.Discover(t)
+	if _, err := Probe(ctx, r.Executable, r.Dir); err != nil {
+		t.Fatal(err)
+	}
+	r.Thinking = "persistent"
+	r.AllowedModels = []string{r.Model}
+	r.AutoApprove = true
+	res, err := Run(ctx, r, nil, nil)
+	if err != nil || mock.Count() != 1 || res.Text != "ok" || res.State.Model != r.Model {
+		t.Fatalf("gateway calls=%d model=%q err=%v", mock.Count(), res.State.Model, err)
 	}
 }

@@ -620,3 +620,30 @@ test("Persistent defaults and project tool approval are independent", async ({ p
   expect(seen[2].body).toEqual({ persistent: false, auto_approve: false });
   expect(errors).toEqual([]);
 });
+
+test("a session keeps its requested Persistent level and original worker on follow-up", async ({ page }) => {
+  const { state, invalidate, button, dialog, submit, seen } = await open(page, "sessions/s1");
+  state.projects[0].allowed_models = ["fixture/example", "fixture/astra", "fixture/elsewhere"];
+  state.models.push({ ...state.models[0], id: "fixture/astra", thinking_levels: ["persistent"] },
+    { ...state.models[1], id: "fixture/elsewhere" });
+  state.agents[0].thinking = "persistent";
+  invalidate();
+  await expect(page.getByText("Requested thinking")).toBeVisible();
+  await expect(button("Compact context")).toHaveCount(0);
+  await button("Change model").click();
+  await dialog.getByLabel(/Thinking level/).selectOption("low");
+  await submit("Save changes");
+  await expect(dialog).toHaveCount(0);
+  expect(seen[0].body).toEqual({ thinking: "low" });
+  state.sessions[0].status = "completed";
+  invalidate();
+  await expect(button("Request state")).toHaveCount(0);
+  await button("Change model").click();
+  await expect(dialog.getByLabel(/Thinking level/)).toHaveValue("persistent");
+  const model = dialog.getByRole("combobox", { name: /^Model/ });
+  await expect(model.locator("option[value='fixture/elsewhere']")).toBeDisabled();
+  await model.selectOption("fixture/astra");
+  await submit("Save changes");
+  await expect(dialog).toHaveCount(0);
+  expect(seen[1].body).toEqual({ model: "fixture/astra" });
+});

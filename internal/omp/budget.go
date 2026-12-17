@@ -62,12 +62,41 @@ mnemopi:
 		settings += "retry:\n  modelFallback: false\n"
 	}
 	if restricted {
+		// OMP 19.7 resolves judge, widget and other side requests against
+		// the full catalog even with retry.modelFallback off. An explicit
+		// empty chain suppresses both configured and built-in alternatives.
+		roles := []string{"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "judge"}
+		settings += "  fallbackChains:\n"
+		for _, role := range roles {
+			settings += "    " + role + ": []\n"
+		}
+		// Promotion and compaction consult models.yml directly. Even
+		// without a compactionModel OMP tries an unused large-context
+		// model. Disable those paths, including cold and idle maintenance.
+		settings += `contextPromotion:
+  enabled: false
+compaction:
+  enabled: false
+  experimentalContextManagement: false
+  methodOrder: []
+  idleEnabled: false
+  idleMethodOrder: []
+models:
+  offline: true
+images:
+  describeForTextModels: false
+  questionRouting: active
+`
 		scope, _ := json.Marshal(r.AllowedModels)
 		selected, _ := json.Marshal(r.Model)
 		settings += "enabledModels: " + string(scope) + "\nmodelRoles:\n"
-		for _, role := range []string{"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "judge"} {
+		for _, role := range roles {
 			settings += "  " + role + ": " + string(selected) + "\n"
 		}
+		// These selectors take precedence over their respective roles.
+		settings += "find:\n  verifyModel: " + string(selected) + "\n"
+		settings += "edit:\n  magic:\n    model: " + string(selected) + "\n"
+		settings += "sharpshooter:\n  model: " + string(selected) + "\n"
 	}
 	return settings
 }

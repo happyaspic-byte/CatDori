@@ -106,6 +106,10 @@ func TestProjectModelOverrides(t *testing.T) {
 	if a.Job.Model != "p/b" {
 		t.Fatal("allowed role preference ignored", a)
 	}
+	if h.change(t, "POST", "sessions", sid, "compact", nil) == nil {
+		t.Fatal("unscoped compaction should not be queued")
+	}
+	check(t, h.change(t, "POST", "sessions", sid, "state", nil))
 	h.finish(t, a)
 	check(t, h.change(t, "PATCH", "projects", p.ID, "", map[string]any{"allowed_models": []string{}}))
 	if h.change(t, "POST", "sessions", sid, "message", map[string]string{"text": "again"}) == nil {
@@ -152,5 +156,62 @@ func TestProjectModelWorkerAndManualSelection(t *testing.T) {
 	}
 	if h.change(t, "PATCH", "sessions", r.Job.Session, "", map[string]string{"model": "p/a"}) == nil {
 		t.Fatal("switched to a model outside the live worker's catalog")
+	}
+}
+
+func TestProjectModelPinOnResume(t *testing.T) {
+	for _, tc := range []struct {
+		name, resource, field, value, want string
+	}{
+		{"task pin", "tasks", "model", "p/a", "p/a"},
+		{"session pin", "sessions", "model", "p/a", "p/a"},
+		{"task effort", "tasks", "thinking", "persistent", "p/b"},
+		{"session effort", "sessions", "thinking", "persistent", "p/b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, now := reviewClock(t)
+			catalog(t, h, "p/a", "p/b")
+			p := h.submit(t, "projects", Project{Name: "pool", Path: t.TempDir(), AllowedModels: []string{"p/a", "p/b"}}).(Project)
+			task := h.submit(t, "tasks", Input{ProjectID: p.ID, Prompt: "Explain the workflow", Kind: "question", MaxRetries: 3}).(Task)
+			first := h.take(t)[0]
+			if first.Job.Model != "p/a" {
+				t.Fatal("unexpected initial model")
+			}
+			check(t, h.change(t, "POST", "tasks", task.ID, "pause", nil))
+			h.job(t, "run", worker.Snapshot{State: worker.Canceled})
+			key := task.ID
+			if tc.resource == "sessions" {
+				key = first.Job.Session
+			}
+			check(t, h.change(t, "PATCH", tc.resource, key, "", map[string]string{tc.field: tc.value}))
+			check(t, h.change(t, "POST", "tasks", task.ID, "resume", nil))
+			h.job(t, "run", worker.Snapshot{State: worker.Failed, Result: omp.Result{Code: "http_429", Retryable: true}})
+			*now = now.Add(90 * time.Second)
+			h.online(t)
+			catalog(t, h, "p/a", "p/b")
+			next := h.take(t)
+			if len(next) != 1 || next[0].Job.Model != tc.want {
+				t.Fatal("wrong retry selection", h.view(t).Agents)
+			}
+		})
+	}
+}
+
+func TestProjectModelFollowUpKeepsWorkerAndEffort(t *testing.T) {
+	h, _ := reviewClock(t)
+	catalog(t, h, "p/a", "p/b")
+	p := h.submit(t, "projects", Project{Name: "pool", Path: t.TempDir(), AllowedModels: []string{"p/a", "p/b", "p/other"}}).(Project)
+	h.submit(t, "tasks", Input{ProjectID: p.ID, Prompt: "Explain the workflow", Kind: "question", Thinking: "persistent"})
+	first := h.take(t)[0]
+	sid := first.Job.Session
+	h.finish(t, first, omp.Event{Kind: "state", State: &omp.State{Model: "p/a", SessionID: sid, Thinking: "medium"}})
+	if err := h.change(t, "PATCH", "sessions", sid, "", map[string]string{"model": "p/other"}); err == nil {
+		t.Fatal("accepted a model unavailable on the pinned worker")
+	}
+	check(t, h.change(t, "PATCH", "sessions", sid, "", map[string]string{"model": "p/b"}))
+	check(t, h.change(t, "POST", "sessions", sid, "message", map[string]string{"text": "Double check that."}))
+	next := h.take(t)
+	if len(next) != 1 || next[0].WorkerID != first.WorkerID || next[0].Job.Model != "p/b" || next[0].Job.Thinking != "persistent" {
+		t.Fatal("model-only edit discarded the original request", h.view(t).Agents)
 	}
 }

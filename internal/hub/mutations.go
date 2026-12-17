@@ -453,9 +453,12 @@ func (q *transaction) session(o operation) (any, error) {
 	}
 	switch {
 	case o.method == "PATCH" && o.action == "":
-		in := struct{ Model, Thinking string }{s.Model, s.Thinking}
+		var in struct{ Model, Thinking *string }
 		if err := o.decode(&in); err != nil {
 			return nil, err
+		}
+		if in.Model == nil && in.Thinking == nil {
+			return nil, invalid("supply a model or thinking level")
 		}
 		if err := q.changeModel(o.key, in.Model, in.Thinking); err != nil {
 			return nil, err
@@ -469,6 +472,9 @@ func (q *transaction) session(o operation) (any, error) {
 			return nil, err
 		}
 	case o.method == "POST" && s.Status == Running && slices.Contains([]string{"compact", "state"}, o.action):
+		if o.action == "compact" && len(must[Project](q, "project", s.ProjectID).AllowedModels) > 0 {
+			return nil, conflict("OMP compaction cannot guarantee the project model list")
+		}
 		for _, a := range children[planStep](q, "agent", s.TaskID) {
 			if a.SessionID == s.ID && a.AttemptID != "" {
 				q.control(a.AttemptID, omp.Control{Kind: o.action})

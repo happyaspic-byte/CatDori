@@ -175,7 +175,9 @@ catdori usage
 - Compact requests coalesce until the session settles. Manual compaction can
   interrupt a running turn in OMP, so CatDori applies it at this boundary.
   Check the event history for the commit or an error such as insufficient
-  history. OMP's automatic compaction remains active according to the profile.
+  history. With [a project model list](routing.md), CatDori disables automatic
+  and manual compaction to avoid unlisted summary models. Other projects
+  use the profile's automatic compaction policy.
 - Always inspect approval details. `catdori approval approve ID` authorizes a
   single call. `catdori approval reject ID` denies it. Answer a simple question
   with `catdori approval approve ID "answer"`. Secret inputs, multiple-answer
@@ -436,7 +438,9 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   기존 작업 내역을 확인하고 인수인계 내용을 명시해 별도 작업을 시작한다.
 - OMP의 수동 압축은 실행 중인 턴을 중단할 수 있다. CatDori는 `session compact`
   요청을 모아 모든 작업이 끝나는 시점에 한 번 실행한다. 이벤트 기록에서
-  압축 성공이나 대화량 부족 등의 오류를 확인한다. 자동 압축은 OMP 프로필을 따른다.
+  압축 성공이나 대화량 부족 등의 오류를 확인한다. [프로젝트 모델 목록](routing.md)을
+  지정하면 목록 밖의 요약 모델 호출을 방지하기 위해 자동·수동 압축을 끈다.
+  그 외에는 자동 압축이 OMP 프로필을 따른다.
 - 승인 내용을 확인한 후 `catdori approval approve ID`로 한 번만 허용하거나
   `catdori approval reject ID`로 거부한다. 간단한 질문은
   `catdori approval approve ID "답변"`으로 응답한다. 비밀 입력, 복수 답변

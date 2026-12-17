@@ -135,8 +135,11 @@ remove the restriction. Unrestricted projects omit this field on reads.
 Within a restricted project, an omitted or empty task `model` uses
 [project model selection](../operations/routing.md). Task and session
 overrides must use an exact member of the list. An unavailable member
-stays configured even while its worker is offline. Check the session or
-attempt for the effective ID. The task retains its requested selector.
+stays configured even while its worker is offline. Explicit session model
+updates pin the selected ID. Omit `model` to change only the requested
+thinking level. Omit `thinking` to preserve the requested level when
+switching models. Compaction requests conflict with project model lists.
+Check the session or attempt for the effective ID. The task retains its requested selector.
 
 Project administrators can set `persistent` and `auto_approve` independently
 on project creation and update. Both booleans default to false and are

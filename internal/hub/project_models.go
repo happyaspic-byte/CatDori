@@ -41,6 +41,26 @@ func (p Project) offers(n node, model string) bool {
 	return false
 }
 
+// A running process has a frozen catalog. A follow-up must reopen its
+// history on the original worker, even when another worker offers the ID.
+func (q *transaction) sessionOffers(p Project, a planStep, model string) bool {
+	if a.AttemptID != "" {
+		return slices.Contains(must[attempt](q, "active", a.AttemptID).Job.AllowedModels, model)
+	}
+	if model == "" || model == a.Model {
+		return true
+	}
+	workerID := a.WorkerID
+	if workerID == "" {
+		workerID = must[Task](q, "task", a.TaskID).WorkerID
+	}
+	if workerID == "" {
+		return true
+	}
+	n := must[node](q, "worker", workerID)
+	return len(n.Caps.Models) == 0 || p.offers(n, model)
+}
+
 // Bind a concrete ID in the same transaction as the worker reservation.
 // Explicit choices and retries already have an ID and never advance the
 // project cursor. Only automatic assignments get pool-based failover.

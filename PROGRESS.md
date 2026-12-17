@@ -305,3 +305,8 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   `gpt-6.3-astra` without inference. A loopback provider exercised a command
   and a human question on a model without native support. The compiled hub
   retained the project settings across restart. No paid model was contacted.
+- VERIFIED · Regression tests cover a failed automatic pick after a
+  manual pin, the worker retained by follow-ups, requested and effective
+  thinking levels, and unlisted fallback, promotion and compaction targets.
+  Restricted projects disable context compaction. Independent provider
+  services and gateway routing require their own settings.

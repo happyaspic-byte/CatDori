@@ -57,17 +57,17 @@ export function ProjectPicker({ value, set, disabled }: { value: string; set: (i
   </Field>;
 }
 
-function ModelFields({ model, setModel, thinking, setThinking, allowed, liveWorker, persistent }: {
-  allowed?: string[]; liveWorker?: string; persistent?: boolean;
+function ModelFields({ model, setModel, thinking, setThinking, allowed, assignedWorker, live, persistent }: {
+  allowed?: string[]; assignedWorker?: string; live?: boolean; persistent?: boolean;
   model: string; setModel: (value: string) => void; thinking: string; setThinking: (value: string) => void;
 }) {
   const { t, term } = useLocale();
   const { all } = useDashboard();
   const restricted = !!allowed?.length;
-  const ids = new Set(all.models.filter(m => !restricted || !liveWorker || m.worker_id === liveWorker).map(m => m.id));
+  const ids = new Set(all.models.filter(m => !restricted || !assignedWorker || m.worker_id === assignedWorker).map(m => m.id));
   const list = useId();
   const continuous = thinking === "persistent" || (!thinking && persistent);
-  const native = all.models.some(m => m.id === model.trim() && (!liveWorker || m.worker_id === liveWorker) &&
+  const native = all.models.some(m => m.id === model.trim() && (!assignedWorker || m.worker_id === assignedWorker) &&
     m.thinking_levels?.includes("persistent"));
   const invalid = restricted && model && !allowed.includes(model);
   return <>
@@ -76,8 +76,8 @@ function ModelFields({ model, setModel, thinking, setThinking, allowed, liveWork
         t("등록된 공급자/모델 ID 또는 자동 선택", "Registered provider/model ID, or leave blank")}>
       {restricted ? <select value={model} onChange={e => setModel(e.target.value)}>
         {invalid && <option value={model} disabled>{t("모델 선택", "Choose a model")}</option>}
-        {!liveWorker && <option value="">{term("auto")}</option>}
-        {allowed.map(id => <option key={id} value={id} disabled={!!liveWorker && !ids.has(id) && id !== model}>
+        {!live && <option value="">{term("auto")}</option>}
+        {allowed.map(id => <option key={id} value={id} disabled={!!assignedWorker && !ids.has(id) && id !== model}>
           {id}{!ids.has(id) && t(" · 현재 미감지", " · Not detected")}
         </option>)}
       </select> : <>
@@ -86,6 +86,8 @@ function ModelFields({ model, setModel, thinking, setThinking, allowed, liveWork
       </>}
     </Field>
     <Field label={t("추론 수준", "Thinking level")} hint={!continuous ? undefined :
+      live ? t("OMP가 지원하면 즉시 요청합니다. 검증 지시는 다음 실행부터 전달합니다.",
+        "Native support depends on the model. Verification instructions apply on the next run.") :
       model && !native ? t("이 모델의 Persistent 지원을 확인할 수 없어 목표 달성과 검증을 작업 지시로 전달합니다.",
         "Native Persistent support is unconfirmed. CatDori includes the goal and verification steps in the task.") :
         t("목표 달성과 검증까지 계속 시도합니다. 도구 승인 정책은 그대로 유지됩니다.",
@@ -419,22 +421,28 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
   const { all, projects } = useDashboard();
   const session = item.kind === "model" ? item.session : undefined;
   const allowed = session && projects.get(session.project_id)?.allowed_models;
-  const liveWorker = session && ["running", "waiting"].includes(session.status) ? session.worker_id : undefined;
+  const live = session && ["running", "waiting"].includes(session.status);
+  const requested = session && all.agents.find(a => a.session_id === session.id)?.thinking;
   const role = item.kind === "role" ? item.role : "";
   const policy: Policy | undefined = all.settings.roles?.[role];
   const [model, setModel] = useState(session?.model ?? policy?.model ?? "");
-  const [thinking, setThinking] = useState(session?.thinking ?? policy?.thinking ?? "");
+  const [initialThinking] = useState(requested ?? session?.thinking ?? policy?.thinking ?? "");
+  const [thinking, setThinking] = useState(initialThinking);
   const [failover, setFailover] = useState((policy?.failover ?? []).join("\n"));
   return <EditorDialog title={session ? t("세션 모델 변경", "Change session model") : term(role) + " · " + term("model")}
     disabled={!!(allowed?.length && model && !allowed.includes(model))}
     submit={t("변경 저장", "Save changes")} save={async () => {
       const payload = { model: model.trim(), thinking };
-      if (session) await request(resource("sessions", session.id), "PATCH", payload);
-      else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
+      if (session) {
+        // Sending an explicit model pins it, even when it was the last automatic pick.
+        const update = payload.model === session.model && thinking !== initialThinking ? { thinking } :
+          thinking === initialThinking ? { model: payload.model } : payload;
+        await request(resource("sessions", session.id), "PATCH", update);
+      } else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
     }}>
     {session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
     <div className="form-grid">
-      <ModelFields persistent={session && projects.get(session.project_id)?.persistent} allowed={allowed} liveWorker={liveWorker} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
+      <ModelFields persistent={session && projects.get(session.project_id)?.persistent} allowed={allowed} assignedWorker={session?.worker_id} live={live} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
     </div>
     {!session && <Field label={t("대체 모델", "Failover models")} hint={t("공급자/모델 ID를 우선순위 순으로 한 줄에 하나씩 최대 8개 입력하세요.", "One provider/model ID per line in priority order, up to eight.")}>
       <textarea className="mono" rows={4} value={failover} onChange={e => setFailover(e.target.value)} />

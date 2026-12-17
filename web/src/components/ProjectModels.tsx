@@ -18,8 +18,8 @@ export function ProjectModels({ limited, setLimited, selected, toggle }: {
   return <div className="project-models stack small">
     <CheckField label={t("선택한 모델만 사용", "Use only selected models")} checked={limited} set={setLimited}
       hint={limited
-        ? t("자동 선택 시 역할에 맞는 허용 모델을 우선하고, 없으면 선택한 순서대로 배정합니다. 재시도에도 이 목록을 사용합니다.",
-          "Auto prefers an allowed role model, then rotates in selection order. Retries stay within this list.")
+        ? t("자동 선택 시 역할에 맞는 허용 모델을 우선하고, 없으면 선택한 순서대로 배정합니다. 재시도도 이 목록으로 제한하며 컨텍스트 압축은 꺼집니다.",
+          "Auto prefers an allowed role model, then rotates in selection order. Retries stay within this list. Context compaction is disabled.")
         : t("현재 허브와 OMP의 모델 설정을 따릅니다.", "This project follows the hub and OMP model settings.")} />
     {limited && <fieldset>
       <legend>{t("허용 모델", "Allowed models")} <span className="count" aria-live="polite">{selected.length}</span></legend>

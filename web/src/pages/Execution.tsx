@@ -77,7 +77,9 @@ function Chat({ session }: { session: Session }) {
 }
 
 function SessionDetail({ item }: { item: Session }) {
-  const { canRun, tasks, workers, show } = useDashboard();
+  const { all, canRun, projects, tasks, workers, show } = useDashboard();
+  const scoped = !!projects.get(item.project_id)?.allowed_models?.length;
+  const requested = all.agents.find(a => a.session_id === item.id)?.thinking;
   const { t, date, num, usd, term } = useLocale();
   const task = tasks.get(item.task_id);
   return <>
@@ -85,6 +87,7 @@ function SessionDetail({ item }: { item: Session }) {
     <PageTitle title={term(item.role) + " · " + (task?.title || item.id)}>
       {canRun && item.status === "running" && <>
         {(["state", "compact"] as const).map(action => {
+          if (scoped && action === "compact") return null;
           const label = action === "state" ? t("상태 요청", "Request state") : t("컨텍스트 압축", "Compact context");
           return <button type="button" key={action} className="btn" onClick={() => show({
             kind: "confirm", title: label, body: action === "state" ? item.id :
@@ -105,6 +108,10 @@ function SessionDetail({ item }: { item: Session }) {
           [term("worker"), item.worker_id && <a href={link("workers", item.worker_id)}>{workers.get(item.worker_id)?.name}</a>],
           [term("model"), item.model || term("auto")],
           [t("추론 수준", "Thinking"), item.thinking || term("auto")],
+          ...(requested === "persistent" && item.thinking !== requested ?
+            [[t("요청한 추론 수준", "Requested thinking"), "Persistent"] as [string, string]] : []),
+          ...(scoped ? [[t("컨텍스트 압축", "Compaction"), t("허용 모델 제한으로 사용 안 함",
+            "Disabled for project model lists")] as [string, string]] : []),
           [t("컨텍스트", "Context"), <Progress value={item.context_percent} label={t("컨텍스트 사용률", "Context usage")} />],
           [t("토큰", "Tokens"), num(item.tokens)],
           [t("비용", "Cost"), usd(item.cost, item.cost_known)],
