@@ -1,10 +1,12 @@
 package omp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,6 +59,11 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 			return fmt.Errorf("OMP prompt failed: %s", redact.Text(value(f.Error)))
 		}
 	case rpc.UnknownNotification:
+		if f.Type == "auto_retry_start" && f.Err != nil {
+			if retry, ok := decodeRetryStart(f.Raw); ok {
+				return t.retryNotice(retry)
+			}
+		}
 		if f.Err != nil || f.Type == "rpc_frame_error" {
 			return fmt.Errorf("unsupported OMP RPC frame %q", f.Type)
 		}
@@ -92,7 +99,7 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 	case rpc.AutoRetryEndEvent:
 		t.retryFailed = !f.Success
 	case rpc.AutoRetryStartEvent:
-		return t.emit(Event{Kind: "notice", Text: fmt.Sprintf("OMP retry %d/%d in %d ms", f.Attempt, f.MaxAttempts, f.DelayMs)})
+		return t.retryNotice(f)
 	case rpc.RetryFallbackAppliedEvent:
 		return t.emit(Event{Kind: "notice", Model: f.To, Text: "OMP fallback from " + f.From})
 	case rpc.ThinkingLevelChangedEvent:
@@ -110,6 +117,31 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		return t.emit(Event{Kind: "notice", Text: "OMP context compaction ended"})
 	}
 	return nil
+}
+
+// OMP 19.7.0 applies jitter to the delay but its Go SDK expects integer
+// milliseconds. Round up for display only. OMP owns the retry and its timer.
+// Decode the corrected frame with the SDK so all other fields stay checked.
+func decodeRetryStart(raw json.RawMessage) (rpc.AutoRetryStartEvent, bool) {
+	var event rpc.AutoRetryStartEvent
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return event, false
+	}
+	var delay *float64
+	if json.Unmarshal(fields["delayMs"], &delay) != nil || delay == nil || *delay < 0 || *delay >= 1<<63 {
+		return event, false
+	}
+	fields["delayMs"] = strconv.AppendInt(nil, int64(math.Ceil(*delay)), 10)
+	data, err := json.Marshal(fields)
+	if err != nil || json.Unmarshal(data, &event) != nil {
+		return event, false
+	}
+	return event, true
+}
+
+func (t *turn) retryNotice(f rpc.AutoRetryStartEvent) error {
+	return t.emit(Event{Kind: "notice", Text: fmt.Sprintf("OMP retry %d/%d in %d ms", f.Attempt, f.MaxAttempts, f.DelayMs)})
 }
 
 func (t *turn) progress(id, tool string) error {
