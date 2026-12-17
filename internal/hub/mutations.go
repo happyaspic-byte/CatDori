@@ -209,6 +209,18 @@ func (q *transaction) project(o operation, home string) (any, error) {
 	p.ID = key
 	p.CreatedAt = created
 	p.Name = strings.TrimSpace(p.Name)
+	seen := make(map[string]bool)
+	models := p.AllowedModels[:0]
+	for _, model := range p.AllowedModels {
+		if !omp.ExactModelID(model) {
+			return nil, invalid("allowed_models requires exact provider/model IDs")
+		}
+		if !seen[model] {
+			models = append(models, model)
+			seen[model] = true
+		}
+	}
+	p.AllowedModels = models
 	if p.Name == "" || len(p.Name) > 128 || p.Path == "" || strings.ContainsRune(p.Path, 0) || filepath.Dir(p.Path) == p.Path {
 		return nil, invalid("provide a project name and a dedicated project directory")
 	}
@@ -266,6 +278,9 @@ func (q *transaction) project(o operation, home string) (any, error) {
 		}
 	}
 	if prev, ok := get[Project](q, "project", p.ID); ok && policyHash(prev) != policyHash(p) {
+		if !slices.Equal(prev.AllowedModels, p.AllowedModels) {
+			q.remove("model_cursor", p.ID)
+		}
 		// After a path or execution policy change, the next main-channel
 		// message must open a fresh session under the new policy. Existing
 		// conversations keep their history and cannot be resumed across scopes.

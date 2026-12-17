@@ -12,6 +12,10 @@ export function useErrorMessage() {
       if (error.status === 401) return t("토큰이 올바르지 않거나 만료되었습니다.", "Invalid or expired access token.");
       if (error.status === 403) return t("이 작업을 수행할 권한이 없습니다.", "You do not have permission for this action.");
       if (error.status === 429) return t("요청이 너무 많습니다. 잠시 후 다시 시도하세요.", "Too many requests. Try again shortly.");
+      if (error.message === "project has unfinished work") return t("이 프로젝트에 미완료 작업이 있습니다. 작업이 끝난 뒤 설정을 저장하세요.",
+        "Wait for this project's outstanding tasks to finish before saving.");
+      if (error.message === "disable active schedules before changing project policy") return t("이 프로젝트의 일정을 비활성화한 뒤 설정을 변경하세요.",
+        "Disable this project's schedules before changing its settings.");
       if (error.status === 502 && !error.message) return t("허브 응답을 읽지 못했습니다. 버전을 확인하세요.", "Unexpected response. Check the hub version.");
       return error.message || t(`허브 요청에 실패했습니다 (${error.status}).`, `Hub request failed (${error.status}).`);
     }

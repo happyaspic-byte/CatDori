@@ -92,7 +92,10 @@ function TaskDetail({ item }: { item: Task }) {
         <Panel title={t("진행 상황", "Progress")} aside={<Status value={item.status} />}>
           <div className="panel-body stack">
             <Progress label={t("진행률", "Task progress")} value={item.progress} />
-            {item.reason && <p className="notice">{item.reason}</p>}
+            {item.reason && <p className="notice">{item.reason === "waiting for an online worker with an allowed project model"
+              ? t("이 프로젝트에서 허용한 모델을 사용할 수 있는 워커가 없습니다. 워커의 모델 목록을 확인하세요. 사용 가능해지면 자동으로 시작합니다.",
+                "Waiting for a worker with an allowed project model. Check its model list. The task starts automatically when eligible.")
+              : item.reason}</p>}
             {approvals.map(a => <a className="notice warn" key={a.id} href={link("approvals", a.id)}>
               <strong>{term("pending")}</strong><span className="truncate">{a.question}</span><ChevronRight size={17} />
             </a>)}

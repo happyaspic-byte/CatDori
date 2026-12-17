@@ -51,7 +51,7 @@ func Run(ctx context.Context, r Request, emit func(Event) error, inbox <-chan Co
 			p.kill()
 		}
 	}()
-	t := turn{runtime: p, inbox: inbox, dialogs: make(map[string]dialog)}
+	t := turn{runtime: p, allowedModels: r.AllowedModels, inbox: inbox, dialogs: make(map[string]dialog)}
 	t.emit = func(event Event) error {
 		// A read can finish after cancellation. Keep metering any
 		// completed batch without sending late events to the operator.
@@ -155,6 +155,10 @@ func prompt(r Request) (rpc.PromptCommand, error) {
 	if !validModel(r.Model) || !validThinking(r.Thinking) {
 		return cmd, errors.New("invalid OMP model or thinking selector")
 	}
+	if len(r.AllowedModels) > 0 && (!slices.Contains(r.AllowedModels, r.Model) ||
+		slices.ContainsFunc(r.AllowedModels, func(id string) bool { return !ExactModelID(id) })) {
+		return cmd, errors.New("expected an exact model within the project model list")
+	}
 	if r.Workflow != "" && r.Workflow != "none" {
 		if !slices.Contains(routing.Workflows(), r.Workflow) {
 			return cmd, errors.New("unsupported OMP workflow")
@@ -193,6 +197,15 @@ func ordinaryInput(text string) bool {
 	return input != "" && len(text) <= maxInputBytes && !strings.HasPrefix(input, "/") && !strings.HasPrefix(input, "!")
 }
 
+// ExactModelID excludes role aliases, lists and OMP scope patterns. Router
+// model IDs may contain additional slashes (e.g. gateway/vendor/model).
+func ExactModelID(model string) bool {
+	provider, id, ok := strings.Cut(model, "/")
+	return ok && provider != "" && id != "" && len(model) <= 256 && validModel(model) &&
+		!strings.HasPrefix(provider, "@") && !strings.ContainsAny(model, "*?[],\\") &&
+		!strings.Contains(model, "//") && !strings.HasSuffix(model, "/")
+}
+
 func validModel(model string) bool {
 	return !strings.HasPrefix(model, "-") && !strings.ContainsAny(model, " \t\r\n\x00") && len(model) <= 512
 }
@@ -211,6 +224,7 @@ type usageWindow struct {
 
 type turn struct {
 	*runtime
+	allowedModels                  []string
 	emit                           func(Event) error
 	inbox                          <-chan Control
 	dialogs                        map[string]dialog
@@ -500,6 +514,9 @@ func (t *turn) snapshot(ctx context.Context, kind string) error {
 		}
 	}
 	next := projectState(s)
+	if len(t.allowedModels) > 0 && !slices.Contains(t.allowedModels, next.Model) {
+		return errors.New("OMP selected a model outside the project list")
+	}
 	if t.result.State.SessionID != "" && t.result.State.SessionID != s.SessionID {
 		return errors.New("OMP session changed during the turn")
 	}
@@ -573,6 +590,9 @@ func (t *turn) control(ctx context.Context, c Control) error {
 
 func (t *turn) setModel(ctx context.Context, model, thinking string) error {
 	if model != "" {
+		if len(t.allowedModels) > 0 && !slices.Contains(t.allowedModels, model) {
+			return errors.New("model not allowed for this project")
+		}
 		provider, id, _ := strings.Cut(model, "/")
 		cmd := rpc.SetModelCommand{Provider: provider, ModelID: id}
 		if thinking != "" {

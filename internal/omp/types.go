@@ -42,7 +42,8 @@ type Request struct {
 	Images       []Image `json:"images,omitempty"`
 
 	// RequireHistory asks OMP to reopen the saved conversation and fail if it is empty.
-	RequireHistory bool `json:"require_history,omitempty"`
+	RequireHistory bool     `json:"require_history,omitempty"`
+	AllowedModels  []string `json:"allowed_models,omitempty"` // exact models offered by this worker within the project policy
 }
 
 type Image struct {

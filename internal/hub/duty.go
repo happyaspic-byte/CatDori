@@ -350,13 +350,13 @@ func offersModel(n node, selector string) bool {
 	}
 	return selector == n.Caps.DefaultModel || slices.ContainsFunc(n.Caps.Models, func(m omp.Model) bool { return m.Provider+"/"+m.ID == selector })
 }
-func offersModels(n node, a planStep, steps []planStep) bool {
-	if !offersModel(n, a.Model) {
+func offersModels(n node, p Project, a planStep, steps []planStep) bool {
+	if !p.offers(n, a.Model) {
 		return false
 	}
 	if !a.ReadOnly && a.Mode == "run" {
 		for _, later := range steps {
-			if later.Stage > a.Stage && later.Status != Completed && (later.Mode == "run" || later.Mode == "review") && !offersModel(n, later.Model) {
+			if later.Stage > a.Stage && later.Status != Completed && (later.Mode == "run" || later.Mode == "review") && !p.offers(n, later.Model) {
 				return false
 			}
 		}
@@ -370,7 +370,7 @@ func supports(n node, p Project, t Task, a planStep, steps []planStep, s Setting
 	if projectDir(p, n) == "" || a.WorkerID != "" && a.WorkerID != n.ID || t.WorkerID != "" && t.WorkerID != n.ID {
 		return false
 	}
-	if (a.Mode == "run" || a.Mode == "review") && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, a, steps)) {
+	if (a.Mode == "run" || a.Mode == "review") && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, p, a, steps)) {
 		return false
 	}
 	if routing.NeedsSuperkit(a.Workflow) && (!s.Superkit || !n.Caps.Superkit) {
@@ -392,7 +392,7 @@ func (q *transaction) selectFailover(t Task, a *planStep) {
 	s := must[Settings](q, "settings", "global")
 	steps := children[planStep](q, "agent", t.ID)
 	nodes := all[node](q, "worker")
-	selected := 0
+	selected := -1
 	for i, model := range a.Failover {
 		candidate := *a
 		candidate.Model = model
@@ -402,6 +402,14 @@ func (q *transaction) selectFailover(t Task, a *planStep) {
 			selected = i
 			break
 		}
+	}
+	if selected == -1 {
+		if len(p.AllowedModels) > 0 {
+			// An offline alternative must not strand a retry when the
+			// original model is the only usable member of the pool.
+			return
+		}
+		selected = 0
 	}
 	a.Model = a.Failover[selected]
 	a.Failover = a.Failover[selected+1:]
@@ -496,15 +504,21 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				continue
 			}
 			var choices []routing.Worker
+			waitingForModel := isOMP && len(p.AllowedModels) > 0
 			for _, n := range nodes {
 				c := loads[n.ID]
+				if waitingForModel && c.load.Online && projectDir(p, n) != "" && p.offers(n, a.Model) {
+					waitingForModel = false
+				}
 				if c.load.Online && supports(n, p, t, a, steps, settings) {
 					choices = append(choices, c.load)
 				}
 			}
 			choice, ok := routing.Choose(choices, routing.Need{Heavy: t.Heavy, MemoryMB: t.MemoryMB, DiskMB: t.DiskMB})
 			if !ok {
-				if !running {
+				if !running && waitingForModel {
+					q.hold(&t, "waiting for an online worker with an allowed project model")
+				} else if !running {
 					q.hold(&t, "waiting for an eligible worker, selected model, OMP capabilities or capacity")
 				}
 				break
@@ -539,7 +553,8 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 }
 
 func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []planStep, n node, s Settings, budget float64) {
-	j := worker.Job{ID: id(), TaskID: t.ID, Dir: projectDir(p, n), Session: a.SessionID, Model: a.Model, Thinking: a.Thinking, Role: a.Role, Workflow: a.Workflow, ApprovalMode: s.ApprovalMode, Superkit: routing.NeedsSuperkit(a.Workflow) && slices.Contains(n.Tools, "superkit"), MaxAgents: s.MaxAgents, ReadOnly: a.ReadOnly, TimeoutSec: s.TimeoutSec, Mode: a.Mode, Base: p.Base, Repo: p.Repo, SHA: t.Commit}
+	allowed := q.bindProjectModel(p, n, s.Roles[a.Role], a)
+	j := worker.Job{ID: id(), TaskID: t.ID, Dir: projectDir(p, n), Session: a.SessionID, Model: a.Model, AllowedModels: allowed, Thinking: a.Thinking, Role: a.Role, Workflow: a.Workflow, ApprovalMode: s.ApprovalMode, Superkit: routing.NeedsSuperkit(a.Workflow) && slices.Contains(n.Tools, "superkit"), MaxAgents: s.MaxAgents, ReadOnly: a.ReadOnly, TimeoutSec: s.TimeoutSec, Mode: a.Mode, Base: p.Base, Repo: p.Repo, SHA: t.Commit}
 	if a.SessionID != "" {
 		j.RequireHistory = a.HasHistory
 		session := must[Session](q, "session", a.SessionID)

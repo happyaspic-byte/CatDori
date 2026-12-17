@@ -28,6 +28,9 @@ function ProjectDetail({ item }: { item: Project }) {
         <Meta items={[
           ["ID", item.id],
           [t("등록", "Added"), date(item.created_at, "full")],
+          [t("허용 모델", "Allowed models"), item.allowed_models?.length ?
+            <div className="stack tiny">{item.allowed_models.map(id => <code key={id} className="plain">{id}</code>)}</div> :
+            t("제한 없음", "Unrestricted")],
           [t("테스트 명령", "Test command"), item.test?.length ? <code>{JSON.stringify(item.test)}</code> : "—"],
           [t("워크트리 격리", "Isolated worktree"), term(item.worktree ? "enabled" : "disabled")],
           ...Object.entries(item.paths ?? {}).map(([id, path]): [string, string] => [workers.get(id)?.name ?? id, path]),
@@ -77,6 +80,7 @@ export function Projects() {
           <div className="panel-body stack">
             <code className="plain">{p.path}</code>
             <div className="row wrap"><small>{p.repo || t("저장소 미연결", "No repository")}</small>
+              {!!p.allowed_models?.length && <span className="tag">{t(`허용 모델 ${p.allowed_models.length}개`, `${p.allowed_models.length} allowed models`)}</span>}
               {p.worktree && <span className="tag">Worktree</span>}
               {p.auto_pr && <span className="tag">Auto PR</span>}
               {p.auto_merge && <span className="tag">Auto Merge</span>}

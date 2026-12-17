@@ -15,6 +15,7 @@ export type Project = {
   auto_pr: boolean;
   auto_merge: boolean;
   required_checks: string[];
+  allowed_models?: string[];
   created_at: string;
 };
 

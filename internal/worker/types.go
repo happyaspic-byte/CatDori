@@ -71,7 +71,8 @@ type Job struct {
 	SHA          string      `json:"sha,omitempty"`      // exact commit for non-run modes
 
 	// RequireHistory prevents a retry or follow-up from losing the prior conversation.
-	RequireHistory bool `json:"require_history,omitempty"`
+	RequireHistory bool     `json:"require_history,omitempty"`
+	AllowedModels  []string `json:"allowed_models,omitempty"`
 }
 
 const (

@@ -96,6 +96,9 @@ func (q *transaction) plan(t *Task) error {
 	if err := validateModel(t.Model, t.Thinking); err != nil {
 		return err
 	}
+	if err := p.checkModel(t.Model); err != nil {
+		return err
+	}
 	if err := q.dependencies(*t); err != nil {
 		return err
 	}
@@ -111,7 +114,7 @@ func (q *transaction) plan(t *Task) error {
 	if !limited {
 		left = 0
 	}
-	request := routing.Input{Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles,
+	request := routing.Input{Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: p.planningRoles(s.Roles),
 		Superkit: s.Superkit, SuperkitUnavailable: true, RequireReview: p.Worktree, Agents: t.AgentCount,
 		DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD}
 	d := routing.Plan(request)
@@ -126,7 +129,7 @@ func (q *transaction) plan(t *Task) error {
 			writer, eligible := false, true
 			for _, step := range d.Steps {
 				writer = writer || !step.ReadOnly
-				if writer && !offersModel(n, step.Model) {
+				if writer && !p.offers(n, step.Model) {
 					eligible = false
 					break
 				}
@@ -340,6 +343,9 @@ func (q *transaction) editTask(t *Task, in Input) error {
 		if err := validateModel(in.Model, in.Thinking); err != nil {
 			return err
 		}
+		if err := must[Project](q, "project", t.ProjectID).checkModel(in.Model); err != nil {
+			return err
+		}
 		if t.Model != in.Model || t.Thinking != in.Thinking {
 			for _, a := range children[planStep](q, "agent", t.ID) {
 				if a.Status == Completed || a.SessionID == "" {
@@ -378,6 +384,10 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 		return err
 	}
 	s := must[Session](q, "session", sid)
+	p := must[Project](q, "project", s.ProjectID)
+	if err := p.checkModel(model); err != nil {
+		return err
+	}
 	if s.Model != model {
 		s.Limit, s.ResetsAt = "", 0
 	}
@@ -388,6 +398,12 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 	for _, a := range children[planStep](q, "agent", s.TaskID) {
 		if a.SessionID != sid {
 			continue
+		}
+		if len(p.AllowedModels) > 0 && model != a.Model {
+			if a.AttemptID != "" && !slices.Contains(must[attempt](q, "active", a.AttemptID).Job.AllowedModels, model) {
+				return invalid("choose a project model available on this running worker")
+			}
+			a.Failover = nil
 		}
 		a.Model = model
 		a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == model })

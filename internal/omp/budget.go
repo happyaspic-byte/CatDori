@@ -35,14 +35,15 @@ func (p *runtime) exhausted(spent float64) bool {
 // Skip automatic recall itself to avoid injecting unfiltered memories when
 // the profile uses the memory relevance judge.
 func (r Request) limitSettings() string {
-	if r.MaxAgents <= 0 && r.MaxCost <= 0 {
+	restricted := len(r.AllowedModels) > 0
+	if r.MaxAgents <= 0 && r.MaxCost <= 0 && !restricted {
 		return ""
 	}
 	settings := "task:\n"
 	if r.MaxAgents > 0 {
 		settings += fmt.Sprintf("  maxConcurrency: %d\n", r.MaxAgents)
 	}
-	if r.MaxCost > 0 {
+	if r.MaxCost > 0 || restricted {
 		settings += `  autoParallel: "off"
   workerThreads: 0
 prewalk:
@@ -54,10 +55,18 @@ ttsr:
 mnemopi:
   autoRecall: false
 `
-		// Title generation can try each role in sequence outside the
-		// session gate. Keep the selected model, including offline mode.
-		if !r.ReadOnly {
-			settings += "retry:\n  modelFallback: false\n"
+	}
+	// Leave fallback to the hub. Auxiliary chat roles (including task
+	// labels and summaries) can otherwise consult the whole profile.
+	if restricted || r.MaxCost > 0 && !r.ReadOnly {
+		settings += "retry:\n  modelFallback: false\n"
+	}
+	if restricted {
+		scope, _ := json.Marshal(r.AllowedModels)
+		selected, _ := json.Marshal(r.Model)
+		settings += "enabledModels: " + string(scope) + "\nmodelRoles:\n"
+		for _, role := range []string{"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "judge"} {
+			settings += "  " + role + ": " + string(selected) + "\n"
 		}
 	}
 	return settings

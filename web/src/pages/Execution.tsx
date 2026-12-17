@@ -203,7 +203,8 @@ export function Execution() {
 }
 
 export function Models() {
-  const { data, workers, route } = useDashboard();
+  const { data, workers, route, project, projects } = useDashboard();
+  const allowed = projects.get(project)?.allowed_models;
   const { t, term, num, usd } = useLocale();
   const [q, setQ] = useState(route.id);
   const [provider, setProvider] = useState("");
@@ -252,7 +253,8 @@ export function Models() {
     }} /> : <Paged items={[...groups.entries()]}>{items => <div className="tiles">
       {items.map(([key, list]) => {
         const m = list[0];
-        return <Panel key={key} className="model-card" title={m.name || m.id} aside={<CreateTask model={m.id} small />}>
+        return <Panel key={key} className="model-card" title={m.name || m.id} aside={allowed?.length && !allowed.includes(m.id)
+          ? <small>{t("프로젝트에서 제외됨", "Excluded by project")}</small> : <CreateTask model={m.id} small />}>
           <div className="panel-body stack tiny">
             <div className="between"><small>{m.provider}</small>
               {m.default && <span className="badge green">{t("기본 모델", "Default")}</span>}</div>

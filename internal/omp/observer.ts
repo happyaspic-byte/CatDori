@@ -5,6 +5,7 @@
 // task.workerThreads=0 keeps the tree in one JS realm. The native gate
 // meters the agent requests but misses asynchronous task-label calls.
 const limit = __COST_LIMIT__;
+const projectModels = __PROJECT_MODELS__;
 const sessions = new Set();
 let closedCost = 0;
 let spawning = false;
@@ -267,6 +268,21 @@ export default function observe(pi) {
     ctx.ui.notify(prefix + JSON.stringify({ key, value }), "info");
   }
 
+  // A native task can name a different profile model. Keep delegated
+  // calls on the parent's effective model, including after a live switch.
+  if (projectModels?.length) {
+    const allowed = ctx => {
+      const id = ctx.model?.provider + "/" + ctx.model?.id;
+      return projectModels.includes(id) ? id : undefined;
+    };
+    pi.on("before_subagent_spawn", (_, ctx) => {
+      const model = allowed(ctx);
+      return model ? {model} : {block: true, reason: "No permitted project model"};
+    });
+    pi.on("before_provider_request", (_, ctx) => {
+      if (!allowed(ctx)) ctx.abort();
+    });
+  }
   let session;
   if (limit > 0) {
     pi.on("session_shutdown", () => session?.close());
