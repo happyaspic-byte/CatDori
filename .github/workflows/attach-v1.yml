@@ -1,0 +1,144 @@
+name: Attach verified CatDori v1.0.0 files to the existing draft
+on:
+  push:
+    branches: [release-evidence/v1.0.0]
+permissions: {}
+concurrency:
+  group: catdori-draft-485660119
+  cancel-in-progress: false
+jobs:
+  attach:
+    if: github.repository == 'happyaspic-byte/CatDori' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify the reviewed archive and append only missing files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import base64
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import zipfile
+
+          REPO = "happyaspic-byte/CatDori"
+          BRANCH = "release-evidence/v1.0.0"
+          MAIN = "ecf4b8eb90f12a9fab5bc6edf18420c64da24886"
+          TAG = "v1.0.0"
+          TAG_OBJECT = "20e55cbac632132aff20503679141984a6a7756f"
+          DRAFT = 485660119
+          RUN = 49929434017
+          ARTIFACT = 17061751835
+          ARCHIVE_SHA = "0a6169c089b2584fcde9724126e3a9c9bc69a1161ff6a399b6e29dda3b4771cf"
+          NOTES_SHA = "ac846ca36b3c14dcb91a31c4dd9a16c8fd39be00c15ee3d7ea4148267e37b1a0"
+          PACKAGE = {
+              "BUILD.json": "2a7310295d6d8d9927da3357d997046d86d655b1ecfb9e7601efc43bd3b542ff",
+              "SHA256SUMS": "5728e2114c221bd2cc0a36b9888a3d643a6259249ad2ebb3f05bd4d57211917c",
+              "THIRD_PARTY_NOTICES.txt": "716e1fbfa49eb65f3f38fd91302d531258adc0e582777fe2aed8b3c4d635c8e7",
+              "catdori-darwin-amd64": "a1bac194a48f31c5307f9d5e90acc34fae01d36231f401ea73e0f8c029214049",
+              "catdori-darwin-arm64": "566fc626c9989ae9a4952b73417069461316d81cd8f539feb9db448dd261e057",
+              "catdori-linux-amd64": "3975cb5cc7ef8354eb17c872be8b23ae8bc04d37b5ac5d76850f71552506d897",
+              "catdori-linux-arm64": "60bd666b5af52b822433a150bf6b2c4275cbf697d88956a43cba04a442d12eb2",
+              "catdori-windows-amd64.exe": "5319d29605b424633a5cf89d91a4231473630d43a96f4f1222e1f81ec7d81e2d",
+              "catdori-windows-arm64.exe": "7ab0cfbcad2449b1399691a292cd064ba1fd9db4b43aa0812977fb68dcf9cf82",
+              "install.sh": "ce1f7efe6ce3d129ca6b220003a74e11cca99cadad5f309b64ab1bbf91aab25e"
+          }
+          REPORTS = {
+              "CatDori-v1.0.0-summary.ko.toon": "cb493f38d1a86bf1c3501fefffff60018c4f17b4329249c2a3e431d63dd6928e",
+              "CatDori-v1.0.0-verification.json": "e60771fd0ae8058869b28e501dcb71805a96461c37ddb335f079a907075137f5",
+              "CatDori-v1.0.0-verification.ko.md": "5cbc6e62c37fee89e411d21267c84f53dafdc507f75f67cdaaf8370ea82f182c",
+              "REPORTS.sha256": "d02a9a52f1cadec7e50ccb13d6a55ec291c790cf0b5e21357432729c2c1280a3",
+              "Review-backend.ko.md": "6a363e569da3928f427674a669cc19bd755afc92042a09734668719050a323e9",
+              "Review-operations.ko.md": "15d19405274ff22f812a55866bc6368eb70f53fa13646d4c1c701a5fa6f54cd2"
+          }
+          EXPECTED = {**PACKAGE, **REPORTS}
+
+          def require(value, reason):
+              if not value:
+                  raise RuntimeError(reason)
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def api(path, binary=False):
+              data = subprocess.check_output(["gh", "api", "repos/" + REPO + "/" + path])
+              return data if binary else json.loads(data)
+
+          def check_draft():
+              require(api("git/ref/heads/main")["object"]["sha"] == MAIN, "main changed")
+              tag = api("git/ref/tags/" + TAG)["object"]
+              require(tag["type"] == "tag" and tag["sha"] == TAG_OBJECT, "tag changed")
+              target = api("git/tags/" + TAG_OBJECT)["object"]
+              require(target["type"] == "commit" and target["sha"] == MAIN, "tag target changed")
+              entry = api(f"releases/{DRAFT}")
+              require(entry["id"] == DRAFT and entry["tag_name"] == TAG, "wrong destination")
+              require(entry["name"] == "CatDori v1.0.0" and entry["target_commitish"] == MAIN, "wrong release")
+              require(entry["draft"] and not entry["prerelease"], "release is not a draft")
+              require(digest(entry["body"].replace("\r\n", "\n").strip().encode()) == NOTES_SHA, "release notes changed")
+              files = {row["name"]: row for row in entry["assets"]}
+              require(len(files) == len(entry["assets"]) and files.keys() <= EXPECTED.keys(), "unexpected assets")
+              for name, item in files.items():
+                  require(item["state"] == "uploaded", "incomplete upload " + name)
+                  require(item["digest"] == "sha256:" + EXPECTED[name], "asset mismatch " + name)
+              return files
+
+          def collect():
+              revision = os.environ["GITHUB_SHA"]
+              require(os.environ["GITHUB_REPOSITORY"] == REPO, "unexpected repository")
+              require(os.environ["GITHUB_REF"] == "refs/heads/" + BRANCH, "unexpected ref")
+              require(api("git/ref/heads/" + BRANCH)["object"]["sha"] == revision, "delivery ref changed")
+              commit = api("commits/" + revision)
+              require([p["sha"] for p in commit["parents"]] == [MAIN], "unexpected base")
+              allowed = {"release-evidence/" + name for name in REPORTS} | {".github/workflows/attach-v1.yml"}
+              require({f["filename"] for f in commit["files"]} == allowed, "unexpected changed files")
+              require(all(f["status"] == "added" for f in commit["files"]), "modified source")
+              check_draft()
+              run = api(f"actions/runs/{RUN}")
+              require(run["path"] == ".github/workflows/release.yml" and run["head_sha"] == MAIN, "wrong build")
+              require(run["status"] == "completed" and run["conclusion"] == "success" and run["run_attempt"] == 1, "unverified build")
+              source = api(f"actions/artifacts/{ARTIFACT}")
+              require(not source["expired"] and source["workflow_run"]["id"] == RUN, "wrong artifact")
+              require(source["workflow_run"]["head_sha"] == MAIN and source["name"] == "catdori-" + MAIN, "wrong artifact revision")
+              require(source["digest"] == "sha256:" + ARCHIVE_SHA, "artifact digest changed")
+              archive = api(f"actions/artifacts/{ARTIFACT}/zip", binary=True)
+              require(digest(archive) == ARCHIVE_SHA, "archive mismatch")
+              with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                  entries = [n.filename for n in bundle.infolist() if not n.is_dir()]
+                  require(sorted(entries) == sorted(PACKAGE), "unexpected archive entries")
+                  data = {name: bundle.read(name) for name in PACKAGE}
+              for name in REPORTS:
+                  doc = api("contents/release-evidence/" + name + "?ref=" + revision)
+                  require(doc["encoding"] == "base64" and doc["type"] == "file", "invalid report")
+                  data[name] = base64.b64decode(doc["content"])
+              require(len(data) == 16 and {name: digest(b) for name, b in data.items()} == EXPECTED, "file mismatch")
+              print(f"Verified 16 files for {MAIN} from workflow run {RUN} and the review reports.")
+              return data
+
+          def attach():
+              data = collect()
+              with tempfile.TemporaryDirectory() as directory:
+                  present = check_draft()
+                  uploads = []
+                  for name in sorted(EXPECTED.keys() - present.keys()):
+                      path = Path(directory) / name
+                      path.write_bytes(data[name])
+                      uploads.append(str(path))
+                  if uploads:
+                      subprocess.run(["gh", "release", "upload", TAG, "--repo", REPO, *uploads], check=True)
+              require(len(check_draft()) == 16, "incomplete draft")
+              print("Verified all 16 draft assets. Publication remains a separate step.")
+
+          if __name__ == "__main__":
+              attach()
+          PY
