@@ -1,0 +1,99 @@
+product: CatDori
+version: 1.1.0
+language: ko
+repository: "https://github.com/happyaspic-byte/CatDori"
+release: "https://github.com/happyaspic-byte/CatDori/releases/tag/v1.1.0"
+changes[3]: 자동 모델 배정과 재시도에 프로젝트별 허용 목록을 적용합니다. 워커에서 사용할 수 있는 허용 모델이 없으면 작업을 보류합니다.,Persistent 모드는 목표를 달성하고 검증할 때까지 시도하도록 지시합니다. 모델과 연결 방식이 지원하면 OMP의 Persistent도 요청합니다.,관리자가 도구 실행 자동 승인을 따로 켜면 수정 가능한 작업에서 일반 파일 변경과 셸 명령을 허용합니다. 기존 프로젝트의 승인 권한은 유지됩니다.
+integration:
+  tag: v1.1.0
+  base: 53539947bb0c264cbf1b799e22cff537e02af0b5
+  head: b717c9cbd03d8f2770c2a0a8d34a720ce846a8e7
+  merge: 0ce78a8b62375f1c18df06db847d204e829d3455
+  tree: b707fe8a4dd7a97c5a2c8bb16a32968cd03e3e1e
+  pr: "https://github.com/happyaspic-byte/CatDori/pull/5"
+  feature_pr: "https://github.com/happyaspic-byte/CatDori/pull/4"
+  pr_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/50059680042"
+  main_ci: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189"
+milestones[7]{sha,subject}:
+  fc03954a1d0f2d52bea020902cb164db1025a683,"Scope automatic selection, retries and OMP sessions to project models"
+  39cc383dfd93071167d8059fa3e163417faafbcc,Add Persistent thinking and separate project tool auto-approval
+  9e9161de626a2ff9d55502b744de7b5230dd06c2,Preserve session choices and restrict OMP auxiliary model selection
+  b8543942ed1827793ade4076bf5767665ab986d8,Keep OMP profile advisors and delegated tasks inside the selected model policy
+  53539947bb0c264cbf1b799e22cff537e02af0b5,Add project model selection and Persistent mode (#4)
+  b717c9cbd03d8f2770c2a0a8d34a720ce846a8e7,Prepare CatDori 1.1.0 and document project settings and upgrades
+  0ce78a8b62375f1c18df06db847d204e829d3455,Release CatDori 1.1.0 with project model selection and Persistent mode (#5)
+independent_reviews[2]{name,sha256}:
+  Review-backend.ko.md,63f87710fabc41def63965aa60c2b79b89557aa5bcbf1fda3b0bf7da36e4975a
+  Review-operations.ko.md,53fb794114e7596deac62615246f1198c18f44ba5d543d703f6794b46fbb40cd
+environment:
+  arch: x86_64
+  kernel: 6.18.64
+  os: Debian GNU/Linux 13 (trixie)
+  cpu_quota: 400000 100000
+  memory_bytes: 34359738368
+  node: v24.22.3
+  go: go version go1.27.5 linux/amd64
+  omp: omp/19.7.0
+  superkit: 0.7.6
+  bun: 1.4.5
+  browser: Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+native_platforms[6]:
+  - name: release / package
+    labels[1]: ubuntu-24.04
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154368320463"
+    result: success
+  - name: release / Native smoke (windows-arm64)
+    labels[1]: windows-11-arm
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154380790768"
+    result: success
+  - name: release / Native smoke (darwin-arm64)
+    labels[1]: macos-15
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154380790828"
+    result: success
+  - name: release / Native smoke (darwin-amd64)
+    labels[1]: macos-15-intel
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154380790833"
+    result: success
+  - name: release / Native smoke (linux-arm64)
+    labels[1]: ubuntu-24.04-arm
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154380790834"
+    result: success
+  - name: release / Native smoke (windows-amd64)
+    labels[1]: windows-2025
+    url: "https://github.com/happyaspic-byte/CatDori/actions/runs/50071075189/job/154380790863"
+    result: success
+release_checks[2]{sha,regular,opt_in,web_unit,browser,standalone,npm,soak}:
+  b717c9cbd03d8f2770c2a0a8d34a720ce846a8e7,234,64,16,25,131,131,30
+  0ce78a8b62375f1c18df06db847d204e829d3455,234,64,16,25,131,131,30
+measurements[2:]{duration,completions,model_calls,snapshots,p50,p95,max,hub_peak_rss_kib,hub_peak_fds}:
+  candidate: 1h0m0s,30,30,3514,2.107172ms,33.222418ms,265.411356ms,27616,20
+  main: 1h0m0s,30,30,3522,1.876545ms,19.505989ms,281.961206ms,27244,20
+distribution[10]{name,sha256}:
+  BUILD.json,e2a485424fe50c376eb386493fcf35fb019578041eba8955a2a62a2d900b8cad
+  SHA256SUMS,bdb6c645af62998bd90a91f25d9cf94a7d690deea67cab9b059cd029d3512676
+  THIRD_PARTY_NOTICES.txt,716e1fbfa49eb65f3f38fd91302d531258adc0e582777fe2aed8b3c4d635c8e7
+  catdori-darwin-amd64,5ed3f439a98817b43c06ef013057f00e1f54060b5583ca7260ce508241946143
+  catdori-darwin-arm64,a671212ef9bb04cbc43799c9846caa0db004ae7e44867eb75174534110a9351f
+  catdori-linux-amd64,93c98f7951ade9e1455bda599c788d0664b4a2fcbed6b255e445b458a289d816
+  catdori-linux-arm64,9d0b2284821b45fbf95492dab2d65ec24b39bbfb82a25a89679895ca9e965c67
+  catdori-windows-amd64.exe,2caf2e17c0ed26524c8e2b2c1dab5dc7a90d2b57dfa8d754f61103ad15b7ff48
+  catdori-windows-arm64.exe,ff09869dca7badae347c05ff1a32235df8da6d8f6e410ba98b567418d01c21a3
+  install.sh,ce1f7efe6ce3d129ca6b220003a74e11cca99cadad5f309b64ab1bbf91aab25e
+limits[7]: "실제 OMP 19.7.0과 Superkit 0.7.6을 사용했습니다. 응답과 요금은 로컬 모의 모델에서 제공했습니다. 고객의 유료 모델, 계정, 외부 게이트웨이의 지원 여부는 확인하지 않았습니다.",Astra 6.3의 네이티브 Persistent 선택은 OMP의 Codex 모델 목록과 상태에서 확인했습니다. 유료 Astra 추론은 수행하지 않았습니다. 지원하지 않는 경로에서는 목표와 검증 지시만 적용됩니다.,"허용 모델을 지정하면 OMP의 컨텍스트 압축, 자동 컨텍스트 확장과 선택적 조언 기능을 끕니다. 공급자 내부의 모델 변경과 독립 외부 서비스는 별도 설정이 필요합니다.","도구 실행 자동 승인은 일정과 메신저 요청에도 적용됩니다. 운영자와 프로젝트를 신뢰할 때만 켜세요. 명시적인 도구 규칙과 읽기 전용 세션, 사용자 질문, 시간 및 비용 한도와 병합 검사는 유지됩니다.","메신저와 CatDori 제품의 GitHub 연동은 모의 API를 사용했습니다. CatDori 개발 저장소의 PR, CI와 릴리스 작업에는 실제 GitHub를 사용했습니다.",전체 통합 시험은 Linux amd64에서 실행했습니다. SSH 시험은 일시적인 루프백 서버를 사용했습니다. 다른 다섯 환경은 플랫폼별 실행 시험을 거쳤습니다. 실제 사용자의 서버와 systemd 사용자 세션은 변경하지 않았습니다.,v1.0.0으로 롤백하면 새 프로젝트 정책을 집행할 수 없습니다. 자동화를 재개하기 전에 설정을 확인하세요.
+open_release_blockers: []
+install[3]: 설치 계정으로 진행 중인 작업을 마치고 데이터를 백업합니다. 허브와 워커를 함께 업데이트하세요.,"실행 중이면 catdori update --restart, 중지 상태이면 catdori update 후 catdori start를 실행합니다.",처음 설치할 때는 신뢰할 수 있는 릴리스의 install.sh와 SHA256SUMS를 검증하고 일반 사용자로 bash ./install.sh --version v1.1.0을 실행합니다.
+run[5]: catdori setup,catdori start,catdori version,catdori health,catdori dashboard
+next_steps[2]: 공급자별 Persistent 지원 범위와 목록 제한을 더 많은 실제 배포 환경에서 확인합니다.,다른 운영체제에서 OMP 및 SSH 통합 시험 범위를 넓힙니다.
+verification: "https://github.com/happyaspic-byte/CatDori/releases/download/v1.1.0/CatDori-v1.1.0-verification.json"
+architecture:
+  entry: "Go 단일 실행 파일 안에 CLI, 허브, 로컬 워커와 한국어·영어 React 대시보드 포함"
+  flow: CLI·REST·메신저 → 인증과 권한 확인 → SQLite WAL 작업·세션 → 스케줄러 → 로컬 또는 SSH 워커 → OMP RPC v2
+  feedback: 워커 이벤트와 최종 결과를 실행 ID로 대조한다. 허브가 사용량·검증·알림을 저장하고 WebSocket으로 화면 갱신을 알린다.
+  storage: "허브 DB, 워커별 실행 원장, OMP 원본 세션과 Git 저장소를 분리한다. 복원 후 자동 실행은 운영자 검토를 거친다."
+  runtime: OMP 19.7.0과 선택형 Superkit 0.7.6. 모델 호출과 사용자 프로필은 OMP가 관리한다.
+features[12]: "프로젝트별 작업·대화, 단계별 병렬 조사, 단일 작성자와 독립 검수, 우선순위·의존성·예약 실행","역할 10개와 작업 유형 10개, 모델 목록 및 사고 수준, 실행 중 모델 변경, 장애 대체와 세션 복원","작업 감시, 재촉·에스컬레이션, 제한적 재시도와 중단·재개·취소, 체크포인트 및 인계","로컬·SSH 워커의 CPU·메모리·디스크·도구 감시, 동적 동시성, 단절 시 원래 실행 결과 대조","Discord·Telegram·Slack의 대화와 스레드, 질문과 승인, 진행 알림 및 결과 파일","Git 워크트리와 커밋, 이슈와 PR, 동일 SHA 테스트와 독립 검수, 선택형 자동 병합, 병합 후 회귀와 되돌리기","작업·세션·모델·프로젝트·워커별 사용량, 일·월 예산과 미확인 비용 표시, 실행별 재시도 비용","실시간 대시보드 15개 메뉴, 모바일 대응과 테마, 검색과 필터, 역할별 제어, CLI JSON 출력","설치·초기 설정과 진단, systemd 사용자 서비스와 선택형 주간 타이머, 백업·복원 검토, 업데이트·롤백·제거",자동 모델 배정과 재시도에 프로젝트별 허용 목록을 적용합니다. 워커에서 사용할 수 있는 허용 모델이 없으면 작업을 보류합니다.,Persistent 모드는 목표를 달성하고 검증할 때까지 시도하도록 지시합니다. 모델과 연결 방식이 지원하면 OMP의 Persistent도 요청합니다.,관리자가 도구 실행 자동 승인을 따로 켜면 수정 가능한 작업에서 일반 파일 변경과 셸 명령을 허용합니다. 기존 프로젝트의 승인 권한은 유지됩니다.
+comparisons[4]{project,sha,change}:
+  Cataly,4ba005846c932248fd179c115f89df3ebe196628,실행 소유자와 알림 경로를 영속화하고 재연결·설정 변경 후 중복과 오발송을 방지한다.
+  Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
+  oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
+  omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
