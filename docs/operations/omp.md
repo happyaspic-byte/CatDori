@@ -303,6 +303,11 @@ catdori usage
   tool action can still have changed files. Check the session, review
   `git status` and the changes in the worker's working tree, and compare
   provider usage before deciding whether to run `catdori task retry ID`.
+- If an earlier worker stopped at `unsupported OMP RPC frame "auto_retry_start"`,
+  check the session and its worktree for previous tool effects before retrying
+  the failed task. OMP 19.7.0 may report fractional milliseconds during
+  backoff. CatDori rounds the delay up for display. Check the provider log
+  for the original error that prompted the retry.
 - Hub retries count worker attempts. OMP can also retry a turn and its
   provider transport can retry individual requests. In local tests of OMP
   19.7.0's OpenAI-compatible chat transport, a persistent HTTP 429 or 503
@@ -548,6 +553,11 @@ OpenAI 호환 게이트웨이는 위 YAML 예시의 `my-gateway` 항목을 워�
   프로젝트 테스트 전에 멈춘다. 앞서 도구가 파일을 변경했을 수 있으므로
   세션과 워커 작업 경로의 `git status` 및 변경 내용을 점검하고 공급자
   사용량을 대조한 뒤 `catdori task retry ID` 실행 여부를 결정한다.
+- 이전 워커에서 `unsupported OMP RPC frame "auto_retry_start"` 오류가 발생했다면
+  실패한 작업을 재시도하기 전에 세션과 작업 트리에서 이미 수행한 변경을 확인한다.
+  OMP 19.7.0은 재시도 대기 시간을 밀리초 단위 소수로 보낼 수 있다.
+  CatDori는 표시할 때만 이 값을 올림한다. 재시도를 유발한 최초 오류는
+  공급자 요청 기록에서 확인한다.
 - 허브는 워커 실행 단위로 재시도 횟수를 센다. OMP는 턴을, 공급자 전송
   계층은 개별 요청을 추가로 재시도할 수 있다. OMP 19.7.0의 OpenAI 호환
   채팅 전송을 로컬에서 시험했을 때 `retry.enabled`를 `false`로 설정해도

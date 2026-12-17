@@ -314,6 +314,11 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
 - VERIFIED · [Main CI](https://github.com/happyaspic-byte/CatDori/actions/runs/50042049508)
   passed at `5353994`. Local checks included 25 browser cases and an isolated
   upgrade from 1.0.0, restart and binary rollback.
-- REVIEW · [1.1.0](docs/releases/v1.1.0.md) is the next package candidate.
-  Match the annotated tag and release verification files to the integrated
-  commit before using a distribution.
+- DONE · [1.1.0](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.1.0)
+  shipped at `0ce78a8` after [PR #5](https://github.com/happyaspic-byte/CatDori/pull/5).
+  Both update paths from 1.0.0 passed on Linux amd64.
+- VERIFIED · With OMP 19.7.0 a local provider returning six HTTP 500 responses
+  reproduced an unsupported `auto_retry_start` frame. The pinned SDK expected
+  integer milliseconds. The adapter accepted the fractional delay after the
+  fix and the next request succeeded in the same turn. The original provider
+  error in an operator's deployment cannot be inferred from the frame type.

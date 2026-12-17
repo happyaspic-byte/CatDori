@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a worker failure when OMP 19.7.0 announces a retry with a fractional
+  delay. CatDori now rounds the displayed wait up to a whole millisecond.
+  OMP still schedules the retry and reports its outcome.
+
 ## 1.1.0
 
 - Added project model lists for automatic assignment, retry selection and
