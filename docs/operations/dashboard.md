@@ -11,6 +11,21 @@
 5. **작업 생성**에서 직접 검토한 지시를 입력하고 **대기열에 추가**를 누릅니다. 우선순위는 0~100이며 큰 수가 우선입니다. 선행 작업은 같은 프로젝트에서 선택합니다. 모델, 추론 수준, 워크플로를 비워 두면 자동 정책을 사용합니다. 워크트리 쓰기 작업에는 별도 검토 단계가 추가될 수 있습니다.
 6. **작업**이나 **칸반**에서 작업을 엽니다. 상태에 따라 일시 정지, 재개, 취소, 재시도가 제공됩니다. 대기열, 보류, 일시 정지 상태에서 우선순위를 바꿀 수 있습니다. 실행을 시작한 뒤에는 기존 지시와 의존성을 유지합니다. 원격 작업의 중단 결과가 아직 확인되지 않았다면 재개가 보류될 수 있습니다.
 
+### 프로젝트별 모델 선택
+
+**프로젝트 → 프로젝트 열기 → 수정**에서 **선택한 모델만 사용**을 켭니다. 공급자, 이름 또는 ID로 검색해 모델을 하나 이상 체크한 뒤 **변경 저장**을 누릅니다. 새 프로젝트도 같은 방법으로 설정합니다. 기존 프로젝트의 실행 정책은 미완료 작업이 없고 해당 프로젝트의 일정이 꺼져 있을 때 변경할 수 있습니다. 정책을 변경했다면 새 작업을 만드세요.
+
+작업의 **모델 → 자동 선택**은 이 프로젝트에서 허용한 모델만 사용합니다. 실제 배정은 **에이전트**나 **실행 이력**에서 확인합니다. 워커에서 감지되지 않는 모델도 목록에 남습니다. 사용할 수 있는 모델이 없으면 작업을 보류하고 워커가 준비될 때 자동으로 다시 배정합니다. 제한을 해제하려면 **선택한 모델만 사용**을 끄고 저장하세요. [자동 배정 순서](routing.md)
+
+### Persistent 모드와 도구 실행 자동 승인
+
+관리자는 **프로젝트 → 프로젝트 열기 → 수정**에서 다음 두 옵션을 각각 저장할 수 있습니다. 기본값은 둘 다 꺼짐입니다. 미완료 작업을 먼저 마치고 해당 프로젝트의 일정을 끄세요. 허브와 워커를 함께 업데이트하세요.
+
+- **Persistent 모드**는 새 작업의 기본 추론 수준을 `persistent`로 지정합니다. 에이전트에게 맡은 범위에서 다른 방법도 시도하고 검증 결과나 구체적인 장애 요인을 보고하도록 지시합니다. **작업 생성 → 추론 수준**에서 다른 값을 고르면 해당 작업에만 우선합니다. 지원하는 OMP 모델은 자체 Persistent 기능을 사용합니다. 같은 모델 이름이라도 공급자나 게이트웨이에 따라 지원 여부가 다릅니다. 지원하지 않으면 OMP가 정한 수준으로 지시를 수행하며 세션에 안내가 남습니다. 무한 재실행이나 완료 보장은 없습니다.
+- **도구 실행 자동 승인**은 이 프로젝트의 수정 가능한 작업에 한해 허브 기본 승인 정책보다 우선합니다. 워커에서 OMP의 `--approval-mode yolo`를 사용하므로 일반 파일 작업과 셸 명령이 별도 확인 없이 실행됩니다. 운영자와 메신저, 일정에서 시작한 작업도 포함됩니다. 워커 계정이 접근할 수 있는 파일과 서비스에 영향을 줄 수 있으므로 신뢰하는 프로젝트와 사용자에게만 허용하세요. 도구별 명시적 거부나 확인 규칙, 실제 사용자 질문, 읽기 전용 세션, 테스트와 독립 리뷰, CI와 병합 정책은 유지됩니다.
+
+두 옵션을 켜고 **변경 저장**을 누르면 재시작 후에도 적용됩니다. 시간과 비용 한도, 취소 및 재시도 제한도 유지됩니다. 변경 후에는 새 작업을 만드세요. 로그의 `project.auto_approve`와 `tools.auto_approve`에서 정책 변경과 적용 세션을 확인할 수 있습니다.
+
 ### 실행 이력과 지시 수정
 
 **작업** 상세에서 **실행 이력**을 엽니다. 대기 중이거나 실행 중인 시도가 위에 표시되고 이전 시도는 최근 순으로 정렬됩니다. 항목을 펼치면 워커, 역할, 모델, 단계, 최근 하트비트와 진행 시각, 오류, 커밋 SHA를 볼 수 있습니다. 하트비트는 워커가 신호를 보낸 시각이고 최근 진행은 작업 진척이 보고된 시각입니다. 재시도에는 같은 에이전트의 직전 시도에서 보고한 오류가 표시됩니다. 미보고 값은 빈칸이나 대시로 표시됩니다. **결과 미확인** 상태라면 재시도 전에 워커에서 기존 변경이 적용됐는지 확인하세요.
@@ -47,6 +62,25 @@
 4. **Add project** registers an existing directory. An absolute path targets the local hub. To run the same project remotely, explicitly map a relative directory under **Remote worker paths** for each worker. A relative project path is SSH-only. Enable Git worktree isolation for a repository with committed history. Writer tasks commit changes on separate branches. Disabling isolation permits direct changes to the project directory. Enter a trusted test executable and each argument separately. For `go test ./...` enter `go`, `test` and `./...`. Keep auto-merge disabled until you verify permissions and CI requirements.
 5. Select **New task**, enter trusted instructions and **Enqueue task**. Higher numbers have priority on the 0–100 scale. Dependencies must belong to the same project. Leave model, thinking and workflow unset to use automatic routing. A worktree write can add an independent review step.
 6. Open the task in **Tasks** or **Kanban**. Pause, resume, cancel and retry depend on the current state. Queued, blocked and paused tasks support priority changes. Started tasks keep their instructions and dependencies. A pending worker receipt can delay resumption.
+
+### Project model selection
+
+Under **Projects → Open project → Edit**, turn on **Use only selected models**. Search by provider, name or ID, check one or more models, then **Save changes**. The same control is available in **Add project**. To change an existing policy, finish outstanding work and disable that project's schedules. Create a fresh task after changing policy.
+
+Leave the task model on automatic selection to use only the project list. Inspect **Agents** or **Execution history** for the actual model. Missing models stay selected across catalog refreshes. If no model is available, the task waits and is reconsidered automatically when a worker is ready. To remove the restriction, turn off **Use only selected models** and save. [Selection order](routing.md)
+
+### Persistent mode and tool auto-approval
+
+Admins can set two independent options under **Projects → open a project → Edit**. Both default to off. Finish open tasks and disable schedules in the project before changing its policy. Upgrade the hub and workers together.
+
+- **Persistent mode** defaults new tasks to `persistent` thinking. Agents are instructed to pursue the assigned goal, try alternatives in scope and report verified results or a concrete blocker. **New task → Thinking level** overrides this default for one task. Native Persistent support depends on the OMP model and transport. A gateway with the same model name may lack it. In that case the instructions still apply at the level OMP resolves, with a notice in the session. There is no unbounded restart loop or completion guarantee.
+- **Auto-approve tools** overrides the hub approval default for writable work on this project. OMP runs with `--approval-mode yolo` for the turn, allowing ordinary file operations and shell commands without a prompt. This includes work from operators, messengers and schedules. Use only with trusted users and repositories as commands can access resources available to the worker account. Explicit per-tool denials and prompts, questions for the user, read-only sessions, tests, independent review, CI and merge policy still apply.
+
+Choose both and **Save changes** to use them together. Settings survive restarts. Time, cost, cancellation and retry limits apply. Start new tasks after policy changes. Check `project.auto_approve` and `tools.auto_approve` in Logs for policy changes and affected sessions.
+
+```sh
+catdori project add demo /srv/projects/demo --persistent --auto-approve
+```
 
 ### Execution history and masked edits
 

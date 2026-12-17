@@ -209,6 +209,18 @@ func (q *transaction) project(o operation, home string) (any, error) {
 	p.ID = key
 	p.CreatedAt = created
 	p.Name = strings.TrimSpace(p.Name)
+	seen := make(map[string]bool)
+	models := p.AllowedModels[:0]
+	for _, model := range p.AllowedModels {
+		if !omp.ExactModelID(model) {
+			return nil, invalid("allowed_models requires exact provider/model IDs")
+		}
+		if !seen[model] {
+			models = append(models, model)
+			seen[model] = true
+		}
+	}
+	p.AllowedModels = models
 	if p.Name == "" || len(p.Name) > 128 || p.Path == "" || strings.ContainsRune(p.Path, 0) || filepath.Dir(p.Path) == p.Path {
 		return nil, invalid("provide a project name and a dedicated project directory")
 	}
@@ -265,7 +277,18 @@ func (q *transaction) project(o operation, home string) (any, error) {
 			return nil, conflict("project name or path already registered")
 		}
 	}
-	if prev, ok := get[Project](q, "project", p.ID); ok && policyHash(prev) != policyHash(p) {
+	prev, exists := get[Project](q, "project", p.ID)
+	if p.AutoApprove != prev.AutoApprove {
+		action := "disabled"
+		if p.AutoApprove {
+			action = "enabled"
+		}
+		q.log("info", "project.auto_approve", "", o.user.Name+" · "+p.ID+" · "+action)
+	}
+	if exists && policyHash(prev) != policyHash(p) {
+		if !slices.Equal(prev.AllowedModels, p.AllowedModels) {
+			q.remove("model_cursor", p.ID)
+		}
 		// After a path or execution policy change, the next main-channel
 		// message must open a fresh session under the new policy. Existing
 		// conversations keep their history and cannot be resumed across scopes.
@@ -430,9 +453,12 @@ func (q *transaction) session(o operation) (any, error) {
 	}
 	switch {
 	case o.method == "PATCH" && o.action == "":
-		in := struct{ Model, Thinking string }{s.Model, s.Thinking}
+		var in struct{ Model, Thinking *string }
 		if err := o.decode(&in); err != nil {
 			return nil, err
+		}
+		if in.Model == nil && in.Thinking == nil {
+			return nil, invalid("supply a model or thinking level")
 		}
 		if err := q.changeModel(o.key, in.Model, in.Thinking); err != nil {
 			return nil, err
@@ -446,6 +472,9 @@ func (q *transaction) session(o operation) (any, error) {
 			return nil, err
 		}
 	case o.method == "POST" && s.Status == Running && slices.Contains([]string{"compact", "state"}, o.action):
+		if o.action == "compact" && len(must[Project](q, "project", s.ProjectID).AllowedModels) > 0 {
+			return nil, conflict("OMP compaction cannot guarantee the project model list")
+		}
 		for _, a := range children[planStep](q, "agent", s.TaskID) {
 			if a.SessionID == s.ID && a.AttemptID != "" {
 				q.control(a.AttemptID, omp.Control{Kind: o.action})

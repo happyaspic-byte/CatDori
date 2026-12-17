@@ -55,6 +55,7 @@ type Job struct {
 	Workflow     string      `json:"workflow,omitempty"`
 	Superkit     bool        `json:"superkit,omitempty"`
 	ApprovalMode string      `json:"approval_mode,omitempty"`
+	AutoApprove  bool        `json:"auto_approve,omitempty"`
 	MaxAgents    int         `json:"max_agents,omitempty"`
 	MaxCost      float64     `json:"max_cost,omitempty"`    // absolute OMP limit on previously issued jobs
 	TurnBudget   float64     `json:"turn_budget,omitempty"` // USD reserved for this attempt
@@ -71,7 +72,8 @@ type Job struct {
 	SHA          string      `json:"sha,omitempty"`      // exact commit for non-run modes
 
 	// RequireHistory prevents a retry or follow-up from losing the prior conversation.
-	RequireHistory bool `json:"require_history,omitempty"`
+	RequireHistory bool     `json:"require_history,omitempty"`
+	AllowedModels  []string `json:"allowed_models,omitempty"`
 }
 
 const (

@@ -107,7 +107,7 @@ idempotency guarantee. Read the resulting state before retrying.
 
 | Method and path | Body or effect |
 | --- | --- |
-| `POST projects`, `PATCH projects/{id}` | `name`, `path`, optional worker ID to relative path map `paths`, `worktree`, argv array `test`, `repo`, `base`, `auto_pr`, `auto_merge`, `required_checks`. Policy changes require idle projects and disabled schedules |
+| `POST projects`, `PATCH projects/{id}` | `name`, `path`, optional worker ID to relative path map `paths`, `worktree`, argv array `test`, `repo`, `base`, `auto_pr`, `auto_merge`, `required_checks`, ordered `allowed_models` array of exact provider/model IDs. Policy changes require idle projects and disabled schedules |
 | `POST projects/{id}/issues` | `title`, `body`. Creates a real issue on the configured repository |
 | `POST projects/{id}/lessons` | `id` of unresolved lesson, `note` of up to 4096 bytes |
 | `POST workers` | `name`, SSH `host`, dedicated absolute `root`, optional `slots` (1–32), `weight` (1–100), `projects` ID array |
@@ -123,6 +123,32 @@ idempotency guarantee. Read the resulting state before retrying.
 | `POST schedules`, `PATCH schedules/{id}`, `DELETE schedules/{id}` | `project_id`, `name`, `prompt`, five-field UTC `cron`, optional `enabled` (false by default). Missed ticks coalesce into one run |
 | `PATCH settings` | USD `daily_budget` and `monthly_budget` (zero disables), `max_agents` (1–32), `timeout_sec` (30–604800), `approval_mode` (`write` or `always-ask`), `superkit`, `roles` |
 | `POST shutdown` | Graceful hub shutdown with an admin bearer token. Prefer `catdori stop` for managed services |
+
+Example project PATCH body for two models returned by `GET models`
+
+```json
+{"allowed_models":["provider-a/model-1","gateway/provider-b/model-2"]}
+```
+
+Omitting the field on PATCH preserves the current policy. Send `[]` to
+remove the restriction. Unrestricted projects omit this field on reads.
+Within a restricted project, an omitted or empty task `model` uses
+[project model selection](../operations/routing.md). Task and session
+overrides must use an exact member of the list. An unavailable member
+stays configured even while its worker is offline. Explicit session model
+updates pin the selected ID. Omit `model` to change only the requested
+thinking level. Omit `thinking` to preserve the requested level when
+switching models. Compaction requests conflict with project model lists.
+Check the session or attempt for the effective ID. The task retains its requested selector.
+
+Project administrators can set `persistent` and `auto_approve` independently
+on project creation and update. Both booleans default to false and are
+omitted on reads when disabled. Send false to clear a flag. The first
+defaults empty task thinking to `persistent`. Tasks, roles and sessions
+can select `thinking: "persistent"` without changing permissions. The
+second overrides the hub's approval default for writable turns, including
+operator, scheduled and messenger work. See the [operator guide](../operations/dashboard.md)
+for the trust boundary, OMP support and effective session level.
 
 PATCH only fields you intend to change. A supplied `roles` object replaces
 the map and a supplied `paths` replaces remote overrides. Each role accepts

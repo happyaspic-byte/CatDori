@@ -82,6 +82,16 @@ func (q *transaction) create(in Input, source string) (Task, error) {
 	q.transition(&t, Queued, "")
 	return t, q.err
 }
+
+// Resolve the project default once, independently of tool authorization.
+// An explicit thinking choice (including auto) takes precedence.
+func (p Project) thinking(level string) string {
+	if level == "" && p.Persistent {
+		return "persistent"
+	}
+	return level
+}
+
 func (q *transaction) plan(t *Task) error {
 	p := must[Project](q, "project", t.ProjectID)
 	if q.err != nil {
@@ -93,7 +103,11 @@ func (q *transaction) plan(t *Task) error {
 	if t.Priority < 0 || t.Priority > 100 || t.AgentCount < 0 || t.AgentCount > 32 || t.MaxRetries < 0 || t.MaxRetries > 5 || t.EstimateUSD < 0 {
 		return invalid("priority 0–100, agents 0–32, retries 0–5 and nonnegative estimate required")
 	}
+	t.Thinking = p.thinking(t.Thinking)
 	if err := validateModel(t.Model, t.Thinking); err != nil {
+		return err
+	}
+	if err := p.checkModel(t.Model); err != nil {
 		return err
 	}
 	if err := q.dependencies(*t); err != nil {
@@ -111,7 +125,7 @@ func (q *transaction) plan(t *Task) error {
 	if !limited {
 		left = 0
 	}
-	request := routing.Input{Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: s.Roles,
+	request := routing.Input{Prompt: t.Prompt, Kind: t.Kind, Model: t.Model, Thinking: t.Thinking, Workflow: t.Workflow, Roles: p.planningRoles(s.Roles),
 		Superkit: s.Superkit, SuperkitUnavailable: true, RequireReview: p.Worktree, Agents: t.AgentCount,
 		DependencyCount: len(t.Dependencies), BudgetUSD: max(left, 0), EstimateUSD: t.EstimateUSD}
 	d := routing.Plan(request)
@@ -126,7 +140,7 @@ func (q *transaction) plan(t *Task) error {
 			writer, eligible := false, true
 			for _, step := range d.Steps {
 				writer = writer || !step.ReadOnly
-				if writer && !offersModel(n, step.Model) {
+				if writer && !p.offers(n, step.Model) {
 					eligible = false
 					break
 				}
@@ -340,17 +354,22 @@ func (q *transaction) editTask(t *Task, in Input) error {
 		if err := validateModel(in.Model, in.Thinking); err != nil {
 			return err
 		}
+		p := must[Project](q, "project", t.ProjectID)
+		in.Thinking = p.thinking(in.Thinking)
+		if err := p.checkModel(in.Model); err != nil {
+			return err
+		}
 		if t.Model != in.Model || t.Thinking != in.Thinking {
 			for _, a := range children[planStep](q, "agent", t.ID) {
 				if a.Status == Completed || a.SessionID == "" {
 					continue
 				}
-				model, thinking := a.Model, a.Thinking
+				var model, thinking *string
 				if t.Model != in.Model {
-					model = in.Model
+					model = &in.Model
 				}
 				if t.Thinking != in.Thinking {
-					thinking = in.Thinking
+					thinking = &in.Thinking
 				}
 				if err := q.changeModel(a.SessionID, model, thinking); err != nil {
 					return err
@@ -368,37 +387,59 @@ func validateModel(model, thinking string) error {
 		return invalid("invalid model identifier")
 	}
 	switch thinking {
-	case "", "auto", "max", "off", "minimal", "low", "medium", "high", "xhigh":
+	case "", "auto", "max", "off", "minimal", "low", "medium", "high", "xhigh", "persistent":
 		return nil
 	}
 	return invalid("unsupported thinking level")
 }
-func (q *transaction) changeModel(sid, model, thinking string) error {
-	if err := validateModel(model, thinking); err != nil {
-		return err
-	}
+
+// A missing field preserves the plan's request. The effective session level
+// may be lower than requested on a model without native Persistent support.
+func (q *transaction) changeModel(sid string, model, thinking *string) error {
 	s := must[Session](q, "session", sid)
-	if s.Model != model {
-		s.Limit, s.ResetsAt = "", 0
-	}
-	s.Model = model
-	s.Thinking = thinking
-	s.UpdatedAt = stamp(q.now)
-	q.put("session", sid, s.TaskID, s)
+	p := must[Project](q, "project", s.ProjectID)
 	for _, a := range children[planStep](q, "agent", s.TaskID) {
 		if a.SessionID != sid {
 			continue
 		}
-		a.Model = model
-		a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == model })
-		a.Thinking = thinking
+		if model != nil {
+			if err := p.checkModel(*model); err != nil {
+				return err
+			}
+			if len(p.AllowedModels) > 0 {
+				if !q.sessionOffers(p, a, *model) {
+					return invalid("choose a project model available on this session's worker")
+				}
+				// Explicitly pinning the current automatic pick also ends rotation.
+				a.Failover = nil
+			}
+			if s.Model != *model {
+				s.Limit, s.ResetsAt = "", 0
+				s.Thinking = a.Thinking
+			}
+			s.Model, a.Model = *model, *model
+			a.Failover = slices.DeleteFunc(a.Failover, func(candidate string) bool { return candidate == a.Model })
+		}
+		if thinking != nil {
+			a.Thinking = p.thinking(*thinking)
+			s.Thinking = a.Thinking
+		}
+		if err := validateModel(a.Model, a.Thinking); err != nil {
+			return err
+		}
+		q.put("session", sid, s.TaskID, s)
 		q.saveAgent(&a)
 		if a.AttemptID != "" {
-			q.control(a.AttemptID, omp.Control{Kind: "model", Model: model, Thinking: thinking})
+			ctrl := omp.Control{Kind: "model", Thinking: a.Thinking}
+			if model != nil || ctrl.Thinking == "" {
+				ctrl.Model = s.Model
+			}
+			q.control(a.AttemptID, ctrl)
 		}
+		q.log("info", "model.change", s.TaskID, s.Model+" "+a.Thinking)
+		return q.err
 	}
-	q.log("info", "model.change", s.TaskID, model+" "+thinking)
-	return q.err
+	return missing("agent")
 }
 
 // A standalone review request is conversational. A reviewer assigned

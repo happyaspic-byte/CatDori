@@ -100,6 +100,9 @@ func (t *turn) receive(frame rpc.RpcServerFrameVariant) error {
 		if f.Resolved != nil {
 			level = rpc.ThinkingLevel(*f.Resolved)
 		}
+		if level == "" {
+			level = "default"
+		}
 		return t.emit(Event{Kind: "notice", Text: "OMP thinking " + string(level)})
 	case rpc.ManualCompactionStartEvent, rpc.AutoCompactionStartEvent:
 		return t.emit(Event{Kind: "notice", Text: "OMP context compaction started"})

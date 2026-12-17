@@ -228,6 +228,15 @@ fieldset legend { margin-bottom: 8px; padding: 0; font-size: 13px; font-weight: 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; }
 .wide { grid-column: 1 / -1; }
 .choice-list { max-height: 225px; overflow: auto; display: flex; flex-direction: column; gap: 13px; padding: 7px 4px; }
+.project-policy, .project-models { padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.project-models .search-box { width: 100%; margin: 10px 0; }
+.project-models .choice-list { gap: 2px; max-height: 238px; padding: 0; overscroll-behavior: contain; }
+.project-models .choice-list label { padding: 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.project-models .choice-list label:hover { background: var(--hover); }
+.project-models .choice-list label:has(:checked) { background: var(--tint); }
+.selected-models { gap: 6px; }
+.selected-models .tag { background: var(--tint); color: var(--active); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.selected-models svg { flex-shrink: 0; }
 .advanced { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px; }
 .advanced summary { color: var(--sub); font-weight: 600; width: fit-content; }
 .advanced[open] > :not(summary) { margin-top: 14px; }

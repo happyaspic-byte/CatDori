@@ -9,6 +9,7 @@ import { useAction } from "../live.ts";
 import { useLocale } from "../locale.tsx";
 import { taskKinds, thinkingLevels } from "../types.ts";
 import type { Policy, Project, Task, Worker } from "../types.ts";
+import { ProjectModels } from "./ProjectModels.tsx";
 import { CheckField, Field, FormFooter, IconButton, Modal, Paged, SearchBox } from "./UI.tsx";
 
 type Editor = Exclude<Overlay, { kind: "search" | "navigation" }>;
@@ -56,22 +57,44 @@ export function ProjectPicker({ value, set, disabled }: { value: string; set: (i
   </Field>;
 }
 
-function ModelFields({ model, setModel, thinking, setThinking }: {
+function ModelFields({ model, setModel, thinking, setThinking, allowed, assignedWorker, live, persistent }: {
+  allowed?: string[]; assignedWorker?: string; live?: boolean; persistent?: boolean;
   model: string; setModel: (value: string) => void; thinking: string; setThinking: (value: string) => void;
 }) {
   const { t, term } = useLocale();
   const { all } = useDashboard();
-  const ids = [...new Set(all.models.map(m => m.id))].sort();
+  const restricted = !!allowed?.length;
+  const ids = new Set(all.models.filter(m => !restricted || !assignedWorker || m.worker_id === assignedWorker).map(m => m.id));
   const list = useId();
+  const continuous = thinking === "persistent" || (!thinking && persistent);
+  const native = all.models.some(m => m.id === model.trim() && (!assignedWorker || m.worker_id === assignedWorker) &&
+    m.thinking_levels?.includes("persistent"));
+  const invalid = restricted && model && !allowed.includes(model);
   return <>
-    <Field label={t("모델", "Model")} hint={t("등록된 공급자/모델 ID 또는 자동 선택", "Registered provider/model ID, or leave blank")}>
-      <input list={list} placeholder={term("auto")} value={model} onChange={e => setModel(e.target.value)} autoComplete="off" />
-      <datalist id={list}>{ids.map(id => <option key={id} value={id} />)}</datalist>
+    <Field label={t("모델", "Model")} hint={invalid ? t("이 프로젝트에서 허용한 모델을 선택하세요.", "Choose a permitted project model.") :
+      restricted ? t(`프로젝트 허용 모델 ${allowed.length}개`, `Allowed models for this project · ${allowed.length}`) :
+        t("등록된 공급자/모델 ID 또는 자동 선택", "Registered provider/model ID, or leave blank")}>
+      {restricted ? <select value={model} onChange={e => setModel(e.target.value)}>
+        {invalid && <option value={model} disabled>{t("모델 선택", "Choose a model")}</option>}
+        {!live && <option value="">{term("auto")}</option>}
+        {allowed.map(id => <option key={id} value={id} disabled={!!assignedWorker && !ids.has(id) && id !== model}>
+          {id}{!ids.has(id) && t(" · 현재 미감지", " · Not detected")}
+        </option>)}
+      </select> : <>
+        <input list={list} placeholder={term("auto")} value={model} onChange={e => setModel(e.target.value)} autoComplete="off" />
+        <datalist id={list}>{[...ids].sort().map(id => <option key={id} value={id} />)}</datalist>
+      </>}
     </Field>
-    <Field label={t("추론 수준", "Thinking level")}>
+    <Field label={t("추론 수준", "Thinking level")} hint={!continuous ? undefined :
+      live ? t("OMP가 지원하면 즉시 요청합니다. 검증 지시는 다음 실행부터 전달합니다.",
+        "Native support depends on the model. Verification instructions apply on the next run.") :
+      model && !native ? t("이 모델의 Persistent 지원을 확인할 수 없어 목표 달성과 검증을 작업 지시로 전달합니다.",
+        "Native Persistent support is unconfirmed. CatDori includes the goal and verification steps in the task.") :
+        t("목표 달성과 검증까지 계속 시도합니다. 도구 승인 정책은 그대로 유지됩니다.",
+          "Work through verification. Tool permissions stay the same.")}>
       <select value={thinking} onChange={e => setThinking(e.target.value)}>
-        <option value="">{term("auto")}</option>
-        {thinkingLevels.map(level => <option value={level} key={level}>{level}</option>)}
+        <option value="">{persistent ? t("Persistent (프로젝트 기본값)", "Persistent (project default)") : term("auto")}</option>
+        {thinkingLevels.map(level => <option value={level} key={level}>{level === "persistent" ? "Persistent" : level}</option>)}
       </select>
     </Field>
   </>;
@@ -126,11 +149,17 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
   const selected = projects.get(projectId);
   return <EditorDialog title={task ? t("작업 수정", "Edit task") : t("작업 생성", "New task")}
     submit={task ? t("변경 저장", "Save changes") : t("대기열에 추가", "Enqueue task")}
-    save={save} disabled={!selected || (!keepPrompt && (!prompt.trim() || masked && hasRedaction(prompt))) ||
+    save={save} disabled={!selected || !!(selected.allowed_models?.length && model && !selected.allowed_models.includes(model)) ||
+      (!keepPrompt && (!prompt.trim() || masked && hasRedaction(prompt))) ||
       stale || !!(started && !title.trim()) || dependencies.length > 128}
     message={task ? t("작업을 수정했습니다.", "Task updated.") : t("작업을 대기열에 추가했습니다.", "Task queued.")}>
     <div className="form-grid">
-      <ProjectPicker value={projectId} set={id => { setProject(id); setDependencies([]); }} disabled={!!task} />
+      <ProjectPicker value={projectId} set={id => {
+        setProject(id);
+        setDependencies([]);
+        const allowed = projects.get(id)?.allowed_models;
+        if (allowed?.length && !allowed.includes(model)) setModel("");
+      }} disabled={!!task} />
       <Field label={t("우선순위", "Priority")} hint={t("0–100, 높을수록 먼저 처리", "0–100, higher runs first")}>
         <input type="number" min={0} max={100} required value={priority} onChange={e => setPriority(e.target.value)} />
       </Field>
@@ -169,7 +198,11 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
       {!task && <Field label={t("에이전트 수 상한", "Agent limit")}>
         <input type="number" min={1} max={32} placeholder={term("auto")} value={agents} onChange={e => setAgents(e.target.value)} />
       </Field>}
-      <ModelFields model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
+      <ModelFields persistent={selected?.persistent} allowed={selected?.allowed_models} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
+      {selected?.auto_approve && <div className="notice warn wide">
+        {t("이 프로젝트는 수정 작업에서 파일 변경과 셸 명령을 자동 승인합니다.",
+          "This project auto-approves file changes and shell commands on writable tasks.")}
+      </div>}
       {!task && <>
         <Field label={t("최대 재시도 횟수", "Retry limit")}>
           <input type="number" min={0} max={5} placeholder="1" value={retries} onChange={e => setRetries(e.target.value)} />
@@ -206,6 +239,10 @@ function ProjectEditor({ project }: { project?: Project }) {
   const { all, projects, select } = useDashboard();
   const [name, setName] = useState(project?.name ?? "");
   const [path, setPath] = useState(project?.path ?? "");
+  const [allowedModels, setAllowedModels] = useState(project?.allowed_models ?? []);
+  const [limited, setLimited] = useState(allowedModels.length > 0);
+  const [persistent, setPersistent] = useState(!!project?.persistent);
+  const [autoApprove, setAutoApprove] = useState(!!project?.auto_approve);
   const [repo, setRepo] = useState(project?.repo ?? "");
   const [base, setBase] = useState(project?.base ?? "main");
   const masked = !!project?.test?.some(hasRedaction);
@@ -222,6 +259,9 @@ function ProjectEditor({ project }: { project?: Project }) {
   const save = async () => {
     const body = {
       name: name.trim(), path: path.trim(), repo: repo.trim(), base: base.trim(),
+      ...(persistent || project?.persistent ? { persistent } : {}),
+      ...(autoApprove || project?.auto_approve ? { auto_approve: autoApprove } : {}),
+      ...(limited || project?.allowed_models?.length ? { allowed_models: limited ? allowedModels : [] } : {}),
       ...(!keepTest ? { test: worktree ? test : [] } : {}),
       paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => value.trim())),
       worktree, auto_pr: worktree && autoPR, auto_merge: worktree && autoPR && autoMerge, required_checks: lines(checks),
@@ -237,7 +277,7 @@ function ProjectEditor({ project }: { project?: Project }) {
   };
   return <EditorDialog title={project ? t("프로젝트 수정", "Edit project") : t("프로젝트 추가", "Add project")}
     submit={project ? t("변경 저장", "Save changes") : t("프로젝트 추가", "Add project")} save={save}
-    disabled={!name.trim() || !path.trim() || stale || (keepTest && !worktree) ||
+    disabled={!name.trim() || !path.trim() || (limited && !allowedModels.length) || stale || (keepTest && !worktree) ||
       (masked && replaceTest && worktree && test.some(hasRedaction)) ||
       (worktree && autoPR && ((!keepTest && !test.length) || (autoMerge && !checks.trim())))}>
     <Field label={t("프로젝트 이름", "Project name")}>
@@ -246,6 +286,20 @@ function ProjectEditor({ project }: { project?: Project }) {
     <Field label={t("허브의 프로젝트 경로", "Project path on hub")} hint={t("절대 경로는 로컬 전용입니다. 원격 워커 경로를 별도로 지정할 수 있습니다. 상대 경로는 SSH 전용입니다.", "Absolute paths are local unless mapped per remote worker below. Relative paths are SSH-only.")}>
       <input className="mono" placeholder="/srv/projects/…" required value={path} onChange={e => setPath(e.target.value)} />
     </Field>
+    <div className="project-policy stack small">
+      <CheckField label={t("Persistent 모드", "Persistent mode")} checked={persistent} set={setPersistent}
+        hint={t("새 작업에서 목표 달성부터 결과 검증까지 계속 시도하도록 지시합니다. 시간과 비용 한도는 유지됩니다.",
+          "New tasks work toward a verified result within the time and cost limits.")} />
+      <CheckField label={t("도구 실행 자동 승인", "Auto-approve tools")} checked={autoApprove} set={setAutoApprove}
+        hint={t("허브에서 승인을 요구해도 이 프로젝트의 수정 작업에서는 파일 변경과 셸 명령을 자동으로 허용합니다.",
+          "Allow file changes and shell commands on writable tasks, overriding the hub approval default.")} />
+      {autoApprove && <div className="notice warn" role="status">
+        {t("운영자, 메신저, 일정에서 시작한 작업에도 적용됩니다. 신뢰하는 프로젝트에서만 켜세요.",
+          "Includes tasks started by operators, messengers and schedules. Enable only for trusted projects.")}
+      </div>}
+    </div>
+    <ProjectModels limited={limited} setLimited={setLimited} selected={allowedModels}
+      toggle={id => setAllowedModels(old => toggle(old, id))} />
     <CheckField label={t("Git worktree로 작업 격리", "Isolate tasks with Git worktrees")}
       hint={t("변경 내용은 자동 커밋됩니다. Git 저장소가 아니면 해제하세요.", "Changes are committed automatically. Disable for non-Git projects.")}
       checked={worktree} set={checked => { setWorktree(checked); setReplaceTest(false); }} />
@@ -364,22 +418,31 @@ function ScheduleEditor({ project: suggested }: Extract<Editor, { kind: "schedul
 
 function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" }> }) {
   const { t, term } = useLocale();
-  const { all } = useDashboard();
+  const { all, projects } = useDashboard();
   const session = item.kind === "model" ? item.session : undefined;
+  const allowed = session && projects.get(session.project_id)?.allowed_models;
+  const live = session && ["running", "waiting"].includes(session.status);
+  const requested = session && all.agents.find(a => a.session_id === session.id)?.thinking;
   const role = item.kind === "role" ? item.role : "";
   const policy: Policy | undefined = all.settings.roles?.[role];
   const [model, setModel] = useState(session?.model ?? policy?.model ?? "");
-  const [thinking, setThinking] = useState(session?.thinking ?? policy?.thinking ?? "");
+  const [initialThinking] = useState(requested ?? session?.thinking ?? policy?.thinking ?? "");
+  const [thinking, setThinking] = useState(initialThinking);
   const [failover, setFailover] = useState((policy?.failover ?? []).join("\n"));
   return <EditorDialog title={session ? t("세션 모델 변경", "Change session model") : term(role) + " · " + term("model")}
+    disabled={!!(allowed?.length && model && !allowed.includes(model))}
     submit={t("변경 저장", "Save changes")} save={async () => {
       const payload = { model: model.trim(), thinking };
-      if (session) await request(resource("sessions", session.id), "PATCH", payload);
-      else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
+      if (session) {
+        // Sending an explicit model pins it, even when it was the last automatic pick.
+        const update = payload.model === session.model && thinking !== initialThinking ? { thinking } :
+          thinking === initialThinking ? { model: payload.model } : payload;
+        await request(resource("sessions", session.id), "PATCH", update);
+      } else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
     }}>
     {session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
     <div className="form-grid">
-      <ModelFields model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
+      <ModelFields persistent={session && projects.get(session.project_id)?.persistent} allowed={allowed} assignedWorker={session?.worker_id} live={live} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
     </div>
     {!session && <Field label={t("대체 모델", "Failover models")} hint={t("공급자/모델 ID를 우선순위 순으로 한 줄에 하나씩 최대 8개 입력하세요.", "One provider/model ID per line in priority order, up to eight.")}>
       <textarea className="mono" rows={4} value={failover} onChange={e => setFailover(e.target.value)} />

@@ -133,11 +133,11 @@ func (h *Hub) handleMessenger(ctx context.Context, r messaging.Request) (messagi
 				if a.Mode != "run" || a.Role == "reviewer" {
 					continue
 				}
-				thinking := a.Thinking
+				var thinking *string
 				if len(fields) == 2 {
-					thinking = fields[1]
+					thinking = &fields[1]
 				}
-				if err := q.changeModel(a.SessionID, fields[0], thinking); err != nil {
+				if err := q.changeModel(a.SessionID, &fields[0], thinking); err != nil {
 					return err
 				}
 				out.Text = "Model selection saved"

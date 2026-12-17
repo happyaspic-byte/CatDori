@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -210,6 +211,11 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 		mode = "always-ask"
 		args = append(args, "--no-tools", "--tools", "read,grep,glob", "--no-rules", "--no-skills", "--no-context-files", "--no-lsp")
 	} else {
+		// Use the native per-process policy. Explicit tool rules and genuine
+		// requests for human input must still go through normal dialog handling.
+		if r.AutoApprove && !probe {
+			mode = "yolo"
+		}
 		if r.SuperkitPath != "" {
 			if _, err := os.Stat(r.SuperkitPath); err != nil {
 				return nil, fmt.Errorf("Superkit path: %w", err)
@@ -220,7 +226,8 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 		p.prefix = "catdori:" + nonce + ":"
 		file := filepath.Join(p.scratch, "observer.ts")
 		capUSD := strconv.FormatFloat(r.MaxCost, 'f', -1, 64)
-		code := strings.NewReplacer("__RUN_NONCE__", nonce, "__COST_LIMIT__", capUSD).Replace(observer)
+		models, _ := json.Marshal(r.AllowedModels)
+		code := strings.NewReplacer("__RUN_NONCE__", nonce, "__COST_LIMIT__", capUSD, "__PROJECT_MODELS__", string(models)).Replace(observer)
 		if err := os.WriteFile(file, []byte(code), 0600); err != nil {
 			return nil, err
 		}

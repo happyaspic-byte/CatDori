@@ -54,11 +54,15 @@ test("embedded hub login, WebSocket invalidations, queue mutation, policy, sched
     await page.getByLabel("Project name").fill("Local e2e");
     // Relative paths are SSH-only. No worker will claim any submitted task.
     await page.getByLabel("Project path on hub").fill("e2e-remote");
+    await page.getByLabel(/Persistent mode/).check();
+    await page.getByLabel(/Auto-approve tools/).check();
     await submit("Add project");
     await expect(page.getByRole("heading", { name: "Local e2e" })).toBeVisible();
     await expect(other.getByRole("link", { name: "Local e2e" })).toBeVisible();
     await expect(page.getByText("No failures recorded yet.")).toBeVisible();
     await button("New task").click();
+    await expect(page.getByLabel(/Thinking level/).locator("option:checked")).toHaveText("Persistent (project default)");
+    await expect(page.getByText(/auto-approves file changes/)).toBeVisible();
     await page.getByLabel("Title (optional)").fill("Prepare docs");
     await page.getByLabel("Instructions", { exact: true }).fill("Write a release guide.");
     await page.getByLabel("Priority").fill("62");
@@ -66,6 +70,7 @@ test("embedded hub login, WebSocket invalidations, queue mutation, policy, sched
     await submit("Enqueue task");
     await expect(page.getByRole("heading", { name: "Prepare docs" })).toBeVisible();
     await expect(page.locator(".panel-title .badge").first()).toHaveText("Blocked");
+    await expect(page.locator(".meta").first()).toContainText("persistent");
     await button("Edit").click();
     await page.getByLabel("Priority").fill("85");
     await page.getByLabel("Title (optional)").fill("Review docs");

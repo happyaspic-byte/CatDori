@@ -45,9 +45,11 @@ function PolicyEditor() {
         <Field label={t("실행 시간 제한 (초)", "Timeout (seconds)")}>
           <input type="number" min={30} max={604800} required value={timeout} onChange={e => setTimeoutSec(e.target.value)} />
         </Field>
-        <Field label={t("승인 정책", "Approval policy")} wide>
+        <Field label={t("승인 정책", "Approval policy")} wide
+          hint={t("프로젝트별로 설정한 도구 실행 자동 승인이 우선합니다.",
+            "Projects with auto-approval enabled in Edit project use their own policy.")}>
           <select value={approval} onChange={e => setApproval(e.target.value)}>
-            <option value="write">{t("쓰기 요청 시", "On write")}</option><option value="always-ask">{t("항상 요청", "Always ask")}</option>
+            <option value="write">{t("읽기·쓰기 허용, 실행 시 요청", "Allow reads and writes, ask before execution")}</option><option value="always-ask">{t("항상 요청", "Always ask")}</option>
           </select>
         </Field>
         <div className="wide"><CheckField label={t("Superkit 활성화", "Enable Superkit")} checked={superkit} set={setSuperkit}
