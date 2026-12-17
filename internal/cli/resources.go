@@ -37,6 +37,8 @@ func (c *client) resources(root *cobra.Command) {
 	add.Flags().StringVar(&p.Repo, "repo", "", "GitHub owner/repository")
 	add.Flags().StringVar(&p.Base, "base", "", "base branch for worktrees")
 	add.Flags().StringArrayVar(&p.AllowedModels, "allow-model", nil, "limit this project to an exact provider/model ID (repeat for each permitted model)")
+	add.Flags().BoolVar(&p.Persistent, "persistent", false, "default to persistent thinking and verification within the task limits")
+	add.Flags().BoolVar(&p.AutoApprove, "auto-approve", false, "approve ordinary OMP tool calls including shell commands for writable tasks in this trusted project")
 	add.Flags().BoolVar(&p.Worktree, "worktree", false, "edit an isolated Git worktree, commit and independently review")
 	add.Flags().StringArrayVar(&p.Test, "test-arg", nil, "trusted verification command, repeat for each argv element")
 	add.Flags().BoolVar(&p.AutoPR, "auto-pr", false, "publish independently reviewed and tested changes to a PR")

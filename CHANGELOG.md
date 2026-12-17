@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added project model lists for automatic assignment, retry selection and
+  manual overrides across the dashboard, CLI and worker sessions.
+- Added Persistent thinking as a project default or a task, role and session
+  choice. Added separate admin opt-in for project tool auto-approval.
+  Existing projects keep their original approval policy.
+
 ## 1.0.0
 
 - Added a portable Go hub, SQLite WAL storage, local CLI, authenticated REST

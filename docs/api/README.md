@@ -138,6 +138,15 @@ overrides must use an exact member of the list. An unavailable member
 stays configured even while its worker is offline. Check the session or
 attempt for the effective ID. The task retains its requested selector.
 
+Project administrators can set `persistent` and `auto_approve` independently
+on project creation and update. Both booleans default to false and are
+omitted on reads when disabled. Send false to clear a flag. The first
+defaults empty task thinking to `persistent`. Tasks, roles and sessions
+can select `thinking: "persistent"` without changing permissions. The
+second overrides the hub's approval default for writable turns, including
+operator, scheduled and messenger work. See the [operator guide](../operations/dashboard.md)
+for the trust boundary, OMP support and effective session level.
+
 PATCH only fields you intend to change. A supplied `roles` object replaces
 the map and a supplied `paths` replaces remote overrides. Each role accepts
 `model`, `thinking` and up to eight `failover` selectors. Omit masked prompt

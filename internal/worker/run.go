@@ -190,7 +190,8 @@ func (l *ledger) turn(ctx context.Context, a assignment, dir string, s *Snapshot
 		Executable: a.OMP, Dir: dir, SessionDir: session, SessionID: a.sessionKey(), RequireHistory: j.RequireHistory,
 		Prompt: j.Prompt, Model: j.Model, AllowedModels: j.AllowedModels, Thinking: j.Thinking, Images: j.Images,
 		Workflow: j.Workflow, SuperkitPath: a.Superkit, ApprovalMode: j.ApprovalMode,
-		MaxCost: j.MaxCost, TurnBudget: j.TurnBudget, MaxAgents: j.MaxAgents, ReadOnly: j.ReadOnly || j.Mode == "review",
+		AutoApprove: j.AutoApprove && j.Mode == "run" && !j.ReadOnly,
+		MaxCost:     j.MaxCost, TurnBudget: j.TurnBudget, MaxAgents: j.MaxAgents, ReadOnly: j.ReadOnly || j.Mode == "review",
 	}, func(e omp.Event) error {
 		e.Text = redact.Text(e.Text)
 		return l.appendEvent(ctx, j.ID, e)

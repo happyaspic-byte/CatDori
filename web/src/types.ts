@@ -16,6 +16,8 @@ export type Project = {
   auto_merge: boolean;
   required_checks: string[];
   allowed_models?: string[];
+  persistent?: boolean;
+  auto_approve?: boolean;
   created_at: string;
 };
 
@@ -41,7 +43,7 @@ export const taskKinds = [
   "question", "edit", "development", "refactor", "analysis", "migration", "performance",
   "test", "review", "autonomous",
 ] as const;
-export const thinkingLevels = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const thinkingLevels = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"] as const;
 export const roles = [
   "lead", "architect", "planner", "researcher", "backend", "frontend", "worker", "reviewer",
   "tester", "documentation",

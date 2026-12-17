@@ -361,7 +361,8 @@ func (q *transaction) state(sid string, state omp.State) {
 	if state.Model != "" {
 		s.Model = state.Model
 	}
-	if state.Thinking != "" {
+	// OMP may resolve an unsupported Persistent request to its unset default.
+	if state.Thinking != "" || state.Model != "" && s.Thinking == "persistent" {
 		s.Thinking = state.Thinking
 	}
 	if state.ContextWindow != 0 || state.ContextPercent != 0 {

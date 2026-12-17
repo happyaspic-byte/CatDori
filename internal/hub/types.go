@@ -39,6 +39,8 @@ type Project struct {
 	AutoMerge      bool              `json:"auto_merge"`
 	RequiredChecks []string          `json:"required_checks"`
 	AllowedModels  []string          `json:"allowed_models,omitempty"` // omit to preserve existing project policy hashes
+	Persistent     bool              `json:"persistent,omitempty"`
+	AutoApprove    bool              `json:"auto_approve,omitempty"`
 	CreatedAt      string            `json:"created_at"`
 }
 

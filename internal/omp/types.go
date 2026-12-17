@@ -36,6 +36,7 @@ type Request struct {
 	SuperkitPath string  `json:"superkit_path,omitempty"`
 	ReadOnly     bool    `json:"read_only,omitempty"`     // suppress extension/MCP discovery and allow only read tools
 	ApprovalMode string  `json:"approval_mode,omitempty"` // default write
+	AutoApprove  bool    `json:"auto_approve,omitempty"`  // explicit project grant for writable turns
 	MaxCost      float64 `json:"max_cost,omitempty"`      // USD, across the OMP session including prior turns
 	TurnBudget   float64 `json:"turn_budget,omitempty"`   // USD available for this turn alone
 	MaxAgents    int     `json:"max_agents,omitempty"`    // upper bound on OMP task concurrency

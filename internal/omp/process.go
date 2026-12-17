@@ -211,6 +211,11 @@ func (p *runtime) args(r Request, probe bool) ([]string, error) {
 		mode = "always-ask"
 		args = append(args, "--no-tools", "--tools", "read,grep,glob", "--no-rules", "--no-skills", "--no-context-files", "--no-lsp")
 	} else {
+		// Use the native per-process policy. Explicit tool rules and genuine
+		// requests for human input must still go through normal dialog handling.
+		if r.AutoApprove && !probe {
+			mode = "yolo"
+		}
 		if r.SuperkitPath != "" {
 			if _, err := os.Stat(r.SuperkitPath); err != nil {
 				return nil, fmt.Errorf("Superkit path: %w", err)

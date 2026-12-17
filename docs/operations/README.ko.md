@@ -148,6 +148,8 @@ catdori approval list
 catdori task evidence "$EDIT_ID"
 ```
 
+- **프로젝트 → 수정**에서 [Persistent 모드와 도구 실행 자동 승인](dashboard.md#persistent-모드와-도구-실행-자동-승인)을 따로 설정합니다. 자동 승인은 셸 명령도 허용하므로 신뢰하는 프로젝트에서만 켜세요. 운영자와 메신저, 일정에서 요청한 작업도 포함됩니다.
+
 - **승인** 화면에서 요청한 세션, 도구, 경로와 내용을 확인합니다. 기본 승인 모드 `write`는 OMP의 읽기와 쓰기 도구를 자동 허용하고 실행 도구는 묻습니다. 쓰기도 매번 확인하려면 `always-ask`를 선택하고 OMP의 개별 도구 정책도 점검하세요. 프로젝트에 등록한 테스트는 운영자가 미리 허용한 명령입니다.
 - 작업 종료 후 `task status`의 `commit`과 `task evidence`의 `test_sha`, `review_sha`가 같은지, `author`와 `reviewer`가 다른지 확인합니다. 커밋이 바뀌면 다시 검증하세요. 검토 가능한 UTF-8 변경의 인코딩 크기가 96 KiB를 넘으면 더 작은 작업으로 나누세요.
 - GitHub를 연결하려면 허브를 중지하고 `catdori setup`에서 필요한 저장소 권한만 가진 API 토큰을 입력합니다. 워커에는 별도 Git 인증이 필요합니다. 프로젝트에 `--repo 소유자/저장소`와 명시적인 기준 브랜치를 지정하고 `catdori project issues "$PROJECT_ID"`로 조회합니다. 이슈 본문과 저장소 파일은 권한을 부여하는 지시로 취급하지 마세요.

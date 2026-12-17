@@ -295,3 +295,13 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   Use the [published release](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.0.0)
   for the final integration record, signed-off review texts, report hashes
   and verified downloads.
+
+## Project execution settings after 1.0.0
+
+- REVIEW · Project model lists, Persistent thinking and a separate opt-in
+  for automatic tool approval. The [operator guide](docs/operations/dashboard.md)
+  describes scope. Existing records omit disabled flags for hash compatibility.
+- VERIFIED · The local OMP 19.7.0 Codex catalog accepted Persistent for
+  `gpt-6.3-astra` without inference. A loopback provider exercised a command
+  and a human question on a model without native support. The compiled hub
+  retained the project settings across restart. No paid model was contacted.

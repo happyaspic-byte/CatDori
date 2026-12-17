@@ -277,7 +277,15 @@ func (q *transaction) project(o operation, home string) (any, error) {
 			return nil, conflict("project name or path already registered")
 		}
 	}
-	if prev, ok := get[Project](q, "project", p.ID); ok && policyHash(prev) != policyHash(p) {
+	prev, exists := get[Project](q, "project", p.ID)
+	if p.AutoApprove != prev.AutoApprove {
+		action := "disabled"
+		if p.AutoApprove {
+			action = "enabled"
+		}
+		q.log("info", "project.auto_approve", "", o.user.Name+" · "+p.ID+" · "+action)
+	}
+	if exists && policyHash(prev) != policyHash(p) {
 		if !slices.Equal(prev.AllowedModels, p.AllowedModels) {
 			q.remove("model_cursor", p.ID)
 		}

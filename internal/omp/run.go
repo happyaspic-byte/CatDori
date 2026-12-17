@@ -346,6 +346,11 @@ func (t *turn) run(ctx context.Context, r Request, cmd rpc.PromptCommand) error 
 	if err = t.snapshot(ctx, "ready"); err != nil {
 		return err
 	}
+	if r.Thinking == "persistent" && t.result.State.Thinking != "persistent" {
+		if err = t.emit(Event{Kind: "notice", Text: "OMP did not activate native Persistent on this model. The project goal and verification instructions still apply."}); err != nil {
+			return err
+		}
+	}
 	if t.maxCost > 0 {
 		notice := "OMP cost limit active. Using fixed effort and mechanical stop detection. Automatic prewalk, task splitting, judged rules and automatic memory recall are disabled."
 		if !r.ReadOnly {

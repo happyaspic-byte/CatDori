@@ -82,6 +82,16 @@ func (q *transaction) create(in Input, source string) (Task, error) {
 	q.transition(&t, Queued, "")
 	return t, q.err
 }
+
+// Resolve the project default once, independently of tool authorization.
+// An explicit thinking choice (including auto) takes precedence.
+func (p Project) thinking(level string) string {
+	if level == "" && p.Persistent {
+		return "persistent"
+	}
+	return level
+}
+
 func (q *transaction) plan(t *Task) error {
 	p := must[Project](q, "project", t.ProjectID)
 	if q.err != nil {
@@ -93,6 +103,7 @@ func (q *transaction) plan(t *Task) error {
 	if t.Priority < 0 || t.Priority > 100 || t.AgentCount < 0 || t.AgentCount > 32 || t.MaxRetries < 0 || t.MaxRetries > 5 || t.EstimateUSD < 0 {
 		return invalid("priority 0–100, agents 0–32, retries 0–5 and nonnegative estimate required")
 	}
+	t.Thinking = p.thinking(t.Thinking)
 	if err := validateModel(t.Model, t.Thinking); err != nil {
 		return err
 	}
@@ -343,7 +354,9 @@ func (q *transaction) editTask(t *Task, in Input) error {
 		if err := validateModel(in.Model, in.Thinking); err != nil {
 			return err
 		}
-		if err := must[Project](q, "project", t.ProjectID).checkModel(in.Model); err != nil {
+		p := must[Project](q, "project", t.ProjectID)
+		in.Thinking = p.thinking(in.Thinking)
+		if err := p.checkModel(in.Model); err != nil {
 			return err
 		}
 		if t.Model != in.Model || t.Thinking != in.Thinking {
@@ -374,7 +387,7 @@ func validateModel(model, thinking string) error {
 		return invalid("invalid model identifier")
 	}
 	switch thinking {
-	case "", "auto", "max", "off", "minimal", "low", "medium", "high", "xhigh":
+	case "", "auto", "max", "off", "minimal", "low", "medium", "high", "xhigh", "persistent":
 		return nil
 	}
 	return invalid("unsupported thinking level")
@@ -385,6 +398,7 @@ func (q *transaction) changeModel(sid, model, thinking string) error {
 	}
 	s := must[Session](q, "session", sid)
 	p := must[Project](q, "project", s.ProjectID)
+	thinking = p.thinking(thinking)
 	if err := p.checkModel(model); err != nil {
 		return err
 	}
