@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Added project model lists for automatic assignment, retry selection and
   manual overrides across the dashboard, CLI and worker sessions.

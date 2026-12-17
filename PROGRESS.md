@@ -298,7 +298,8 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
 
 ## Project execution settings after 1.0.0
 
-- REVIEW · Project model lists, Persistent thinking and a separate opt-in
+- DONE · [PR #4](https://github.com/happyaspic-byte/CatDori/pull/4) merged at
+  `5353994`. Project model lists, Persistent thinking and a separate opt-in
   for automatic tool approval. The [operator guide](docs/operations/dashboard.md)
   describes scope. Existing records omit disabled flags for hash compatibility.
 - VERIFIED · The local OMP 19.7.0 Codex catalog accepted Persistent for
@@ -310,3 +311,9 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   thinking levels, and unlisted fallback, promotion and compaction targets.
   Restricted projects disable context compaction. Independent provider
   services and gateway routing require their own settings.
+- VERIFIED · [Main CI](https://github.com/happyaspic-byte/CatDori/actions/runs/50042049508)
+  passed at `5353994`. Local checks included 25 browser cases and an isolated
+  upgrade from 1.0.0, restart and binary rollback.
+- REVIEW · [1.1.0](docs/releases/v1.1.0.md) is the next package candidate.
+  Match the annotated tag and release verification files to the integrated
+  commit before using a distribution.
