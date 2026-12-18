@@ -12,7 +12,7 @@ import (
 
 // Each CLI collection reads its own documents. Only the dashboard needs all
 // projections in the same SQLite snapshot.
-func (h *Hub) snapshot(q *transaction, user User, resource string) Snapshot {
+func (h *Hub) snapshot(q *transaction, user User, resource, archived string) Snapshot {
 	s := Snapshot{RestorePending: h.frozen, User: user, Version: instance.Version, StartedAt: stamp(h.started)}
 	want := func(section string) bool { return resource == "snapshot" || resource == section }
 	if want("projects") {
@@ -20,6 +20,11 @@ func (h *Hub) snapshot(q *transaction, user User, resource string) Snapshot {
 	}
 	if want("tasks") {
 		s.Tasks = list[Task](q, "task", "ORDER BY rowid DESC")
+		// The snapshot is the complete dashboard state, including archived
+		// tasks. Lists default to active tasks; archived selects the rest.
+		if resource == "tasks" {
+			s.Tasks = filterArchived(s.Tasks, archived)
+		}
 	}
 	if want("sessions") {
 		s.Sessions = list[Session](q, "session", "ORDER BY rowid DESC")
@@ -129,6 +134,16 @@ func (h *Hub) snapshot(q *transaction, user User, resource string) Snapshot {
 }
 
 func (h *Hub) query(ctx context.Context, user User, resource, key, action string) (out any, err error) {
+	return h.queryArchived(ctx, user, resource, key, action, "")
+}
+
+// archived filters task lists: "" hides archived tasks (the default), "all"
+// includes them and "only" returns archived tasks alone. The snapshot always
+// includes both so the dashboard can toggle without losing task details.
+func (h *Hub) queryArchived(ctx context.Context, user User, resource, key, action, archived string) (out any, err error) {
+	if resource == "tasks" && key == "" && archived != "" && archived != "all" && archived != "only" {
+		return nil, invalid("archived must be all or only")
+	}
 	err = h.run(ctx, func(q *transaction) error {
 		if key != "" {
 			switch resource + "/" + action {
@@ -181,7 +196,7 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 			}
 			return nil
 		}
-		s := h.snapshot(q, user, resource)
+		s := h.snapshot(q, user, resource, archived)
 		switch resource {
 		case "snapshot":
 			out = s
@@ -190,7 +205,7 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 			q.fail(q.QueryRow("SELECT count(*) FROM records WHERE kind='project'").Scan(&nProjects))
 			q.fail(q.QueryRow("SELECT count(*) FROM records WHERE kind='session'").Scan(&nSessions))
 			counts := map[string]int{}
-			rows, e := q.Query("SELECT json_extract(data,'$.status'), count(*) FROM records WHERE kind='task' GROUP BY 1")
+			rows, e := q.Query("SELECT json_extract(data,'$.status'), count(*) FROM records WHERE kind='task' AND coalesce(json_extract(data,'$.archived_at'),'')='' GROUP BY 1")
 			if e != nil {
 				return e
 			}
@@ -239,6 +254,25 @@ func (h *Hub) query(ctx context.Context, user User, resource, key, action string
 		return q.err
 	})
 	return out, err
+}
+
+func filterArchived(tasks []Task, archived string) []Task {
+	out := make([]Task, 0, len(tasks))
+	for _, task := range tasks {
+		switch archived {
+		case "all":
+			out = append(out, task)
+		case "only":
+			if task.ArchivedAt != "" {
+				out = append(out, task)
+			}
+		default:
+			if task.ArchivedAt == "" {
+				out = append(out, task)
+			}
+		}
+	}
+	return out
 }
 
 func validateSettings(s Settings) error {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -28,6 +29,7 @@ type operation struct {
 	user                                     User
 	method, resource, key, action, requestID string
 	body                                     []byte
+	query                                    url.Values
 }
 
 func (o operation) decode(dst any) error {

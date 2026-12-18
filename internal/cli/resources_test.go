@@ -22,3 +22,13 @@ func TestRemoteOnlyRejectsNonRelativeProjectPathsBeforeContactingHub(t *testing.
 		}
 	}
 }
+
+func TestTaskListRejectsUnknownArchivedFilter(t *testing.T) {
+	c := &client{home: filepath.Join(t.TempDir(), "no-hub")}
+	root := &cobra.Command{Use: "catdori", SilenceUsage: true, SilenceErrors: true}
+	c.resources(root)
+	root.SetArgs([]string{"task", "list", "--archived", "recent"})
+	if err := root.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "--archived all or --archived only") {
+		t.Errorf("expected an archived filter error, got %v", err)
+	}
+}
