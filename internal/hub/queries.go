@@ -80,6 +80,9 @@ func (h *Hub) snapshot(q *transaction, user User, resource string) Snapshot {
 	s.Workflows = []Workflow{}
 	active := map[string]int{}
 	for _, a := range all[struct{ WorkerID string }](q, "active") {
+		// The hub limits its own reservations. Worker telemetry can lag
+		// or include requests started outside this scheduler.
+		s.ActiveAttempts++
 		active[a.WorkerID]++
 	}
 	if resource == "workers" || resource == "status" {

@@ -322,3 +322,33 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   integer milliseconds. The adapter accepted the fractional delay after the
   fix and the next request succeeded in the same turn. The original provider
   error in an operator's deployment cannot be inferred from the frame type.
+- DONE · [1.1.1](https://github.com/happyaspic-byte/CatDori/releases/tag/v1.1.1)
+  shipped at `4a52c17` after [PR #6](https://github.com/happyaspic-byte/CatDori/pull/6).
+
+## Review recovery and operator guidance
+
+- VERIFIED · A real local OMP 19.7.0 process with a scripted provider and
+  the 1.1.1 Linux amd64 release reproduced the 96 KiB stop after the writer
+  commit. An in-place upgrade and explicit retry completed the first part.
+  After rejecting the second part once, restarting the hub and retrying
+  resumed that part and required final approval on the original commit.
+  The base branch stayed unchanged. The provider observed seven requests
+  in total, including three writer requests.
+- VERIFIED · Hub tests cover per-turn budget checks, independent sessions,
+  mismatched verdicts, stale checkout metadata, pause and cancellation
+  races, and simulated SSH version changes. Inspection tests cover
+  missing and changed checkouts, read-only behavior and test evidence.
+- VERIFIED · Local build, vet, race, installation and dashboard checks
+  passed. Browser cases include Korean and English form guidance, clone URL
+  handling, review-only retry, worker wait reasons, mobile layouts and
+  final approval. A follow-up test caught conflicting approval states during
+  a dashboard refresh and passed after checking both sources.
+- VERIFIED · Independent review of `fd9c9e0` identified a stale model
+  action after a review moved to its next session and a visibility gap
+  at the global agent limit. Targeted regression tests now exercise
+  read-only historical sessions, searchable part numbers and global
+  capacity even when a worker has spare slots.
+- OPEN · [1.2.0](docs/releases/v1.2.0.md) requires review of the proposed
+  commit, CI, post-merge integration tests and native package checks.
+  Release assets carry the final results. No endurance or load run is
+  planned for this update.

@@ -60,6 +60,21 @@ process exceeding 300 MiB RSS or 128 descriptors. The hub's RSS excludes
 separate model, worker and browser processes. Test timeouts must include
 startup and teardown. Record all skips separately.
 
+## Reproducing review recovery
+
+`TestCompiledLargeReview` uses a disposable Git repository and a local model
+fixture with the compiled hub and real OMP. It rejects the second part once,
+checks the inspection command and restarts the hub. The test requires the
+same writer commit and test evidence after retry and a separate cross-file
+review before completion. To exercise an upgrade, supply a verified local
+1.1.1 binary for the first failed review.
+
+```bash
+CATDORI_PREVIOUS_BINARY=/absolute/path/to/catdori-1.1.1 \
+CATDORI_BINARY="$PWD/bin/catdori" CATDORI_OMP_TEST=1 \
+go test -mod=readonly -count=1 -run '^TestCompiledLargeReview$' -v ./tests/e2e
+```
+
 ## Measurements
 
 ```bash

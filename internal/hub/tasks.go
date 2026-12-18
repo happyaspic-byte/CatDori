@@ -190,13 +190,21 @@ func (q *transaction) step(t *Task, step routing.Step, mode string) planStep {
 	a := planStep{Agent: Agent{ID: id(), TaskID: t.ID, Step: step, Status: Queued, Evidence: []string{}, UpdatedAt: stamp(q.now)}, Mode: mode}
 	if mode == "run" || mode == "review" {
 		t.AgentCount++
-		a.SessionID = id()
-		s := Session{ID: a.SessionID, TaskID: t.ID, ProjectID: t.ProjectID, Role: a.Role, Status: Queued, Model: a.Model, Thinking: a.Thinking, CostKnown: true, UpdatedAt: stamp(q.now)}
-		q.put("session", s.ID, t.ID, s)
+		q.newSession(&a, t)
 	}
 	q.put("agent", a.ID, t.ID, a)
 	return a
 }
+func (q *transaction) newSession(a *planStep, t *Task) {
+	a.SessionID = id()
+	s := Session{ID: a.SessionID, TaskID: t.ID, ProjectID: t.ProjectID, Role: a.Role, Status: a.Status, Model: a.Model, Thinking: a.Thinking, CostKnown: true, UpdatedAt: stamp(q.now)}
+	if a.Mode == "review" && t.ReviewProgress != nil {
+		part := t.ReviewProgress.next()
+		s.ReviewPart = &part
+	}
+	q.put("session", s.ID, t.ID, s)
+}
+
 func (q *transaction) saveAgent(a *planStep) {
 	a.UpdatedAt = stamp(q.now)
 	q.put("agent", a.ID, a.TaskID, *a)
@@ -293,6 +301,9 @@ func (q *transaction) action(t *Task, action string) error {
 			a.Status = Queued
 			a.Next = time.Time{}
 			a.Progress = 0
+			if a.Mode == "review" {
+				a.Progress = t.ReviewProgress.percent(0)
+			}
 			if action == "retry" {
 				a.Tries = 0
 			}

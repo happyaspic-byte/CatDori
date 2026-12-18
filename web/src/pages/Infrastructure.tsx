@@ -230,6 +230,9 @@ export function Workers() {
   const items = data.workers.filter(w => matches(q, w.name, w.host, w.id, w.tools?.join(" ")) && (!status || status === w.status));
   return <>
     <PageTitle description={t("워커별 자원과 동시 실행 슬롯을 확인합니다.", "Monitor resource usage and session slots by worker.")}>
+      {data.active_attempts !== undefined && <a href={link("settings")} className="btn">
+        <Gauge size={16} />{t("허브 전체 실행", "Hub concurrency")} {data.active_attempts}/{data.settings.max_agents}
+        <ArrowRight size={14} /></a>}
       {admin && <button type="button" className="btn primary" onClick={() => show({ kind: "worker" })}><Plus size={17} />{t("SSH 워커 추가", "Add SSH worker")}</button>}
     </PageTitle>
     <div className="toolbar">

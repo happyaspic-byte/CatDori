@@ -52,9 +52,16 @@ parallel read-only work. Only a principal role can edit. A dedicated session
 tracks each model-backed step. A worker task ID isolates the Git checkout, a
 session ID selects the transcript, and a separate attempt ID identifies one
 dispatch. The handoff contains bounded prior results with their origin.
-An independent Git reviewer receives the tested commit and a diff, without
-the writer transcript. Git publication, regression and cleanup are program
-steps and incur no agent calls.
+The independent Git reviewer receives the task request and the exact
+base-to-head diff without the writer transcript. For large text changes the
+worker redacts and partitions the patch locally. Its digest covers both
+revisions, the complete original patch, the ordered review inputs and the
+file index. The hub persists the counts, digest and bounded observations.
+A successful part receipt advances the cursor in the same transaction that
+finishes the session and queues a fresh one. The scheduler applies normal
+worker, model and budget policy to every turn. Only the final cross-file
+verdict can populate review evidence for the commit. Git publication,
+regression and cleanup are program steps and incur no agent calls.
 
 Each claim is committed before launch. The worker rejects any change to an
 accepted request under its attempt ID and keeps a monotonic sequence of events.

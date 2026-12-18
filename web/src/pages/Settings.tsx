@@ -39,7 +39,8 @@ function PolicyEditor() {
         </Field>
         <small className="wide">{t("예산이 0이면 제한이 없습니다. 매일 또는 매월 UTC 기준으로 초기화됩니다.",
           "Set 0 for no limit. Budgets reset each day or month in UTC.")}</small>
-        <Field label={t("최대 에이전트 수", "Maximum agents")}>
+        <Field label={t("최대 에이전트 수", "Maximum agents")}
+          hint={t("전체 워커가 공유하는 동시 실행 한도입니다.", "All workers share this concurrency limit.")}>
           <input type="number" min={1} max={32} required value={agents} onChange={e => setAgents(e.target.value)} />
         </Field>
         <Field label={t("실행 시간 제한 (초)", "Timeout (seconds)")}>

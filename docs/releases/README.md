@@ -2,7 +2,7 @@
 
 A version in [VERSION](../../VERSION) selects a package candidate. Only a
 verified tag on the integrated default branch and a published GitHub Release
-constitute a distribution. See the release notes for [1.1.0](v1.1.0.md) and [1.0.0](v1.0.0.md).
+constitute a distribution. See the release notes for [1.2.0](v1.2.0.md), [1.1.0](v1.1.0.md) and [1.0.0](v1.0.0.md).
 [Verification](../testing/README.md) lists what each test actually exercises.
 
 The [1.0.0 source report](../../CatDori-v1.0.0-summary.ko.toon) records development

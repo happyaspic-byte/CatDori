@@ -11,20 +11,40 @@ import { taskKinds, thinkingLevels } from "../types.ts";
 import type { Policy, Project, Task, Worker } from "../types.ts";
 import { ProjectModels } from "./ProjectModels.tsx";
 import { CheckField, Field, FormFooter, IconButton, Modal, Paged, SearchBox } from "./UI.tsx";
+import "./FormGuidance.css";
 
 type Editor = Exclude<Overlay, { kind: "search" | "navigation" }>;
+type Requirement = [label: string, field?: string];
 
-function EditorDialog({ title, submit, save, children, disabled, danger, compact, message }: {
+// Keep the missing fields visible beside the disabled action, even when its form scrolls.
+function FormGuidance({ items }: { items: Requirement[] }) {
+  const { t } = useLocale();
+  return <div className="form-guidance" role="status" aria-atomic="true">
+    {items.length > 0 && <>
+      <strong>{t("입력 확인", "Check fields")}</strong>
+      <div className="row wrap">{items.map(([label, target]) => target ?
+        <button key={target} className="text-button" type="button"
+          title={t("항목으로 이동", "Go to field")} onClick={event => {
+            const field = event.currentTarget.form?.querySelector<HTMLElement>(target);
+            field?.focus({ preventScroll: true });
+            field?.scrollIntoView({ block: "center" });
+          }}>{label}<span className="sr-only">{t(" · 항목으로 이동", " · Go to field")}</span></button> : <span key={label}>{label}</span>)}</div>
+    </>}
+  </div>;
+}
+
+function EditorDialog({ title, submit, save, children, disabled, requirements, danger, compact, message }: {
   title: string; submit: string; save: () => Promise<void>; children: ReactNode;
-  disabled?: boolean; danger?: boolean; compact?: boolean; message?: string;
+  disabled?: boolean; requirements?: Requirement[]; danger?: boolean; compact?: boolean; message?: string;
 }) {
   const { notify, close, refresh, connection } = useDashboard();
   const { run, pending, error } = useAction();
   const { t } = useLocale();
+  const blocked = disabled || !!requirements?.length || connection === "offline";
   return <Modal title={title} onClose={close} busy={pending} className={compact ? "compact" : "editor"}>
     <form onSubmit={event => {
       event.preventDefault();
-      if (disabled || connection === "offline") return;
+      if (blocked || pending) return;
       void run(async () => {
         await save();
         close();
@@ -33,8 +53,9 @@ function EditorDialog({ title, submit, save, children, disabled, danger, compact
       });
     }}>
       <div className="form-body" tabIndex={compact ? 0 : undefined}>{children}</div>
+      {requirements && !pending && connection !== "offline" && <FormGuidance items={requirements} />}
       <FormFooter label={submit} onClose={close} error={connection === "offline" ? t("허브 연결이 끊겼습니다.", "Hub disconnected.") : error}
-        pending={pending} disabled={disabled || connection === "offline"} danger={danger} />
+        pending={pending} disabled={blocked} danger={danger} />
     </form>
   </Modal>;
 }
@@ -45,12 +66,24 @@ function toggle<T>(items: T[], item: T) {
 function lines(value: string) {
   return [...new Set(value.split("\n").map(line => line.trim()).filter(Boolean))];
 }
+const utf8 = new TextEncoder();
+
+// Only accept the GitHub remotes recognized by gitops. Never resolve a URL or
+// normalize dot segments, credentials, percent escapes, queries or fragments.
+function repository(value: string) {
+  if (!value.trim()) return "";
+  const repo = value.trim().replace(/^(?:https:\/\/github\.com(?::443)?\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)/i, "")
+    .replace(/\/$/, "").replace(/\.git$/i, "");
+  const parts = /^([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_.-]{1,100})$/i.exec(repo);
+  if (!parts || parts[1].endsWith("-") || parts[2] === "." || parts[2] === ".." || /\.git$/i.test(repo)) return null;
+  return repo;
+}
 
 export function ProjectPicker({ value, set, disabled }: { value: string; set: (id: string) => void; disabled?: boolean }) {
   const { all } = useDashboard();
   const { t } = useLocale();
   return <Field label={t("프로젝트", "Project")}>
-    <select required disabled={disabled} value={value} onChange={e => set(e.target.value)}>
+    <select name="project_id" required disabled={disabled} value={value} onChange={e => set(e.target.value)}>
       <option disabled value="">{t("프로젝트 선택", "Choose a project")}</option>
       {all.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
     </select>
@@ -74,7 +107,7 @@ function ModelFields({ model, setModel, thinking, setThinking, allowed, assigned
     <Field label={t("모델", "Model")} hint={invalid ? t("이 프로젝트에서 허용한 모델을 선택하세요.", "Choose a permitted project model.") :
       restricted ? t(`프로젝트 허용 모델 ${allowed.length}개`, `Allowed models for this project · ${allowed.length}`) :
         t("등록된 공급자/모델 ID 또는 자동 선택", "Registered provider/model ID, or leave blank")}>
-      {restricted ? <select value={model} onChange={e => setModel(e.target.value)}>
+      {restricted ? <select name="model" value={model} onChange={e => setModel(e.target.value)}>
         {invalid && <option value={model} disabled>{t("모델 선택", "Choose a model")}</option>}
         {!live && <option value="">{term("auto")}</option>}
         {allowed.map(id => <option key={id} value={id} disabled={!!assignedWorker && !ids.has(id) && id !== model}>
@@ -147,11 +180,21 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
     }
   };
   const selected = projects.get(projectId);
+  const requirements: Requirement[] = [];
+  if (!selected) requirements.push([t("프로젝트 선택", "Select a project"), "[name=project_id]"]);
+  if (started && !title.trim()) requirements.push([t("제목 입력", "Enter a title"), "[name=title]"]);
+  if (utf8.encode(title.trim()).length > 512) requirements.push([t("제목 512바이트 이내", "Title up to 512 bytes"), "[name=title]"]);
+  if (!keepPrompt && !started) {
+    if (!prompt.trim()) requirements.push([t("작업 지시 입력", "Enter instructions"), "[name=prompt]"]);
+    else if (masked && hasRedaction(prompt)) requirements.push([t("작업 지시에서 가림 표시 제거", "Remove masked text from instructions"), "[name=prompt]"]);
+    else if (utf8.encode(prompt.trim()).length > 64_000) requirements.push([t("작업 지시 64,000바이트 이내", "Instructions up to 64,000 bytes"), "[name=prompt]"]);
+  }
+  if (selected?.allowed_models?.length && model && !selected.allowed_models.includes(model))
+    requirements.push([t("허용 모델 선택", "Select an allowed model"), "[name=model]"]);
+  if (dependencies.length > 128) requirements.push([t("선행 작업 최대 128개", "At most 128 dependencies"), "details summary"]);
   return <EditorDialog title={task ? t("작업 수정", "Edit task") : t("작업 생성", "New task")}
     submit={task ? t("변경 저장", "Save changes") : t("대기열에 추가", "Enqueue task")}
-    save={save} disabled={!selected || !!(selected.allowed_models?.length && model && !selected.allowed_models.includes(model)) ||
-      (!keepPrompt && (!prompt.trim() || masked && hasRedaction(prompt))) ||
-      stale || !!(started && !title.trim()) || dependencies.length > 128}
+    save={save} requirements={stale ? [[t("작업 상태가 변경되었습니다. 다시 열어 주세요.", "This task changed. Reopen the editor.")]] : requirements}
     message={task ? t("작업을 수정했습니다.", "Task updated.") : t("작업을 대기열에 추가했습니다.", "Task queued.")}>
     <div className="form-grid">
       <ProjectPicker value={projectId} set={id => {
@@ -164,7 +207,7 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
         <input type="number" min={0} max={100} required value={priority} onChange={e => setPriority(e.target.value)} />
       </Field>
       <Field label={started ? t("제목", "Title") : t("제목 (선택)", "Title (optional)")} wide>
-        <input data-focus placeholder={t("작업을 한 줄로 요약하세요", "Summarize the task")} value={title} onChange={e => setTitle(e.target.value)} />
+        <input name="title" data-focus placeholder={t("작업을 한 줄로 요약하세요", "Summarize the task")} value={title} onChange={e => setTitle(e.target.value)} />
       </Field>
       {issue && <p className="notice wide"><CircleAlert size={16} />
         {t(`외부 이슈 #${issue.number}의 제목입니다. 신뢰할 수 있는 지시만 직접 입력하세요.`,
@@ -174,7 +217,7 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
         hint={t("선택하지 않으면 원본을 유지합니다. 교체할 때는 비밀 정보를 제외하고 지시를 새로 작성하세요.",
           "Leave unchecked to preserve the original. Write new instructions without secrets to replace it.")} /></div>}
       <Field label={t("작업 지시", "Instructions")} wide>
-        <textarea rows={4} required readOnly={started || keepPrompt} placeholder={t("목표와 제약 조건, 완료 기준을 입력하세요.", "Describe goals, constraints and acceptance criteria.")}
+        <textarea name="prompt" rows={4} required readOnly={started || keepPrompt} placeholder={t("목표와 제약 조건, 완료 기준을 입력하세요.", "Describe goals, constraints and acceptance criteria.")}
           value={keepPrompt ? task?.prompt : prompt} onChange={e => setPrompt(e.target.value)} />
       </Field>
       {masked && replacePrompt && hasRedaction(prompt) && <small className="wide" role="alert">
@@ -224,13 +267,11 @@ function TaskEditor({ task, issue, ...pre }: Extract<Editor, { kind: "task" }>) 
         </div>
       </div>
     </details>}
-    {dependencies.length > 128 && <p className="notice negative" role="alert">{t("선행 작업은 최대 128개입니다.", "Select at most 128 dependencies.")}</p>}
     {selected && <small className="row wrap">{t("프로젝트 정책", "Project policy")}
       <span>Git Worktree · {term(selected.worktree ? "enabled" : "disabled")}</span>
       <span>Auto PR · {term(selected.auto_pr ? "enabled" : "disabled")}</span>
       <span>Auto Merge · {term(selected.auto_merge ? "enabled" : "disabled")}</span>
     </small>}
-    {stale && <p className="notice negative" role="alert">{t("작업 상태가 변경되었습니다. 다시 열어 주세요.", "This task changed. Reopen the editor.")}</p>}
   </EditorDialog>;
 }
 
@@ -256,15 +297,41 @@ function ProjectEditor({ project }: { project?: Project }) {
   const [paths, setPaths] = useState(project?.paths ?? {});
   const workers = all.workers.filter(w => w.host);
   const stale = project && JSON.stringify(projects.get(project.id)) !== JSON.stringify(project);
+  const publish = worktree && autoPR;
+  const repoName = repository(repo);
+  const branch = base.trim();
+  const requirements: Requirement[] = [];
+  if (!name.trim()) requirements.push([t("프로젝트 이름 입력", "Enter a project name"), "[name=project_name]"]);
+  else if (utf8.encode(name.trim()).length > 128)
+    requirements.push([t("프로젝트 이름 128바이트 이내", "Project name up to 128 bytes"), "[name=project_name]"]);
+  if (!path.trim()) requirements.push([t("프로젝트 경로 입력", "Enter the project path"), "[name=project_path]"]);
+  if (limited && !allowedModels.length)
+    requirements.push([t("허용 모델 선택", "Select an allowed model"), ".project-models input[type=search]"]);
+  if (repoName === null) requirements.push([t("GitHub 저장소 형식 확인", "Check the GitHub repository format"), "[name=repo]"]);
+  else if (publish && !repoName) requirements.push([t("GitHub 저장소 입력", "Enter a GitHub repository"), "[name=repo]"]);
+  if (publish && (!branch || branch === "HEAD" || /^(refs|origin)\//.test(branch)))
+    requirements.push([t("기본 브랜치 이름만 입력", "Enter a short base branch name"), "[name=base]"]);
+  else if (branch && (!/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(branch) || branch.includes("..") || branch.endsWith("/")))
+    requirements.push([t("기본 브랜치 형식 확인", "Check the base branch format"), "[name=base]"]);
+  if (keepTest && !worktree) requirements.push([t("가려진 테스트 명령 삭제 확인", "Confirm removal of the masked command"), ".remove-test input"]);
+  if (worktree && !keepTest) {
+    const hidden = test.findIndex(hasRedaction);
+    if (publish && !test.length) requirements.push([t("테스트 명령 추가", "Add a test command"), "[name=add_command]"]);
+    else if (test.length && !test[0].trim()) requirements.push([t("실행 파일 입력", "Enter the executable"), "[name=test_0]"]);
+    else if (masked && hidden >= 0) requirements.push([t("테스트 명령에서 가림 표시 제거", "Remove masked text from the command"), "[name=test_" + hidden + "]"]);
+  }
+  if (publish && autoMerge && !checks.trim())
+    requirements.push([t("필수 CI 검사 입력", "Enter required CI checks"), "[name=checks]"]);
   const save = async () => {
+    if (repoName === null) return;
     const body = {
-      name: name.trim(), path: path.trim(), repo: repo.trim(), base: base.trim(),
+      name: name.trim(), path: path.trim(), repo: repoName, base: branch,
       ...(persistent || project?.persistent ? { persistent } : {}),
       ...(autoApprove || project?.auto_approve ? { auto_approve: autoApprove } : {}),
       ...(limited || project?.allowed_models?.length ? { allowed_models: limited ? allowedModels : [] } : {}),
       ...(!keepTest ? { test: worktree ? test : [] } : {}),
       paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => value.trim())),
-      worktree, auto_pr: worktree && autoPR, auto_merge: worktree && autoPR && autoMerge, required_checks: lines(checks),
+      worktree, auto_pr: publish, auto_merge: publish && autoMerge, required_checks: lines(checks),
     };
     if (project) await request(resource("projects", project.id), "PATCH", changes(project, body));
     else {
@@ -277,14 +344,12 @@ function ProjectEditor({ project }: { project?: Project }) {
   };
   return <EditorDialog title={project ? t("프로젝트 수정", "Edit project") : t("프로젝트 추가", "Add project")}
     submit={project ? t("변경 저장", "Save changes") : t("프로젝트 추가", "Add project")} save={save}
-    disabled={!name.trim() || !path.trim() || (limited && !allowedModels.length) || stale || (keepTest && !worktree) ||
-      (masked && replaceTest && worktree && test.some(hasRedaction)) ||
-      (worktree && autoPR && ((!keepTest && !test.length) || (autoMerge && !checks.trim())))}>
+    requirements={stale ? [[t("프로젝트가 변경되었습니다. 다시 열어 주세요.", "This project changed. Reopen the editor.")]] : requirements}>
     <Field label={t("프로젝트 이름", "Project name")}>
-      <input data-focus required value={name} onChange={e => setName(e.target.value)} />
+      <input name="project_name" data-focus required value={name} onChange={e => setName(e.target.value)} />
     </Field>
     <Field label={t("허브의 프로젝트 경로", "Project path on hub")} hint={t("절대 경로는 로컬 전용입니다. 원격 워커 경로를 별도로 지정할 수 있습니다. 상대 경로는 SSH 전용입니다.", "Absolute paths are local unless mapped per remote worker below. Relative paths are SSH-only.")}>
-      <input className="mono" placeholder="/srv/projects/…" required value={path} onChange={e => setPath(e.target.value)} />
+      <input name="project_path" className="mono" placeholder="/srv/projects/…" required value={path} onChange={e => setPath(e.target.value)} />
     </Field>
     <div className="project-policy stack small">
       <CheckField label={t("Persistent 모드", "Persistent mode")} checked={persistent} set={setPersistent}
@@ -304,16 +369,23 @@ function ProjectEditor({ project }: { project?: Project }) {
       hint={t("변경 내용은 자동 커밋됩니다. Git 저장소가 아니면 해제하세요.", "Changes are committed automatically. Disable for non-Git projects.")}
       checked={worktree} set={checked => { setWorktree(checked); setReplaceTest(false); }} />
     <div className="form-grid">
-      <Field label={t("GitHub 저장소", "GitHub repository")}><input placeholder="owner/repo"
-        value={repo} required={autoPR && worktree} onChange={e => setRepo(e.target.value)} /></Field>
-      <Field label={t("기본 브랜치", "Base branch")}><input value={base} required={worktree} onChange={e => setBase(e.target.value)} /></Field>
+      <Field label={t("GitHub 저장소", "GitHub repository")} hint={repoName === null
+        ? t("owner/repo 또는 GitHub 저장소 주소만 입력하세요. 인증 정보나 하위 경로는 제외하세요.",
+          "Use owner/repo or a GitHub repository URL without credentials or extra paths.")
+        : t("GitHub 주소를 붙여넣으면 owner/repo로 변환합니다.", "Paste a GitHub URL to convert it to owner/repo.")}>
+        <input name="repo" placeholder="owner/repo" autoComplete="off" value={repo} required={publish} aria-invalid={repoName === null}
+          onChange={e => setRepo(e.target.value)} onBlur={() => { if (repoName !== null) setRepo(repoName); }} />
+      </Field>
+      <Field label={t("기본 브랜치", "Base branch")} hint={publish ? t("origin/ 없이 main처럼 입력하세요.", "Use a name like main without origin/.") : undefined}>
+        <input name="base" placeholder={publish ? "main" : "HEAD"} value={base} required={publish} onChange={e => setBase(e.target.value)} />
+      </Field>
     </div>
-    {masked && <CheckField label={worktree ? t("가려진 테스트 명령 전체 교체", "Replace masked test command")
+    {masked && <div className="remove-test"><CheckField label={worktree ? t("가려진 테스트 명령 전체 교체", "Replace masked test command")
       : t("가려진 테스트 명령 삭제", "Remove masked test command")}
       checked={replaceTest} set={setReplaceTest} hint={worktree
         ? t("기본적으로 원본을 유지합니다. 교체 시 비밀 정보를 제외하고 명령과 인수를 다시 입력하세요. 비워 두면 삭제됩니다.",
           "Keep the original by default. To replace it, enter the full command without secrets. Leaving it empty removes it.")
-        : t("워크트리 격리를 끄려면 테스트 명령 삭제를 확인하세요.", "Confirm removal of the test command to disable worktree isolation.")} />}
+        : t("워크트리 격리를 끄려면 테스트 명령 삭제를 확인하세요.", "Confirm removal of the test command to disable worktree isolation.")} /></div>}
     {worktree && !keepTest && <fieldset className="stack small">
       <legend>{t("테스트 명령", "Test command")}</legend>
       <small>{t("실행 파일과 각 인수를 따로 입력하세요. 셸 문법은 해석되지 않습니다.", "Enter the executable and each argument separately. No shell expansion.")}</small>
@@ -321,12 +393,12 @@ function ProjectEditor({ project }: { project?: Project }) {
         {t("가림 표시가 포함된 명령은 저장할 수 없습니다.", "Remove the redaction marker from the replacement.")}
       </small>}
       {test.map((arg, i) => <div key={i} className="row">
-        <input className="mono" required={i === 0} value={arg} placeholder={i === 0 ? "go" : i === 1 ? "test" : "./..."}
+        <input name={"test_" + i} className="mono" required={i === 0} value={arg} placeholder={i === 0 ? "go" : i === 1 ? "test" : "./..."}
           aria-label={i === 0 ? t("실행 파일", "Executable") : t(`인수 ${i}`, `Argument ${i}`)}
           onChange={e => setTest(test.with(i, e.target.value))} />
         <IconButton icon={X} label={t("항목 제거", "Remove field")} onClick={() => setTest(test.filter((_, index) => index !== i))} />
       </div>)}
-      <button className="btn small self" type="button" onClick={() => setTest([...test, ""])}><Plus size={14} />
+      <button name="add_command" className="btn small self" type="button" onClick={() => setTest([...test, ""])}><Plus size={14} />
         {test.length ? t("인수 추가", "Add argument") : t("명령 추가", "Add command")}
       </button>
     </fieldset>}
@@ -335,7 +407,7 @@ function ProjectEditor({ project }: { project?: Project }) {
       {autoPR && <CheckField label={t("검증 후 자동 병합", "Merge automatically after verification")} checked={autoMerge} set={setAutoMerge}
         hint={t("기본 브랜치에 변경을 게시할 수 있습니다. 필수 검사를 지정하세요.", "Can publish changes to the base branch. Specify required checks.")} />}
       {autoPR && <Field label={t("필수 CI 검사 (한 줄에 하나)", "Required CI checks (one per line)")}>
-        <textarea required={autoMerge} rows={2} value={checks} onChange={e => setChecks(e.target.value)} />
+        <textarea name="checks" required={autoMerge} rows={2} value={checks} onChange={e => setChecks(e.target.value)} />
       </Field>}
     </>}
     {!!workers.length && <details className="advanced">
@@ -345,7 +417,6 @@ function ProjectEditor({ project }: { project?: Project }) {
         {workers.map(w => <Field key={w.id} label={w.name}><input value={paths[w.id] ?? ""} onChange={e => setPaths({ ...paths, [w.id]: e.target.value })} /></Field>)}
       </div>
     </details>}
-    {stale && <p className="notice negative" role="alert">{t("프로젝트가 변경되었습니다. 다시 열어 주세요.", "This project changed. Reopen the editor.")}</p>}
   </EditorDialog>;
 }
 
@@ -374,7 +445,9 @@ function WorkerEditor({ worker }: { worker?: Worker }) {
       <input required className="mono" value={root} onChange={e => setRoot(e.target.value)} placeholder="/srv/projects" />
     </Field></>}
     <div className="form-grid">
-      <Field label={t("최대 동시 세션", "Concurrent sessions")}>
+      <Field label={t("최대 동시 세션", "Concurrent sessions")}
+        hint={t(`모든 워커에 허브 전체 한도 ${all.settings.max_agents}개가 적용됩니다.`,
+          `All workers share a hub limit of ${all.settings.max_agents}.`)}>
         <input type="number" min={1} max={32} required value={slots} onChange={e => setSlots(e.target.value)} />
       </Field>
       <Field label={t("가중치", "Weight")}>
@@ -422,7 +495,9 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
   const session = item.kind === "model" ? item.session : undefined;
   const allowed = session && projects.get(session.project_id)?.allowed_models;
   const live = session && ["running", "waiting"].includes(session.status);
-  const requested = session && all.agents.find(a => a.session_id === session.id)?.thinking;
+  const agent = session && all.agents.find(a => a.task_id === session.task_id && a.session_id === session.id);
+  const requested = agent?.thinking;
+  const retired = !!session && !agent;
   const role = item.kind === "role" ? item.role : "";
   const policy: Policy | undefined = all.settings.roles?.[role];
   const [model, setModel] = useState(session?.model ?? policy?.model ?? "");
@@ -430,7 +505,7 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
   const [thinking, setThinking] = useState(initialThinking);
   const [failover, setFailover] = useState((policy?.failover ?? []).join("\n"));
   return <EditorDialog title={session ? t("세션 모델 변경", "Change session model") : term(role) + " · " + term("model")}
-    disabled={!!(allowed?.length && model && !allowed.includes(model))}
+    disabled={retired || !!(allowed?.length && model && !allowed.includes(model))}
     submit={t("변경 저장", "Save changes")} save={async () => {
       const payload = { model: model.trim(), thinking };
       if (session) {
@@ -440,7 +515,9 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
         await request(resource("sessions", session.id), "PATCH", update);
       } else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
     }}>
-    {session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
+    {retired ? <p className="notice" role="status">{t("이 세션은 종료되었습니다. 다음 세션에서 모델을 변경하세요.",
+      "This session has ended. Change the model in the next session.")}</p> :
+      session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
     <div className="form-grid">
       <ModelFields persistent={session && projects.get(session.project_id)?.persistent} allowed={allowed} assignedWorker={session?.worker_id} live={live} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
     </div>

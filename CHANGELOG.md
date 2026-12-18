@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+- Split large text changes into resumable, read-only review sessions with
+  a final cross-file verdict for the original commit. Each session goes
+  through the scheduler and budget checks. See [review recovery](docs/releases/v1.2.0.md).
+- Added `catdori task inspect ID` to locate committed local work and check
+  test and review evidence. Use `--path` for a checkout with matching HEAD.
+- Show missing project and task fields, accept GitHub clone URLs in the
+  project editor and explain why tasks wait for workers. The dashboard
+  distinguishes partial reviews, verification failures and final approval.
+
+## 1.1.1
 
 - Fixed a worker failure when OMP 19.7.0 announces a retry with a fractional
   delay. CatDori now rounds the displayed wait up to a whole millisecond.

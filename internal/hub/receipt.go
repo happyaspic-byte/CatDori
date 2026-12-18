@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -185,6 +186,9 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	if !snap.Terminal() || snap.More {
 		if r.Cursor != prev {
 			a.Progress = min(90, 10+int(r.Cursor))
+			if a.Mode == "review" {
+				a.Progress = t.ReviewProgress.percent(a.Progress)
+			}
 			q.saveAgent(&a)
 			q.progress(&t)
 		}
@@ -247,6 +251,10 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 			a.Evidence = append(a.Evidence, name)
 		}
 	}
+	if snap.ReviewPart != nil {
+		q.reviewStarted(&t, &r, *snap.ReviewPart)
+	}
+	request := r.Job
 	// Save a minimal receipt, not another copy of the request or transcript.
 	r.Finished, r.SHA, r.Test = q.now, snap.SHA, snap.Test
 	if snap.Result.State.Model != "" {
@@ -288,7 +296,7 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 	p := must[Project](q, "project", t.ProjectID)
 	proofErr := routing.ValidateProof(a.Workflow, a.Evidence)
 	if proofErr == nil {
-		proofErr = q.verify(&t, &a, p, snap)
+		proofErr = q.verify(&t, &a, p, &request, snap)
 	}
 	if proofErr != nil {
 		r.Error = "verification: " + short(redact.Text(proofErr.Error()), 2048)
@@ -296,12 +304,17 @@ func (q *transaction) receipt(sent attempt, snap worker.Snapshot, ack bool) erro
 		if interrupted {
 			a.Status = t.Status
 			q.saveAgent(&a)
+			q.put("task", t.ID, t.ProjectID, t)
 			q.incident(t, a, "verification", proofErr.Error())
 			q.log("warn", "receipt.invalid", t.ID, proofErr.Error())
 		} else {
 			q.incident(t, a, "verification", proofErr.Error())
 			q.stop(&t, &a, proofErr.Error())
 		}
+		return q.err
+	}
+	if a.Mode == "review" && t.ReviewProgress != nil && !t.ReviewProgress.Complete {
+		q.continueReview(&t, &a, interrupted)
 		return q.err
 	}
 	a.Progress = 100
@@ -474,6 +487,11 @@ func (q *transaction) applyEvent(t *Task, a *planStep, r *attempt, e worker.Even
 		q.recordUsage(t, r, a.SessionID, v.Model, *v.Usage, e.Time)
 	}
 	switch v.Kind {
+	case "review_part":
+		var part worker.ReviewPart
+		if json.Unmarshal([]byte(v.Text), &part) == nil {
+			q.reviewStarted(t, r, part)
+		}
 	case "ready":
 		// OMP emits this immediately before the request, after startup checks.
 		r.InferenceReady = true
@@ -555,6 +573,9 @@ func (q *transaction) failure(t *Task, a *planStep, snap worker.Snapshot) {
 		a.Next = q.now.Add(max(f.Delay, 2*time.Second))
 		a.Status = Queued
 		a.Progress = 0
+		if a.Mode == "review" {
+			a.Progress = t.ReviewProgress.percent(0)
+		}
 		q.saveAgent(a)
 		if t.Status != Waiting {
 			q.transition(t, Queued, "backoff: "+f.Class)

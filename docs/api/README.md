@@ -72,10 +72,15 @@ empty. Use the string ID to join resources.
 | `schedules`, `settings`, `integrations` | UTC timers, role and admission policies, connector status |
 | `usage`, `logs` | Metered deltas by attempt and the latest 500 audit and diagnostic events |
 
+The snapshot's `active_attempts` counts current hub reservations across all
+workers. Compare it to `settings.max_agents`. A worker's `active` also takes
+its latest probe into account and may differ from the hub count.
+
 A worker's `succeeded` state reports its execution result. The hub still
 checks activation, tests and review before accepting a task. Inspect
 `status`, `reason` and `evidence` together. The attempt ID links usage rows.
-`attempt_number` starts at one for each agent. A missing charge is identified
+`attempt_number` starts at one for each agent and resets for a fresh
+review part or the final cross-file review. A missing charge is identified
 by `cost_known: false`, incomplete token reporting by `tokens_missing: true`.
 Do not bill from unconfirmed values.
 
@@ -85,6 +90,16 @@ Git revision. `merge_receipt_sha` is the commit in a successful merge reply.
 The hub checks it against `merged_sha` from the pull request. A true
 `needs_ci_refresh` indicates that regression completed and a subsequent PR
 and CI observation is required before cleanup.
+
+A split Git review adds optional `review_progress` to the task. It contains
+`parts`, `approved`, `bytes`, `digest` and `complete`. The byte count describes
+the original patch. The digest binds the ordered plan to the original
+revisions. Attempt reports and review sessions may include `review_part` with the same plan
+metadata and a one-based `number`. The final review has number `parts + 1`.
+Even when `approved == parts`, wait for `complete` and check `review_sha`
+against the task commit. A successful worker turn can still carry a
+`verification:` error. The retry action resumes unfinished steps under the
+original project policy. It never grants an approval.
 
 ## Write resources
 

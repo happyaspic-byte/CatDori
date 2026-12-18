@@ -7,11 +7,13 @@ import (
 
 	"github.com/happyaspic-byte/CatDori/internal/gitops"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
+	"github.com/happyaspic-byte/CatDori/internal/worker"
 )
 
 // AttemptReport is a diagnostic projection. A worker success is only a
 // claim. The gate separately checks its evidence before advancing a task.
 type AttemptReport struct {
+	ReviewPart   *worker.ReviewPart `json:"review_part,omitempty"`
 	ID           string             `json:"id"`
 	TaskID       string             `json:"task_id"`
 	AgentID      string             `json:"agent_id"`
@@ -51,7 +53,7 @@ func (q *transaction) attempts(taskID string) []AttemptReport {
 				Role: r.Job.Role, Mode: r.Job.Mode, Model: cmp.Or(r.ObservedModel, r.Job.Model), Workflow: r.Job.Workflow,
 				Number: r.Number, State: r.State, Stage: r.Stage, StartedAt: reportedAt(r.Started), Heartbeat: reportedAt(r.Heartbeat),
 				LastProgress: reportedAt(r.LastProgress), FinishedAt: reportedAt(r.Finished),
-				Cursor: r.Cursor, Misses: r.Misses, Error: redact.Text(r.Error), SHA: r.SHA, Test: r.Test,
+				ReviewPart: r.ReviewPart, Cursor: r.Cursor, Misses: r.Misses, Error: redact.Text(r.Error), SHA: r.SHA, Test: r.Test,
 			})
 		}
 	}

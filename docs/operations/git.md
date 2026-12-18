@@ -60,9 +60,9 @@ session IDs. This verdict supplies no commit evidence or publication rights.
   index flags or changed head invalidate the result. A zero exit code cannot
   prove that a poorly configured test command ran meaningful tests.
 - Independent review receives the original base, exact head and an escaped,
-  redacted diff. A binary, invalid UTF-8, empty or over-96-KiB encoded change
-  set needs manual inspection or a smaller task. The worker checks the tree
-  again after review. Approval must name the current SHA. Push sends that
+  redacted diff. Large text changes use the split review below. The worker
+  checks the tree again after each review. Approval must name the current
+  SHA. Push sends that
   object ID and checks the remote branch after a non-forced push.
 - PR creation checks the task branch across all target branches before
   writing. A retargeted PR must be inspected before resubmission. The hub
@@ -110,6 +110,44 @@ session IDs. This verdict supplies no commit evidence or publication rights.
   retains the previous checkout for inspection. Re-test, independently
   review and submit the rollback as a new PR. Never rewrite shared history.
 
+## Locate a task commit and resume a review
+
+Run these commands on the hub as the installation user. Replace `TASK_ID`
+with the full ID shown in **Tasks**.
+
+```sh
+catdori task inspect TASK_ID
+catdori task inspect TASK_ID --path
+catdori task attempts TASK_ID
+catdori task evidence TASK_ID
+```
+
+`inspect` compares the saved commit with the registered local task checkout.
+It reports the starting revision, HEAD, path and number of changed file paths
+between the two commits. Renames count as a removal and an addition.
+`--path` requires a matching HEAD. Neither command checks uncommitted edits,
+build artifacts or ignored files. For SSH tasks check the original worker.
+`test_configured` reports whether the current project has a test command.
+`test_matches_commit` also requires its matching successful receipt.
+A missing test or review receipt leaves that verification unconfirmed.
+
+The worker splits text diffs at file boundaries, then hunks and complete lines
+as needed. Both the raw change in each part and its escaped JSON must fit
+96 KiB. Each part uses a new read-only session. A final session examines
+cross-file interactions with read-only tools, a bounded index and short
+reviewer observations. The index reports omitted names. Each turn consumes
+time and may incur charges. All parts and the final review must pass.
+A rejected part stops the task. Check its transcript before retrying.
+
+When only the reviewer failed, **Retry review** queues the unfinished review
+on the original worker. For old size failures, first
+[upgrade the hub and worker](../releases/v1.2.0.md). A CLI retry queues
+all unfinished steps. Keep the original project policy, base, branch,
+commit and clean worktree. Changed plans are rejected. Split the task or
+review manually if the patch exceeds 8 MiB, needs over 128 parts, contains
+a line that cannot fit, or is empty, binary, invalid UTF-8 or unsafe to split
+after redaction. Manual inspection does not grant automatic publication.
+
 ## 한국어 운영 안내
 
 신뢰 범위마다 별도의 일반 사용자 계정으로 워커를 실행합니다. Git 2.34 이상,
@@ -136,8 +174,29 @@ Git 설정과 객체를 공유하며 저장소 훅과 테스트는 워커 권한
 워크트리의 모든 무시되지 않은 파일이 커밋 대상이므로 비밀정보는 외부에 두세요.
 이슈·PR·저장소의 내용은 권한을 부여하지 않습니다. 테스트 명령·출력 해시,
 소요 시간, 종료 코드와 리뷰 결과가 커밋 SHA에 연결됩니다. 변경 후에는 다시
-검증해야 합니다. 독립 검수에 사용할 수 없는 이진 파일, UTF-8 오류, 빈 변경 또는
-인코딩 후 96 KiB 초과 변경은 수동 검토하거나 작업을 분할하세요.
+검증해야 합니다.
+
+`catdori task inspect 작업ID`는 등록된 로컬 워크트리의 경로, 시작 커밋, HEAD,
+변경 경로 수와 검증 기록을 보여 줍니다. 이름 변경은 삭제와 추가로 계산합니다.
+`--path`는 HEAD가 작업 커밋과 일치할 때만 경로를 출력합니다. 미커밋 변경,
+무시된 파일, 빌드 결과물은 검사하지 않습니다. 원격 작업은 원래 워커에서
+확인하세요. `test_configured`는 현재 프로젝트의 테스트 명령 설정 여부이고,
+`test_matches_commit`은 해당 명령의 성공 기록이 현재 커밋과 일치하는지 나타냅니다.
+
+큰 변경은 파일, 변경 블록, 줄 경계를 따라 원문과 JSON이 각각 96 KiB 이내가
+되도록 나눕니다. 각 부분을 독립적인 읽기 전용 세션에서 검토하고 마지막 세션에서
+파일 간 영향을 확인합니다. 종합 리뷰에는 크기를 제한한 파일 목록과 각 검토자의
+짧은 메모가 제공됩니다. 목록에서 빠진 파일 수는 별도로 표시합니다. 각 세션에는
+시간과 비용이 들 수 있습니다. 모든 부분과 종합 리뷰가 승인되어야 합니다.
+
+부분 리뷰가 거절되면 해당 세션을 확인하세요. 작성이 끝나고 리뷰만 실패했다면
+**리뷰 재시도**로 첫 미승인 부분부터 다시 검토합니다. CLI 재시도는 미완료
+단계를 모두 대기열에 추가합니다. 기존 프로젝트 정책, 시작 커밋, 브랜치,
+작업 커밋과 깨끗한 워크트리를 유지하세요. 이전 버전에서 96 KiB 제한에 걸렸다면
+[허브와 워커부터 업데이트](../releases/v1.2.0.md)하세요. 8 MiB 또는 128개
+부분을 넘는 변경, 한 부분에 들어가지 않는 긴 줄, 빈 변경, 바이너리, UTF-8 오류,
+민감 정보 처리 후 안전하게 나눌 수 없는 변경은 작업을 분리하거나 직접 검토해야
+합니다. 수동 검토만으로 자동 게시가 허용되지는 않습니다.
 
 관리형 Git 워크트리 없이 작업하는 경우에도 독립 검수를 배정할 수 있습니다.
 검수자는 작성자의 인계문이나 사용자 지시를 추가로 받지 않고 별도 세션에서 파일을

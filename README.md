@@ -76,6 +76,11 @@ Inspect `catdori task evidence TASK_ID`. A local commit stays available on
 its task branch. A local revert alone cannot repair an already merged branch.
 Configure publication only after reading the [Git guide](docs/operations/git.md).
 
+Run `catdori task inspect TASK_ID` to locate a local worktree and check
+the saved commit, tests and independent review. Large text changes are
+reviewed in parts, followed by a final cross-file review. If a previous
+version stopped at 96 KiB, [resume the existing review](docs/releases/v1.2.0.md).
+
 Use `catdori --help` or append `--help` to any command. Use `--json` for
 automation and a unique, stable `--request-id` when retrying a submission.
 The [HTTP API](docs/api/README.md) documents authorization and lifecycle rules.

@@ -1,0 +1,25 @@
+.form-guidance:not(:empty) {
+  display: flex;
+  gap: 8px 12px;
+  align-items: baseline;
+  flex: none;
+  max-height: 18dvh;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  padding: 10px 23px;
+  background: var(--soft);
+  font-size: 12px;
+  color: var(--sub);
+}
+.form-guidance strong { flex: none; }
+.form-guidance .row { gap: 4px 14px; }
+.form-guidance .text-button {
+  min-height: 24px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: normal;
+}
+@media (max-width: 600px) {
+  .form-guidance:not(:empty) { padding: 8px 16px; }
+}
