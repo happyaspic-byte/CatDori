@@ -46,6 +46,10 @@ function makeSnapshot(role: User["role"]): Snapshot {
     }, {
       ...task, id: "t4", title: "Prepare environment", status: "blocked", progress: 0, attempts: 0, project_id: "p2",
       dependencies: [], reason: "Waiting for capacity", workflow: "",
+    }, {
+      ...task, id: "t5", title: "Old archived task", status: "completed", workflow: "", progress: 100,
+      created_at: timestamp(30), updated_at: timestamp(20), finished_at: timestamp(20), archived_at: timestamp(18),
+      dependencies: [], result: "Finished long ago.", commit: "3".repeat(40), branch: "feature/old-types",
     }],
     agents: [{ id: "a1", task_id: "t1", session_id: "s1", worker_id: "local", role: "backend", stage: 1,
       status: "running", progress: 45, model: task.model, thinking: "medium", workflow: task.workflow,
@@ -126,6 +130,11 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
       }
       if (path === "tasks/t1/pause") state.tasks[0].status = "paused";
       if (path === "tasks/t1/resume") state.tasks[0].status = "running";
+      const archived = path.match(/^tasks\/([^/]+)\/(archive|unarchive)$/);
+      if (archived) {
+        const target = state.tasks.find(item => item.id === archived[1]);
+        if (target) target.archived_at = archived[2] === "archive" ? timestamp() : "";
+      }
       if (path === "approvals/r1/approve") state.approvals[0].status = "approved";
       if (path === "approvals/r1/reject") state.approvals[0].status = "rejected";
       await route.fulfill({ json: { ok: true } });
@@ -149,11 +158,14 @@ export async function simulator(page: Page, role: User["role"] = "admin") {
       { id: "m1", session_id: "s1", kind: "user", text: "What changed?", created_at: timestamp(1) },
       { id: "m2", session_id: "s1", kind: "assistant", text: "<strong>Literal text</strong>", created_at: timestamp() },
     ] });
-    if (path === "tasks/t2/evidence") return route.fulfill({ json: {
-      author: "s1", reviewer: "s2", test_sha: "2".repeat(40), review_sha: "2".repeat(40),
-      pushed_sha: "2".repeat(40), merged_sha: "", pull_id: "gh1",
-      test: { sha: "2".repeat(40), passed: true, exit_code: 0, duration_ms: 120, output_sha256: "a".repeat(64), command_sha256: "b".repeat(64) },
-    } });
+    if (path === "tasks/t2/evidence" || path === "tasks/t5/evidence") {
+      const sha = path.startsWith("tasks/t5") ? "3".repeat(40) : "2".repeat(40);
+      return route.fulfill({ json: {
+        author: "s1", reviewer: "s2", test_sha: sha, review_sha: sha,
+        pushed_sha: sha, merged_sha: "", pull_id: path.startsWith("tasks/t5") ? "" : "gh1",
+        test: { sha, passed: true, exit_code: 0, duration_ms: 120, output_sha256: "a".repeat(64), command_sha256: "b".repeat(64) },
+      } });
+    }
     errors.push("Unhandled route " + path);
     return route.fulfill({ status: 404, json: { error: "Unexpected route" } });
   });

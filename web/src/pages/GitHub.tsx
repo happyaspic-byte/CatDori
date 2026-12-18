@@ -37,7 +37,7 @@ export function TaskEvidence({ task }: { task: Task }) {
   const plan = task.review_progress;
   const reviewed = !!e && !!e.review_sha && e.review_sha === task.commit && !!e.reviewer && !!e.author &&
     e.reviewer !== e.author && (!plan || (plan.complete && plan.approved === plan.parts));
-  const canRevert = admin && e?.merged_sha && !e.revert && !e.uncertain && terminal.includes(task.status) && !all.agents.some(a => a.task_id === task.id && a.role === "rollback");
+  const canRevert = admin && e?.merged_sha && !e.revert && !e.uncertain && terminal.includes(task.status) && !task.archived_at && !all.agents.some(a => a.task_id === task.id && a.role === "rollback");
   return <Panel title={t("커밋 검증 근거", "Commit evidence")} icon={GitPullRequest}>
     <ErrorMessage error={error} retry={() => setCount(n => n + 1)} />
     {!e && !error && <Spinner />}

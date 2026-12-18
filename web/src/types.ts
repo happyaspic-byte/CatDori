@@ -77,6 +77,7 @@ export type Task = {
   created_at: string;
   updated_at: string;
   finished_at: string;
+  archived_at?: string;
   commit: string;
   branch: string;
   review_progress?: ReviewPlan & { approved: number; complete: boolean };

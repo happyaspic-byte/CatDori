@@ -65,6 +65,13 @@ export function gitURL(url: string) {
 
 export const editable: TaskState[] = ["queued", "paused", "blocked"];
 export const terminal: TaskState[] = ["completed", "failed", "canceled"];
+export const archiveFilters = ["hide", "all", "only"] as const;
+export type ArchiveFilter = (typeof archiveFilters)[number];
+export function filterArchived(tasks: Task[], filter: ArchiveFilter) {
+  if (filter === "all") return tasks;
+  if (filter === "only") return tasks.filter(task => !!task.archived_at);
+  return tasks.filter(task => !task.archived_at);
+}
 export type TaskAction = "pause" | "resume" | "retry" | "cancel";
 
 export function actionsFor(status: TaskState): TaskAction[] {
