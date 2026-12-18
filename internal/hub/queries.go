@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/happyaspic-byte/CatDori/internal/githubwatch"
 	"github.com/happyaspic-byte/CatDori/internal/instance"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
 	"github.com/happyaspic-byte/CatDori/internal/routing"
@@ -40,6 +41,10 @@ func (h *Hub) snapshot(q *transaction, user User, resource, archived string) Sna
 	}
 	if want("schedules") {
 		s.Schedules = all[Schedule](q, "schedule")
+	}
+	if want("watches") || want("watch_items") {
+		s.Watches = all[githubwatch.Watch](q, "watch")
+		s.WatchItems = list[githubwatch.Item](q, "watch_item", "ORDER BY rowid DESC LIMIT 200")
 	}
 	if want("logs") {
 		s.Logs = list[Log](q, "log", "ORDER BY rowid DESC LIMIT 500")
@@ -175,6 +180,15 @@ func (h *Hub) queryArchived(ctx context.Context, user User, resource, key, actio
 				out = must[Project](q, "project", key)
 			case "pulls/":
 				out = must[Pull](q, "pull", key)
+			case "watches/":
+				out = must[githubwatch.Watch](q, "watch", key)
+			case "watches/items":
+				must[githubwatch.Watch](q, "watch", key)
+				items, e := githubwatch.ListItems(ctx, q.Tx, key)
+				if e != nil {
+					return e
+				}
+				out = items
 			default:
 				return missing("route")
 			}
@@ -248,6 +262,10 @@ func (h *Hub) queryArchived(ctx context.Context, user User, resource, key, actio
 			out = s.Usage
 		case "settings":
 			out = s.Settings
+		case "watches":
+			out = s.Watches
+		case "watch_items":
+			out = s.WatchItems
 		default:
 			return missing("route")
 		}

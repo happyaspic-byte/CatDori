@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Added a GitHub repository watch layer (`internal/githubwatch`) that polls
+  registered repositories on the hub's duty loop (default 300 seconds) and
+  records each pull request head or issue update once under a durable
+  deduplication key. Open pull requests and issues become ordinary read-only
+  `review` or `analysis` tasks; `act` mode may request fix tasks and post one
+  summary comment per completed task. GitHub text is fenced as untrusted data
+  in prompts. `observe` mode makes no GitHub write requests and never
+  schedules writable work. Manage watches with `catdori watch add`, `list`,
+  `show`, `update`, `items` and `remove` commands and the admin-only `watches`
+  API routes.
+- Made merge permission explicit as the **Merge permission (Auto-merge)**
+  switch in project settings (with the `auto_pr` and required-check
+  prerequisites and admin-only access), and added `catdori project update ID`
+  with `--auto-merge=true|false` and the other project flags. Watch tasks
+  never bypass the existing merge gate: with `auto_merge=false` they stop at
+  the pull request awaiting manual merge. See the [Git guide](docs/operations/git.md).
 - Archive completed, failed or canceled tasks from the Kanban Finished column
   (individually or by selecting all) or a task's detail page. Archived tasks
   are hidden from the default task list and Kanban; the Archive filter shows

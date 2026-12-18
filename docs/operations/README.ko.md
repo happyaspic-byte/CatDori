@@ -153,7 +153,8 @@ catdori task evidence "$EDIT_ID"
 - **승인** 화면에서 요청한 세션, 도구, 경로와 내용을 확인합니다. 기본 승인 모드 `write`는 OMP의 읽기와 쓰기 도구를 자동 허용하고 실행 도구는 묻습니다. 쓰기도 매번 확인하려면 `always-ask`를 선택하고 OMP의 개별 도구 정책도 점검하세요. 프로젝트에 등록한 테스트는 운영자가 미리 허용한 명령입니다.
 - 작업 종료 후 `task status`의 `commit`과 `task evidence`의 `test_sha`, `review_sha`가 같은지, `author`와 `reviewer`가 다른지 확인합니다. 커밋이 바뀌면 다시 검증하세요. 큰 텍스트 변경은 부분별로 검토한 뒤 종합 리뷰를 진행합니다. 이전 버전에서 96 KiB 제한에 걸렸다면 [기존 리뷰 복구 절차](../releases/v1.2.0.md)를 따르세요.
 - GitHub를 연결하려면 허브를 중지하고 `catdori setup`에서 필요한 저장소 권한만 가진 API 토큰을 입력합니다. 워커에는 별도 Git 인증이 필요합니다. 프로젝트에 `--repo 소유자/저장소`와 명시적인 기준 브랜치를 지정하고 `catdori project issues "$PROJECT_ID"`로 조회합니다. 이슈 본문과 저장소 파일은 권한을 부여하는 지시로 취급하지 마세요.
-- `--auto-pr`은 워크트리, 저장소, 기준 브랜치, 테스트 명령을 갖춘 경우 검증 후 푸시와 PR 생성을 허용합니다. `--auto-merge`에는 추가로 `--required-check`에 실제 필수 검사 이름을 지정해야 합니다. 브랜치 보호, CI, 병합 후 회귀 테스트까지 확인하고 활성화하세요. `catdori task rollback 작업ID`는 병합 되돌리기 커밋을 로컬에 준비합니다. 재검수와 새 PR이 필요합니다. [Git과 GitHub 운영](git.md)
+- `--auto-pr`은 워크트리, 저장소, 기준 브랜치, 테스트 명령을 갖춘 경우 검증 후 푸시와 PR 생성을 허용합니다. `--auto-merge`(병합 권한)에는 추가로 `--required-check`에 실제 필수 검사 이름을 지정해야 합니다. 브랜치 보호, CI, 병합 후 회귀 테스트까지 확인하고 활성화하세요. 이미 등록한 프로젝트는 `catdori project update ID --auto-merge=true|false`로 켜고 끌 수 있고, 대시보드 **프로젝트 → 수정 → 병합 권한 (Auto-merge)** 스위치도 같습니다. 조회자는 변경할 수 없습니다. `catdori task rollback 작업ID`는 병합 되돌리기 커밋을 로컬에 준비합니다. 재검수와 새 PR이 필요합니다. [Git과 GitHub 운영](git.md)
+- `catdori watch add 소유자/저장소 --project ID --mode observe`로 저장소 감시를 등록하면 열린 PR과 이슈를 주기적으로 확인해 개정마다 한 번씩 `review`·`analysis` 작업으로 만듭니다. `observe` 모드는 GitHub에 쓰지 않으며, `act` 모드에서만 코멘트와 수정 PR을 시도합니다. 같은 개정은 허브를 재시작해도 다시 작업을 만들지 않으며, 병합은 위의 병합 권한과 기존 병합 게이트를 통과해야 합니다.
 
 ## 작업 제어와 비용
 

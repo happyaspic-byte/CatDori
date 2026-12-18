@@ -3,6 +3,7 @@
 package hub
 
 import (
+	"github.com/happyaspic-byte/CatDori/internal/githubwatch"
 	"github.com/happyaspic-byte/CatDori/internal/gitops"
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 	"github.com/happyaspic-byte/CatDori/internal/routing"
@@ -237,25 +238,27 @@ type Settings struct {
 	TimeoutSec    int                     `json:"timeout_sec"`
 }
 type Snapshot struct {
-	ActiveAttempts int        `json:"active_attempts"`
-	Users          []User     `json:"users,omitempty"`
-	RestorePending bool       `json:"restore_pending"`
-	User           User       `json:"user"`
-	Version        string     `json:"version"`
-	StartedAt      string     `json:"started_at"`
-	Projects       []Project  `json:"projects"`
-	Tasks          []Task     `json:"tasks"`
-	Sessions       []Session  `json:"sessions"`
-	Agents         []Agent    `json:"agents"`
-	Workers        []Worker   `json:"workers"`
-	Models         []Model    `json:"models"`
-	Workflows      []Workflow `json:"workflows"`
-	Approvals      []Approval `json:"approvals"`
-	Pulls          []Pull     `json:"pulls"`
-	Schedules      []Schedule `json:"schedules"`
-	Logs           []Log      `json:"logs"`
-	Usage          []Usage    `json:"usage"`
-	Settings       Settings   `json:"settings"`
+	ActiveAttempts int                 `json:"active_attempts"`
+	Users          []User              `json:"users,omitempty"`
+	RestorePending bool                `json:"restore_pending"`
+	User           User                `json:"user"`
+	Version        string              `json:"version"`
+	StartedAt      string              `json:"started_at"`
+	Projects       []Project           `json:"projects"`
+	Tasks          []Task              `json:"tasks"`
+	Sessions       []Session           `json:"sessions"`
+	Agents         []Agent             `json:"agents"`
+	Workers        []Worker            `json:"workers"`
+	Models         []Model             `json:"models"`
+	Workflows      []Workflow          `json:"workflows"`
+	Approvals      []Approval          `json:"approvals"`
+	Pulls          []Pull              `json:"pulls"`
+	Schedules      []Schedule          `json:"schedules"`
+	Logs           []Log               `json:"logs"`
+	Usage          []Usage             `json:"usage"`
+	Settings       Settings            `json:"settings"`
+	Watches        []githubwatch.Watch `json:"watches"`
+	WatchItems     []githubwatch.Item  `json:"watch_items"`
 }
 
 // The durable private records below are deliberately separate from the above DTOs.

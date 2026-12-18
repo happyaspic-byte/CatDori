@@ -150,7 +150,7 @@ func (q *transaction) put(kind, key, parent string, v any) {
 	}
 	q.exec("INSERT INTO records(kind,id,parent,data) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET parent=excluded.parent,data=excluded.data", kind, key, parent, string(b))
 	switch kind {
-	case "task", "project", "worker", "dialog", "session", "message", "settings", "schedule", "log", "pull", "usage", "agent":
+	case "task", "project", "worker", "dialog", "session", "message", "settings", "schedule", "log", "pull", "usage", "agent", "watch", "watch_item":
 		q.changed = true
 	}
 }

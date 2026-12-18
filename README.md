@@ -14,7 +14,12 @@ reviewer to inspect the exact commit. Publishing a PR and automatic merging
 are separate opt-ins. A disconnected worker retains its assignment until the
 hub can reconcile its receipt. Finished tasks can be archived from the Kanban
 board or a task page; archiving hides them from default lists while keeping
-their evidence, usage and review history available.
+their evidence, usage and review history available. A repository watch
+(`catdori watch`) polls registered GitHub repositories for open pull requests
+and issues, records each revision once and triages it into read-only review
+or analysis tasks (or fix tasks in `act` mode). `observe` mode makes no
+GitHub writes; merging stays behind the project's **Merge permission
+(Auto-merge)** switch and the existing verification gate.
 
 ## Install on Ubuntu
 
@@ -92,6 +97,7 @@ The [HTTP API](docs/api/README.md) documents authorization and lifecycle rules.
 | Concern | Guide |
 | --- | --- |
 | Sessions, custom providers, 9router-go, MCP and skills | [OMP](docs/operations/omp.md) |
+| GitHub verification, merge permission and repository watch | [Git and GitHub](docs/operations/git.md) |
 | Task planning, thinking, failover and native workflows | [Routing](docs/operations/routing.md) |
 | Worker scopes, host keys, admission and recovery | [SSH workers](docs/operations/workers.md) |
 | Discord, Telegram and Slack | [Channels, buttons and artifacts](docs/operations/messaging.md) |

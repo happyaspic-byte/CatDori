@@ -403,9 +403,14 @@ function ProjectEditor({ project }: { project?: Project }) {
       </button>
     </fieldset>}
     {worktree && <>
-      <CheckField label={t("PR 자동 생성", "Create pull requests automatically")} hint={t("저장소와 기본 브랜치, 테스트 명령이 필요합니다.", "Requires a repository, base branch and test command.")} checked={autoPR} set={setAutoPR} />
-      {autoPR && <CheckField label={t("검증 후 자동 병합", "Merge automatically after verification")} checked={autoMerge} set={setAutoMerge}
-        hint={t("기본 브랜치에 변경을 게시할 수 있습니다. 필수 검사를 지정하세요.", "Can publish changes to the base branch. Specify required checks.")} />}
+      <CheckField label={t("PR 자동 생성", "Create pull requests automatically")} hint={t("저장소와 기본 브랜치, 테스트 명령이 필요합니다.", "Requires a repository, base branch and test command.")}
+        checked={autoPR} set={checked => { setAutoPR(checked); if (!checked) setAutoMerge(false); }} />
+      <div className="project-policy stack small">
+        <CheckField label={t("병합 권한 (Auto-merge)", "Merge permission (Auto-merge)")} checked={autoMerge} set={setAutoMerge} disabled={!autoPR}
+          hint={t("GitHub 감시와 작업 파이프라인이 병합할 수 있는 유일한 허가입니다. 자동 PR 게시와 이름이 지정된 필수 검사가 필요하며, 끄면 PR까지만 만듭니다.",
+            "The only merge authorization for tasks and the GitHub watch. Requires automatic PR creation and named required checks; when off, work stops at the PR.")} />
+        {!autoPR && <div className="notice" role="status">{t("병합 권한을 켜려면 자동 PR 게시를 먼저 켜세요.", "Turn on automatic PR creation before granting merge permission.")}</div>}
+      </div>
       {autoPR && <Field label={t("필수 CI 검사 (한 줄에 하나)", "Required CI checks (one per line)")}>
         <textarea name="checks" required={autoMerge} rows={2} value={checks} onChange={e => setChecks(e.target.value)} />
       </Field>}

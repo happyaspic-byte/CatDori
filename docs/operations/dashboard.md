@@ -16,8 +16,12 @@
 프로젝트와 작업 창에서 저장할 수 없을 때 **입력 확인**에 표시된 항목을 누르면
 해당 입력란으로 이동합니다. GitHub 저장소에는 `owner/repo` 또는 인증 정보가
 없는 GitHub HTTPS·SSH 복제 주소를 입력하세요. 주소는 `owner/repo`로 변환됩니다.
-PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이 필요합니다. 자동 병합에는
-필수 CI 검사 이름도 입력하세요. 두 기능 모두 선택 사항입니다.
+PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이 필요합니다.
+**병합 권한 (Auto-merge)** 스위치는 작업 파이프라인과 GitHub 저장소 감시가 병합할 수
+있는 유일한 허가입니다. PR 자동 생성과 필수 CI 검사 이름이 필요하며, 꺼 두면 검증된
+변경도 PR에서 멈춥니다. 관리자만 변경할 수 있고 조회자는 읽기만 가능합니다. 저장소
+감시는 `catdori watch` 명령이나 API로 등록하며 [Git 운영 절차](git.md#저장소-감시-github-슈퍼-에이전트)를
+참고하세요. 두 기능 모두 선택 사항입니다.
 
 **작업** 상세에서 보류 사유와 관련 화면 링크를 확인할 수 있습니다.
 워커 슬롯이 모두 사용 중이면 빈 슬롯이 생길 때 자동으로 실행됩니다.
@@ -88,7 +92,12 @@ Click a requirement under **Check fields** in a project or task dialog
 to focus the field. The repository input accepts `owner/repo` or a GitHub
 HTTPS or SSH clone URL without credentials. It stores `owner/repo`.
 Automatic PR creation requires a short base branch name and test command.
-Automatic merge also requires CI check names. Both features are optional.
+**Merge permission (Auto-merge)** is the only merge authorization for tasks
+and the GitHub repository watch. It requires automatic PR creation and
+required CI check names; when off, even verified changes stop at the pull
+request. Only administrators can change it and viewers have read-only access.
+Register repository watches with the `catdori watch` commands or the API;
+see the [Git guide](git.md#repository-watch). Both features are optional.
 
 Open a blocked task for a reason and a link to the relevant page. Tasks
 waiting for a worker slot start when one becomes available. **Workers →

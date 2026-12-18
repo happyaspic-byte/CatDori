@@ -12,7 +12,7 @@ test("Korean project form shows the missing test and CI checks and jumps to each
   await dialog.getByLabel("허브의 프로젝트 경로").fill("/srv/stratus-monitor");
   await dialog.getByLabel("GitHub 저장소").fill("https://github.com/Example/stratus-monitor.git");
   await dialog.getByLabel("PR 자동 생성").check();
-  await dialog.getByLabel("검증 후 자동 병합").check();
+  await dialog.getByLabel("병합 권한 (Auto-merge)").check();
   await expect(dialog.getByLabel("GitHub 저장소")).toHaveValue("Example/stratus-monitor");
   await expect(save).toBeDisabled();
   await dialog.locator(".form-body").evaluate(el => el.scrollTop = 0);

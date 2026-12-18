@@ -70,6 +70,7 @@ empty. Use the string ID to join resources.
 | `models`, `workflows` | Per-worker OMP capabilities, workflow availability and required tools |
 | `approvals`, `pulls`, `pulls/{id}` | Dialogs and GitHub state with head, base, mergeability and named CI results |
 | `schedules`, `settings`, `integrations` | UTC timers, role and admission policies, connector status |
+| `watches`, `watches/{id}`, `watches/{id}/items` | Repository watch registrations and up to 200 recent recorded items with their deduplication key, task, decision and outcome |
 | `usage`, `logs` | Metered deltas by attempt and the latest 500 audit and diagnostic events |
 
 The snapshot's `active_attempts` counts current hub reservations across all
@@ -142,6 +143,7 @@ idempotency guarantee. Read the resulting state before retrying.
 | `POST approvals/{id}/approve`, `POST approvals/{id}/reject` | `answer` when needed. For choices submit the exact option text. A settled or expired dialog cannot be answered again |
 | `POST pulls/{id}/refresh` | Schedule another GitHub state check. Merge remains subject to policy |
 | `POST schedules`, `PATCH schedules/{id}`, `DELETE schedules/{id}` | `project_id`, `name`, `prompt`, five-field UTC `cron`, optional `enabled` (false by default). Missed ticks coalesce into one run |
+| `POST watches`, `PATCH watches/{id}`, `DELETE watches/{id}` | Admin only. `project_id`, optional `repo` (defaults to and must match the project repository), `mode` (`observe` default or `act`), optional `enabled` (true by default on create), `interval` seconds (30–86400, default 300) and `labels` filter. PATCH accepts any subset |
 | `PATCH settings` | USD `daily_budget` and `monthly_budget` (zero disables), `max_agents` (1–32), `timeout_sec` (30–604800), `approval_mode` (`write` or `always-ask`), `superkit`, `roles` |
 | `POST shutdown` | Graceful hub shutdown with an admin bearer token. Prefer `catdori stop` for managed services |
 
@@ -181,6 +183,21 @@ Archive and unarchive are task mutations: operators and administrators can
 call them, while viewers receive 403. Archived tasks keep their `tasks/{id}`,
 `attempts`, `evidence`, usage and pull records readable. They do not change
 the execution state and are never hard deleted.
+
+Repository watches are managed by administrators; viewers and operators can
+only read them and their items. The hub polls each enabled watch on its
+interval (default 300 seconds) through the normal duty loop. A watch records
+each pull request revision once, keyed by `repo#number@head_sha`, and each
+issue revision by `repo#number@updated_at`; the key is durable across
+restarts. New items become ordinary tasks through the same routing, budget
+and verification pipeline: `review` and `analysis` are read-only, `edit` uses
+the project's worktree, test, review and publication policy. `observe` mode
+makes no GitHub write requests at all. `act` mode may post one summary
+comment after a watch task completes and may request fix tasks for failing or
+unmergeable same-repository pull requests or issues labeled `fix` or `bug`.
+Automatic merging still requires the project's `auto_merge` merge permission
+and the existing gate check; with `auto_merge` false the work stops at the
+pull request.
 
 ## Observe and recover
 

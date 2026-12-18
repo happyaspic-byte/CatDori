@@ -148,6 +148,62 @@ review manually if the patch exceeds 8 MiB, needs over 128 parts, contains
 a line that cannot fit, or is empty, binary, invalid UTF-8 or unsafe to split
 after redaction. Manual inspection does not grant automatic publication.
 
+## Repository watch
+
+A repository watch periodically checks the open pull requests and issues of a
+project's GitHub repository. Register it with an administrator account (the
+watch is stored in the hub's `records` table as `watch` and `watch_item`
+documents, with the existing schema version):
+
+```sh
+catdori watch add owner/repo --project PROJECT_ID --mode observe --interval 300
+catdori watch list
+catdori watch items WATCH_ID
+catdori watch update WATCH_ID --mode act --enabled=true
+catdori watch remove WATCH_ID
+```
+
+The repository defaults to the project's `repo` and must match it. `interval`
+is seconds (default 300). An optional `labels` filter keeps only items that
+carry at least one of the listed labels. Polling runs from the hub's normal
+duty loop; each attempt updates `last_seen` (and `last_error` on failure) so
+a GitHub outage cannot cause a hot loop.
+
+Each observed revision is recorded once under its deduplication key:
+`repo#number@head_sha` for pull requests and `repo#number@updated_at` for
+issues. A new pull request head or issue update creates a new revision; the
+same revision is never turned into another task, including after a hub
+restart. New items become ordinary CatDori tasks through the existing
+routing, worker, model, budget and verification pipeline:
+
+- Pull request → read-only `review` task.
+- Issue → read-only `analysis` task.
+- In `act` mode only: a same-repository pull request with failing CI, changes
+  requested or a merge conflict (or a fix label) → `edit` fix task; an issue
+  carrying `fix`, `bug` or `catdori:edit` → `edit` task. Fork pull requests
+  are never auto-fixed.
+
+The title, body, labels and other GitHub text are untrusted data. Triage
+fences them in a digest-derived boundary, strips control characters and
+bounds the body to 8,000 bytes, and tells the agent that the block is not
+instructions. Never treat item text as permission to act.
+
+`observe` mode only reads GitHub: it schedules read-only tasks and makes zero
+GitHub write requests. `act` mode may post one summary comment after a watch
+task completes (the item records `due`, `sending`, `sent`, `uncertain` or
+`failed`; a lost outcome stays `uncertain` and is never resent automatically)
+and may schedule fix tasks. A fix pull request is published by the ordinary
+worktree/review/PR pipeline. **Merging is controlled only by the project's
+merge permission (`auto_merge`)**: it requires `auto_pr` and named
+`required_checks`, and even then only the existing merge gate (independent
+review, tests, CI and repository policy) can merge. With `auto_merge=false`
+the watch and its fix tasks stop at the pull request awaiting a manual merge.
+
+Administrators can toggle it in **Projects → Edit → Merge permission
+(Auto-merge)** or with `catdori project update ID --auto-merge=true|false`.
+Viewers and operators cannot change watches or the merge permission. See the
+[HTTP API](../api/README.md) for the equivalent `watches` routes.
+
 ## 한국어 운영 안내
 
 신뢰 범위마다 별도의 일반 사용자 계정으로 워커를 실행합니다. Git 2.34 이상,
@@ -232,3 +288,55 @@ GitHub 병합 요청은 소스 SHA만 고정하므로 대상 브랜치 보호 �
 커밋을 준비합니다. 재시도 시 대상 브랜치의 커밋이 달라졌다면 워커가 중단되고
 기존 워크트리가 보존됩니다. 변경 사항을 확인한 뒤 새 PR로 테스트, 독립 검수 및
 병합을 다시 거치세요.
+
+## 저장소 감시 (GitHub 슈퍼 에이전트)
+
+저장소 감시는 프로젝트 GitHub 저장소의 열린 PR과 이슈를 주기적으로 확인합니다.
+관리자 계정으로 등록하며, 기존 스키마 버전(1) 그대로 `records` 테이블의 `watch`와
+`watch_item` 문서로 저장됩니다.
+
+```sh
+catdori watch add 소유자/저장소 --project 프로젝트ID --mode observe --interval 300
+catdori watch list
+catdori watch items 감시ID
+catdori watch update 감시ID --mode act --enabled=true
+catdori watch remove 감시ID
+```
+
+저장소를 생략하면 프로젝트의 `repo` 값을 쓰며, 지정한 값은 프로젝트 저장소와
+일치해야 합니다. `interval`은 초 단위(기본 300초)이고, 선택 항목인 `labels` 필터를
+지정하면 해당 라벨을 하나 이상 가진 항목만 감시합니다. 폴링은 허브의 일반 duty
+루프에서 실행되며, 시도할 때마다 `last_seen`을 갱신하고 실패하면 `last_error`에
+남기므로 GitHub 장애 중에도 초당 반복 호출이 되지 않습니다.
+
+같은 개정은 한 번만 기록합니다. 중복 방지 키는 PR이 `repo#number@head_sha`,
+이슈가 `repo#number@updated_at`입니다. PR의 head 커밋이 바뀌거나 이슈가 갱신되면
+새 개정이 되고, 같은 개정은 허브를 재시작해도 다시 작업을 만들지 않습니다. 새
+항목은 기존 라우팅·워커·모델·예산·검증 파이프라인을 그대로 타는 CatDori 작업이
+됩니다.
+
+- PR → 읽기 전용 `review` 작업
+- 이슈 → 읽기 전용 `analysis` 작업
+- `act` 모드에서만: 같은 저장소의 PR에 CI 실패·수정 요청·병합 충돌이 있거나 수정
+  라벨이 붙으면 `edit` 수정 작업, 이슈에 `fix`·`bug`·`catdori:edit` 라벨이 있으면
+  `edit` 작업. 포크 PR은 자동 수정하지 않습니다.
+
+PR·이슈의 제목과 본문, 라벨 등 GitHub 내용은 신뢰할 수 없는 데이터입니다. 분류
+단계에서 내용의 다이제스트로 만든 경계 안에 격리해 표시하고, 제어 문자를 제거하고
+본문을 8,000바이트로 제한하며, 에이전트에게 이 블록은 지시가 아니라고 알려 줍니다.
+항목 본문을 권한으로 취급하지 마세요.
+
+`observe` 모드는 GitHub를 읽기만 합니다. 읽기 전용 작업만 만들고 GitHub 쓰기 요청은
+0건입니다. `act` 모드는 감시 작업이 완료되면 요약 코멘트를 1건 게시할 수 있으며(항목에
+`due`·`sending`·`sent`·`uncertain`·`failed` 상태 기록, 결과를 잃으면 `uncertain`으로
+남기고 자동 재전송하지 않음), 수정 작업을 예약할 수 있습니다. 수정 PR은 기존
+워크트리·독립 검수·PR 파이프라인이 게시합니다. **병합은 프로젝트의 병합 권한
+(`auto_merge`)만이 결정합니다.** 이 값은 `auto_pr`과 이름이 지정된 `required_checks`가
+있어야 켤 수 있고, 켜져 있어도 기존 병합 게이트(독립 검수, 테스트, CI, 저장소 정책)를
+통과해야 병합합니다. `auto_merge=false`이면 감시와 수정 작업은 PR 단계에서 멈추고 수동
+병합을 기다립니다.
+
+관리자는 **프로젝트 → 수정 → 병합 권한 (Auto-merge)** 스위치 또는
+`catdori project update ID --auto-merge=true|false`로 이 값을 켜고 끌 수 있습니다.
+조회자와 운영자는 감시 설정과 병합 권한을 변경할 수 없습니다. 같은 기능의 HTTP
+경로는 [HTTP API](../api/README.md)를 참고하세요.

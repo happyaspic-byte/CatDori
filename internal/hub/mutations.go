@@ -50,7 +50,7 @@ func (o operation) permissions() error {
 	if o.user.Role == "operator" && o.resource == "projects" && o.action == "lessons" && o.method == "POST" {
 		return nil
 	}
-	if o.user.Role != "operator" || o.resource == "projects" || o.resource == "workers" || o.resource == "settings" || o.resource == "approvals" || o.action == "rollback" {
+	if o.user.Role != "operator" || o.resource == "projects" || o.resource == "workers" || o.resource == "settings" || o.resource == "approvals" || o.resource == "watches" || o.action == "rollback" {
 		return forbidden
 	}
 	return nil
@@ -95,6 +95,8 @@ func (h *Hub) mutate(ctx context.Context, o operation) (result any, err error) {
 			result = d.Approval
 		case "schedules":
 			result, err = q.schedule(o)
+		case "watches":
+			result, err = q.watchOperation(o)
 		case "pulls":
 			if o.method != "POST" || o.action != "refresh" {
 				return missing("route")

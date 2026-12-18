@@ -2,7 +2,9 @@
 
 The scheduler runs a short duty cycle once per second, also waking on state
 changes. Hourly housekeeping records activity, rotates old telemetry and
-sends an operations summary for projects with open jobs. No model is called
+sends an operations summary for projects with open jobs. Due repository
+watches poll GitHub and completed act-mode watch tasks schedule one summary
+comment on the duty cycle. No model is called
 for heartbeats, idle checks, scheduling, metrics, budget checks or Git polling.
 
 | State | Entry | Exit |
@@ -37,7 +39,8 @@ new dispatch. Do not reset the worker ledger as a way of clearing an incident.
 
 Each ORM-free hub transaction handles a bounded group of reads and writes.
 The records table contains project, worker, task, session, agent, active,
-command, dialog, message, usage, evidence, pull, schedule, log and recovery
+command, dialog, message, usage, evidence, pull, schedule, log, watch,
+watch_item and recovery
 documents. Typed decoding is internal to the binary. Use API version 1 for
 integration instead of writing SQL. The latest 500 logs are shown in snapshots.
 Keep backups, monitor disk occupancy and archive retired projects. Sessions,

@@ -45,7 +45,95 @@ func (c *client) resources(root *cobra.Command) {
 	add.Flags().BoolVar(&p.AutoPR, "auto-pr", false, "publish independently reviewed and tested changes to a PR")
 	add.Flags().BoolVar(&p.AutoMerge, "auto-merge", false, "enable gated automatic merges")
 	add.Flags().StringSliceVar(&p.RequiredChecks, "required-check", nil, "required CI check names")
-	root.AddCommand(group("project", "Manage trusted workspaces", add, c.get("list", "List projects", "projects"),
+	var u hub.Project
+	var updateRemote bool
+	update := cmd("update ID", "Update a project policy and Git settings", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+		f := cmd.Flags()
+		body := map[string]any{}
+		if f.Changed("name") {
+			body["name"] = u.Name
+		}
+		if f.Changed("path") {
+			path := u.Path
+			if updateRemote {
+				if !fs.ValidPath(path) || path == "." || !filepath.IsLocal(path) || strings.ContainsAny(path, "\x00\\:") {
+					return errors.New("--remote-only requires a relative path below the SSH worker root, such as team/app")
+				}
+			} else {
+				abs, err := filepath.Abs(path)
+				if err != nil {
+					return err
+				}
+				path = abs
+			}
+			body["path"] = path
+		}
+		for flag, key := range map[string]string{
+			"path-on": "paths", "repo": "repo", "base": "base", "test-arg": "test",
+			"allow-model": "allowed_models", "required-check": "required_checks",
+		} {
+			if !f.Changed(flag) {
+				continue
+			}
+			switch flag {
+			case "path-on":
+				body[key] = u.Paths
+			case "repo":
+				body[key] = u.Repo
+			case "base":
+				body[key] = u.Base
+			case "test-arg":
+				body[key] = u.Test
+			case "allow-model":
+				if len(u.AllowedModels) == 1 && strings.TrimSpace(u.AllowedModels[0]) == "" {
+					body[key] = []string{}
+				} else {
+					body[key] = u.AllowedModels
+				}
+			case "required-check":
+				body[key] = u.RequiredChecks
+			}
+		}
+		for flag, key := range map[string]string{
+			"persistent": "persistent", "auto-approve": "auto_approve", "worktree": "worktree",
+			"auto-pr": "auto_pr", "auto-merge": "auto_merge",
+		} {
+			if !f.Changed(flag) {
+				continue
+			}
+			switch flag {
+			case "persistent":
+				body[key] = u.Persistent
+			case "auto-approve":
+				body[key] = u.AutoApprove
+			case "worktree":
+				body[key] = u.Worktree
+			case "auto-pr":
+				body[key] = u.AutoPR
+			case "auto-merge":
+				body[key] = u.AutoMerge
+			}
+		}
+		if len(body) == 0 {
+			return errors.New("provide at least one project field to update")
+		}
+		return c.api(cmd, "PATCH", "projects/"+args[0], body)
+	})
+	update.Flags().StringVar(&u.Name, "name", "", "project name")
+	update.Flags().StringVar(&u.Path, "path", "", "project directory")
+	update.Flags().BoolVar(&updateRemote, "remote-only", false, "interpret --path as relative to SSH worker roots")
+	update.Flags().StringToStringVar(&u.Paths, "path-on", nil, "override remote paths by worker id=relative/path")
+	update.Flags().StringVar(&u.Repo, "repo", "", "GitHub owner/repository")
+	update.Flags().StringVar(&u.Base, "base", "", "base branch for worktrees")
+	update.Flags().StringArrayVar(&u.AllowedModels, "allow-model", nil, "limit this project to exact provider/model IDs (repeat for each permitted model, or pass an empty value to clear)")
+	update.Flags().BoolVar(&u.Persistent, "persistent", false, "default to persistent thinking and verification")
+	update.Flags().BoolVar(&u.AutoApprove, "auto-approve", false, "approve ordinary OMP tool calls including shell commands for writable tasks")
+	update.Flags().BoolVar(&u.Worktree, "worktree", false, "edit an isolated Git worktree, commit and independently review")
+	update.Flags().StringArrayVar(&u.Test, "test-arg", nil, "trusted verification command, repeat for each argv element")
+	update.Flags().BoolVar(&u.AutoPR, "auto-pr", false, "publish independently reviewed and tested changes to a PR")
+	update.Flags().BoolVar(&u.AutoMerge, "auto-merge", false, "grant merge permission: merge verified PRs only when the gate and required checks pass")
+	update.Flags().StringSliceVar(&u.RequiredChecks, "required-check", nil, "required CI check names")
+	root.AddCommand(group("project", "Manage trusted workspaces", add, update, c.get("list", "List projects", "projects"),
 		c.get("lessons ID", "Show repeated incidents and their resolutions", "projects/{id}/lessons"),
 		cmd("resolve ID LESSON NOTE...", "Record a resolution for a project incident", cobra.MinimumNArgs(3), func(cmd *cobra.Command, args []string) error {
 			return c.api(cmd, "POST", "projects/"+args[0]+"/lessons", map[string]string{"id": args[1], "note": strings.Join(args[2:], " ")})
@@ -165,4 +253,61 @@ func (c *client) resources(root *cobra.Command) {
 			return c.api(cmd, "POST", "approvals/"+args[0]+"/reject", struct{}{})
 		})))
 	root.AddCommand(c.get("usage", "Show per-attempt usage and cost measurements", "usage"), c.get("workflows", "Show available native and Superkit workflows", "workflows"))
+	var watch struct {
+		project  string
+		repo     string
+		mode     string
+		enabled  bool
+		interval int
+		labels   []string
+	}
+	watchAdd := cmd("add REPO", "Watch a GitHub repository for open pull requests and issues", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+		return c.api(cmd, "POST", "watches", map[string]any{
+			"repo": args[0], "project_id": watch.project, "mode": watch.mode, "enabled": watch.enabled,
+			"interval": watch.interval, "labels": watch.labels,
+		})
+	})
+	watchAdd.Flags().StringVar(&watch.project, "project", "", "project ID the watch tasks run in")
+	watchAdd.Flags().StringVar(&watch.mode, "mode", "observe", "observe (read and analyze only) or act (comments and fix PRs)")
+	watchAdd.Flags().BoolVar(&watch.enabled, "enabled", true, "poll this watch on its interval")
+	watchAdd.Flags().IntVar(&watch.interval, "interval", 300, "poll interval in seconds")
+	watchAdd.Flags().StringSliceVar(&watch.labels, "label", nil, "watch only items with one of these labels")
+	watchUpdate := cmd("update ID", "Change a repository watch", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+		f := cmd.Flags()
+		body := map[string]any{}
+		for flag, key := range map[string]string{"repo": "repo", "project": "project_id", "mode": "mode", "enabled": "enabled", "interval": "interval", "label": "labels"} {
+			if !f.Changed(flag) {
+				continue
+			}
+			switch flag {
+			case "repo":
+				body[key] = watch.repo
+			case "project":
+				body[key] = watch.project
+			case "mode":
+				body[key] = watch.mode
+			case "enabled":
+				body[key] = watch.enabled
+			case "interval":
+				body[key] = watch.interval
+			case "label":
+				body[key] = watch.labels
+			}
+		}
+		if len(body) == 0 {
+			return errors.New("provide at least one watch field to update")
+		}
+		return c.api(cmd, "PATCH", "watches/"+args[0], body)
+	})
+	watchUpdate.Flags().StringVar(&watch.repo, "repo", "", "GitHub owner/repository (must match the project)")
+	watchUpdate.Flags().StringVar(&watch.project, "project", "", "project ID the watch tasks run in")
+	watchUpdate.Flags().StringVar(&watch.mode, "mode", "observe", "observe or act")
+	watchUpdate.Flags().BoolVar(&watch.enabled, "enabled", true, "poll this watch on its interval")
+	watchUpdate.Flags().IntVar(&watch.interval, "interval", 300, "poll interval in seconds")
+	watchUpdate.Flags().StringSliceVar(&watch.labels, "label", nil, "watch only items with one of these labels (empty clears the filter)")
+	root.AddCommand(group("watch", "Monitor GitHub repositories for open PRs and issues", watchAdd, watchUpdate, c.get("list", "List repository watches", "watches"),
+		c.get("show ID", "Show one repository watch", "watches/{id}"), c.get("items ID", "List recorded watch items and outcomes", "watches/{id}/items"),
+		cmd("remove ID", "Remove a repository watch", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+			return c.api(cmd, "DELETE", "watches/"+args[0], nil)
+		})))
 }
