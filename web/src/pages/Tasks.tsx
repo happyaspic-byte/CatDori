@@ -1,6 +1,8 @@
 import { TaskEvidence } from "./GitHub.tsx";
 import { AttemptHistory } from "./AttemptHistory.tsx";
+import { TaskGuidance, reviewOnlyRetry } from "./TaskGuidance.tsx";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import {
   ArrowRight, Ban, Bot, ChevronRight, Flag, GitBranch, ListChecks, Network, Pause, Pencil, Play, RotateCcw,
 } from "lucide-react";
@@ -16,7 +18,7 @@ import {
   Paged, Panel, Progress, SearchBox, Spinner, Status,
 } from "../components/UI.tsx";
 
-function TaskActions({ task }: { task: Task }) {
+function TaskActions({ task, reviewOnly }: { task: Task; reviewOnly: boolean }) {
   const { canRun, show, refresh, notify, connection } = useDashboard();
   const { t, term } = useLocale();
   const { pending, run, error } = useAction();
@@ -27,6 +29,7 @@ function TaskActions({ task }: { task: Task }) {
       onClick={() => show({ kind: "task", task })}><Pencil size={15} />{t("수정", "Edit")}</button>}
     {actionsFor(task.status).map(action => {
       const Icon = icons[action];
+      const label = action === "retry" && reviewOnly ? t("리뷰 재시도", "Retry review") : term(action);
       const submit = async () => {
         await request(resource("tasks", task.id, action), "POST");
       };
@@ -42,7 +45,7 @@ function TaskActions({ task }: { task: Task }) {
             refresh();
             notify(t("요청을 처리했습니다.", "Request completed."));
           });
-        }}>{pending ? <Spinner /> : <Icon size={15} />}{term(action)}</button>;
+        }}>{pending ? <Spinner /> : <Icon size={15} />}{label}</button>;
     })}
     <ErrorMessage error={error} />
   </>;
@@ -77,25 +80,51 @@ function DependencyGraph({ task }: { task: Task }) {
   </Panel>;
 }
 
+function CopyValue({ value, label }: { value: string; label: string }) {
+  return <span className="row" role="group" aria-label={label}><code>{value}</code><CopyButton value={value} /></span>;
+}
+
+function TaskGit({ item }: { item: Task }) {
+  const { data, projects } = useDashboard();
+  const { t, term } = useLocale();
+  const project = projects.get(item.project_id);
+  const pulls = data.pulls.filter(p => p.task_id === item.id);
+  if (!item.commit && !item.branch && !project?.worktree) return null;
+  const branch = t("브랜치", "Branch");
+  const commit = t("커밋", "Commit");
+  const inspect = t("읽기 전용 명령", "Read-only CLI");
+  const hasBranch = item.branch && /^[a-zA-Z0-9_][a-zA-Z0-9_-]*(?:[./][a-zA-Z0-9_-]+)*$/.test(item.branch);
+  const hasCommit = /^[a-f0-9]{40}$/.test(item.commit);
+  // Match the CLI's canonical UUID check before interpolating a shell argument.
+  const canInspect = hasCommit && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(item.id);
+  return <Panel title="Git" icon={GitBranch}>
+    <Meta items={[
+      [branch, hasBranch ? <CopyValue value={item.branch} label={branch} /> : item.branch],
+      [commit, hasCommit ? <CopyValue value={item.commit} label={commit} /> : item.commit],
+      ...(canInspect ? [[inspect, <CopyValue value={"catdori task inspect " + item.id} label={inspect} />] as [string, ReactNode]] : []),
+      ["Auto PR", term(project?.auto_pr ? "enabled" : "disabled")],
+      ["Auto Merge", term(project?.auto_merge ? "enabled" : "disabled")],
+      ["PR", pulls.length ? pulls.map(p => <a key={p.id} href={link("github", p.id)}>#{p.number} · {p.state}</a>) : "—"],
+    ]} />
+  </Panel>;
+}
+
 function TaskDetail({ item }: { item: Task }) {
   const { data, projects, workers } = useDashboard();
   const { t, term, date, usd, bytes } = useLocale();
   const project = projects.get(item.project_id);
   const agents = data.agents.filter(a => a.task_id === item.id).sort((a, b) => a.stage - b.stage);
   const approvals = data.approvals.filter(a => a.task_id === item.id && a.status === "pending");
-  const pulls = data.pulls.filter(p => p.task_id === item.id);
+  const reviewOnly = reviewOnlyRetry(item, agents);
   return <>
     <Back page="tasks" />
-    <PageTitle title={item.title}><TaskActions task={item} /></PageTitle>
+    <PageTitle title={item.title}><TaskActions task={item} reviewOnly={reviewOnly} /></PageTitle>
     <div className="detail-grid">
       <div className="stack">
         <Panel title={t("진행 상황", "Progress")} aside={<Status value={item.status} />}>
           <div className="panel-body stack">
             <Progress label={t("진행률", "Task progress")} value={item.progress} />
-            {item.reason && <p className="notice">{item.reason === "waiting for an online worker with an allowed project model"
-              ? t("이 프로젝트에서 허용한 모델을 사용할 수 있는 워커가 없습니다. 워커의 모델 목록을 확인하세요. 사용 가능해지면 자동으로 시작합니다.",
-                "Waiting for a worker with an allowed project model. Check its model list. The task starts automatically when eligible.")
-              : item.reason}</p>}
+            <TaskGuidance task={item} reviewOnly={reviewOnly} />
             {approvals.map(a => <a className="notice warn" key={a.id} href={link("approvals", a.id)}>
               <strong>{term("pending")}</strong><span className="truncate">{a.question}</span><ChevronRight size={17} />
             </a>)}
@@ -109,7 +138,7 @@ function TaskDetail({ item }: { item: Task }) {
         <Panel title={t("작업 지시", "Instructions")} aside={<CopyButton value={item.prompt} />}>
           <pre className="prose">{item.prompt}</pre>
         </Panel>
-        {item.result && <Panel title={t("실행 결과", "Result")} aside={<CopyButton value={item.result} />}>
+        {item.result && <Panel title={item.commit ? t("에이전트 보고", "Agent report") : t("실행 결과", "Result")} aside={<CopyButton value={item.result} />}>
           <pre className="prose">{item.result}</pre>
         </Panel>}
         <Panel title={term("agents")} icon={Bot} aside={<span className="count">{agents.length}</span>}>
@@ -124,6 +153,7 @@ function TaskDetail({ item }: { item: Task }) {
         {item.commit && <TaskEvidence task={item} />}
       </div>
       <div className="stack">
+        {item.commit && <TaskGit item={item} />}
         <Panel title={t("작업 정보", "Task details")}>
           <Meta items={[
             ["ID", <span className="row"><code>{item.id}</code><CopyButton value={item.id} /></span>],
@@ -146,15 +176,7 @@ function TaskDetail({ item }: { item: Task }) {
             [t("종료", "Finished"), date(item.finished_at, "full")],
           ]} />
         </Panel>
-        {(item.commit || item.branch || project?.worktree) && <Panel title="Git" icon={GitBranch}>
-          <Meta items={[
-            [t("브랜치", "Branch"), item.branch],
-            [t("커밋", "Commit"), item.commit && <span className="row"><code>{item.commit}</code><CopyButton value={item.commit} /></span>],
-            ["Auto PR", term(project?.auto_pr ? "enabled" : "disabled")],
-            ["Auto Merge", term(project?.auto_merge ? "enabled" : "disabled")],
-            ["PR", pulls.length ? pulls.map(p => <a key={p.id} href={link("github", p.id)}>#{p.number} · {p.state}</a>) : "—"],
-          ]} />
-        </Panel>}
+        {!item.commit && <TaskGit item={item} />}
       </div>
     </div>
   </>;

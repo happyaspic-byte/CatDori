@@ -8,6 +8,7 @@ import { useLocale } from "../locale.tsx";
 import type { Attempt, Task } from "../types.ts";
 import { ReceiptDetails, Sha } from "../components/Receipt.tsx";
 import { ErrorMessage, IconButton, Meta, NoResults, Paged, Panel, SearchBox, Spinner, Status } from "../components/UI.tsx";
+import { reviewPartLabel } from "./TaskGuidance.tsx";
 
 type Result = { revision: symbol; items?: Attempt[]; error?: unknown };
 
@@ -64,6 +65,10 @@ function useAttempts(task: Task) {
     reload: () => setRequestNumber(n => n + 1) };
 }
 
+function verificationFailed(item: Attempt) {
+  return item.state === "succeeded" && item.error?.startsWith("verification:");
+}
+
 function AttemptRow({ item, retryReason }: { item: Attempt; retryReason: string }) {
   const { t, term, date, num } = useLocale();
   const { all, workers } = useDashboard();
@@ -72,6 +77,7 @@ function AttemptRow({ item, retryReason }: { item: Attempt; retryReason: string 
   const agentKnown = all.agents.some(a => a.id === item.agent_id);
   const sessionKnown = all.sessions.some(s => s.id === item.session_id);
   const retry = item.attempt_number > 1;
+  const part = reviewPartLabel(item.review_part, t);
   const passed = item.test?.passed && item.test.exit_code === 0;
   const when = active ? item.heartbeat : item.finished_at;
   return <details className="attempt">
@@ -80,9 +86,10 @@ function AttemptRow({ item, retryReason }: { item: Attempt; retryReason: string 
       <span className="stack tiny">
         <span className="row wrap">
           <strong>{term(item.role || item.mode)}</strong>
+          {part && <span className="tag">{part}</span>}
           {item.attempt_number > 0 && <small>{retry
             ? t(`재시도 ${item.attempt_number - 1}회차`, `Retry ${item.attempt_number - 1}`) : t("첫 시도", "First attempt")}</small>}
-          {item.stage && <span className="tag">{term(item.stage)}</span>}
+          {!part && item.stage && <span className="tag">{term(item.stage)}</span>}
         </span>
         <small>{[worker?.name || item.worker_id, item.model].filter(Boolean).join(" · ")}</small>
       </span>
@@ -92,6 +99,7 @@ function AttemptRow({ item, retryReason }: { item: Attempt; retryReason: string 
           <time dateTime={when} title={date(when, "full")}>{date(when)}</time></small>}
         {item.test && <small className={passed ? "passed" : "failed"}>
           {passed ? t("테스트 통과", "Tests passed") : t("테스트 실패", "Tests failed")}</small>}
+        {verificationFailed(item) && <small className="failed">{t("검증 실패", "Verification failed")}</small>}
       </span>
     </summary>
     {item.state === "lost" && <div className="attempt-note"><p className="notice warn">
@@ -134,10 +142,10 @@ export function AttemptHistory({ task }: { task: Task }) {
   const visible = rows.filter(({ item, retryReason }) => {
     if (filter === "active" && !attemptActive(item)) return false;
     if (filter === "retry" && !(item.attempt_number > 1)) return false;
-    if (filter === "stopped" && !["lost", "canceled", "failed"].includes(item.state)) return false;
+    if (filter === "stopped" && !["lost", "canceled", "failed"].includes(item.state) && !verificationFailed(item)) return false;
     return matches(query, item.id, item.worker_id, workers.get(item.worker_id)?.name, item.role, term(item.role),
       item.state, term(item.state), item.stage, term(item.stage), item.mode, item.model, item.workflow,
-      item.agent_id, item.session_id, item.sha, item.error, retryReason);
+      item.agent_id, item.session_id, item.sha, item.error, retryReason, reviewPartLabel(item.review_part, t));
   });
   return <Panel title={t("실행 이력", "Execution history")} icon={History} className="attempt-history"
     aside={<div className="row">{items && <span className="count">{rows.length}</span>}
