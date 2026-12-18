@@ -4,9 +4,10 @@ import { TaskGuidance, reviewOnlyRetry } from "./TaskGuidance.tsx";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import {
-  ArrowRight, Ban, Bot, ChevronRight, Flag, GitBranch, ListChecks, Network, Pause, Pencil, Play, RotateCcw,
+  Archive, ArchiveRestore, ArrowRight, Ban, Bot, ChevronRight, Flag, GitBranch, ListChecks, Network, Pause, Pencil, Play, RotateCcw,
 } from "lucide-react";
-import { actionsFor, editable, latest, link, matches } from "../domain.ts";
+import { actionsFor, editable, filterArchived, latest, link, matches, terminal } from "../domain.ts";
+import type { ArchiveFilter } from "../domain.ts";
 import { taskStates } from "../types.ts";
 import type { Task, TaskState } from "../types.ts";
 import { useDashboard } from "../context.ts";
@@ -24,10 +25,12 @@ function TaskActions({ task, reviewOnly }: { task: Task; reviewOnly: boolean }) 
   const { pending, run, error } = useAction();
   const icons = { pause: Pause, cancel: Ban, resume: Play, retry: RotateCcw };
   if (!canRun) return null;
+  const archived = !!task.archived_at;
+  const canArchive = archived || terminal.includes(task.status);
   return <>
-    {editable.includes(task.status) && <button type="button" className="btn" disabled={pending}
+    {!archived && editable.includes(task.status) && <button type="button" className="btn" disabled={pending}
       onClick={() => show({ kind: "task", task })}><Pencil size={15} />{t("수정", "Edit")}</button>}
-    {actionsFor(task.status).map(action => {
+    {!archived && actionsFor(task.status).map(action => {
       const Icon = icons[action];
       const label = action === "retry" && reviewOnly ? t("리뷰 재시도", "Retry review") : term(action);
       const submit = async () => {
@@ -47,6 +50,12 @@ function TaskActions({ task, reviewOnly }: { task: Task; reviewOnly: boolean }) 
           });
         }}>{pending ? <Spinner /> : <Icon size={15} />}{label}</button>;
     })}
+    {canArchive && <button type="button" className="btn" disabled={pending || connection === "offline"}
+      onClick={() => void run(async () => {
+        await request(resource("tasks", task.id, archived ? "unarchive" : "archive"), "POST");
+        refresh();
+        notify(archived ? t("보관을 해제했습니다.", "Task restored from the archive.") : t("작업을 보관했습니다.", "Task archived."));
+      })}>{pending ? <Spinner /> : archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}{archived ? t("보관 해제", "Unarchive") : t("보관", "Archive")}</button>}
     <ErrorMessage error={error} />
   </>;
 }
@@ -121,7 +130,7 @@ function TaskDetail({ item }: { item: Task }) {
     <PageTitle title={item.title}><TaskActions task={item} reviewOnly={reviewOnly} /></PageTitle>
     <div className="detail-grid">
       <div className="stack">
-        <Panel title={t("진행 상황", "Progress")} aside={<Status value={item.status} />}>
+        <Panel title={t("진행 상황", "Progress")} aside={<span className="row wrap">{item.archived_at && <Status value="archived" />}<Status value={item.status} /></span>}>
           <div className="panel-body stack">
             <Progress label={t("진행률", "Task progress")} value={item.progress} />
             <TaskGuidance task={item} reviewOnly={reviewOnly} />
@@ -174,6 +183,7 @@ function TaskDetail({ item }: { item: Task }) {
             [t("생성", "Created"), date(item.created_at, "full")],
             [t("업데이트", "Updated"), date(item.updated_at, "full")],
             [t("종료", "Finished"), date(item.finished_at, "full")],
+            [t("보관", "Archived"), date(item.archived_at ?? "", "full")],
           ]} />
         </Panel>
         {!item.commit && <TaskGit item={item} />}
@@ -193,7 +203,7 @@ export function TaskRows({ tasks }: { tasks: Task[] }) {
         <td><a className="row-title" href={link("tasks", task.id)}>{task.title}</a>
           <small>{projects.get(task.project_id)?.name} · {term(task.kind)}</small>
         </td>
-        <td><Status value={task.status} /></td>
+        <td><span className="row wrap"><Status value={task.status} />{task.archived_at && <Status value="archived" />}</span></td>
         <td><span className="row"><Flag size={14} />{task.priority}</span></td>
         <td><Progress value={task.progress} label={task.title} /></td>
         <td><time dateTime={task.updated_at} title={date(task.updated_at, "full")}>{date(task.updated_at)}</time></td>
@@ -203,26 +213,68 @@ export function TaskRows({ tasks }: { tasks: Task[] }) {
 }
 
 const stages: TaskState[][] = [["queued"], ["running"], ["blocked", "waiting", "paused"], ["review"], ["completed", "failed", "canceled"]];
-function Board({ items }: { items: Task[] }) {
-  const { projects } = useDashboard();
+function Board({ items, archive }: { items: Task[]; archive: ArchiveFilter }) {
+  const { projects, canRun, refresh, notify, connection } = useDashboard();
   const { t, term } = useLocale();
+  const { pending, run, error } = useAction();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const labels = [term("queued"), term("running"), t("주의 필요", "Attention"), term("review"), t("종료", "Finished")];
+  // Archived tasks are read-only history; only active finished work can be selected.
+  const selectable = canRun && archive !== "only"
+    ? items.filter(task => terminal.includes(task.status) && !task.archived_at).map(task => task.id) : [];
+  const selectableIds = new Set(selectable);
+  const chosen = selectable.filter(id => selected.has(id));
+  const allSelected = selectable.length > 0 && chosen.length === selectable.length;
+  const toggle = (id: string) => setSelected(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const toggleAll = () => setSelected(current => {
+    const next = new Set(current);
+    if (allSelected) selectable.forEach(id => next.delete(id));
+    else selectable.forEach(id => next.add(id));
+    return next;
+  });
+  const archiveSelected = () => void run(async () => {
+    const ids = chosen;
+    for (const id of ids) await request(resource("tasks", id, "archive"), "POST");
+    setSelected(new Set());
+    refresh();
+    notify(ids.length === 1 ? t("1개 작업을 보관했습니다.", "1 task archived.") : t(`${ids.length}개 작업을 보관했습니다.`, `${ids.length} tasks archived.`));
+  });
   return <div className="board">
     {stages.map((group, i) => {
       const tasks = items.filter(task => group.includes(task.status));
+      const finished = i === stages.length - 1;
       return <section key={labels[i]}>
         <h2><span className={"dot " + group[0]} />{labels[i]}<span className="count">{tasks.length}</span></h2>
-        <Paged items={tasks} size={12}>{rows => rows.map(task =>
-          <a key={task.id} href={link("tasks", task.id)} className="kanban-task panel">
-            <div className="between"><small className="truncate">{projects.get(task.project_id)?.name}</small><span className="inline"><Flag size={13} />{task.priority}</span></div>
-            <strong>{task.title}</strong>
-            <Status value={task.status} />
-            <Progress label={task.title} value={task.progress} />
-            <small className="between"><span className="inline"><Bot size={14} />{task.agent_count}</span>
-              {!!task.dependencies?.length && <span className="inline"><Network size={14} />{task.dependencies.length}</span>}
-            </small>
-          </a>
-        )}</Paged>
+        {finished && selectable.length > 0 && <div className="board-actions">
+          <label className="board-select"><input type="checkbox" checked={allSelected}
+            ref={element => { if (element) element.indeterminate = chosen.length > 0 && !allSelected; }}
+            onChange={toggleAll} />{t("전체 선택", "Select all")}</label>
+          <button type="button" className="btn small" disabled={pending || !chosen.length || connection === "offline"}
+            onClick={archiveSelected}>{pending ? <Spinner /> : <Archive size={15} />}{t(`보관 (${chosen.length})`, `Archive (${chosen.length})`)}</button>
+        </div>}
+        {finished && <ErrorMessage error={error} />}
+        <Paged items={tasks} size={12}>{rows => rows.map(task => {
+          const checkable = selectableIds.has(task.id);
+          return <div key={task.id} className={"kanban-task panel" + (checkable && selected.has(task.id) ? " selected" : "")}>
+            {checkable && <label className="kanban-check">
+              <input type="checkbox" checked={selected.has(task.id)} onChange={() => toggle(task.id)}
+                aria-label={t(`${task.title} 선택`, `Select ${task.title}`)} />
+            </label>}
+            <a href={link("tasks", task.id)} className="kanban-body">
+              <div className="between"><small className="truncate">{projects.get(task.project_id)?.name}</small><span className="inline"><Flag size={13} />{task.priority}</span></div>
+              <strong>{task.title}</strong>
+              <span className="row wrap"><Status value={task.status} />{task.archived_at && <Status value="archived" />}</span>
+              <Progress label={task.title} value={task.progress} />
+              <small className="between"><span className="inline"><Bot size={14} />{task.agent_count}</span>
+                {!!task.dependencies?.length && <span className="inline"><Network size={14} />{task.dependencies.length}</span>}
+              </small>
+            </a>
+          </div>;
+        })}</Paged>
         {!tasks.length && <p className="board-empty">{t("작업 없음", "No tasks")}</p>}
       </section>;
     })}
@@ -235,20 +287,28 @@ export function Tasks() {
   const board = route.page === "kanban";
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState(route.query.get("status") ?? "");
+  const [archive, setArchive] = useState<ArchiveFilter>("hide");
   const [order, setOrder] = useState(board ? "priority" : "latest");
-  const visible = latest(data.tasks.filter(task => (!status || task.status === status) &&
+  const archivedCount = data.tasks.filter(task => !!task.archived_at).length;
+  const visible = latest(filterArchived(data.tasks, archive).filter(task => (!status || task.status === status) &&
     matches(search, task.title, task.id, task.kind, task.branch, task.status, term(task.status), task.model, task.workflow)));
   if (order === "priority") visible.sort((a, b) => b.priority - a.priority);
   if (order === "oldest") visible.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const item = tasks.get(route.id);
   if (route.id) return item ? <TaskDetail item={item} /> : <><Back page="tasks" /><Empty title={t("작업을 찾을 수 없습니다", "Task not found")} /></>;
+  const reset = () => { setSearch(""); setStatus(""); setArchive("hide"); };
   return <>
-    <PageTitle description={t(`전체 작업 ${data.tasks.length}개`, `${data.tasks.length} tasks in scope`)}><CreateTask /></PageTitle>
+    <PageTitle description={t(`작업 ${data.tasks.length - archivedCount}개 · 보관 ${archivedCount}개`, `${data.tasks.length - archivedCount} tasks · ${archivedCount} archived`)}><CreateTask /></PageTitle>
     <div className="toolbar">
       <SearchBox value={search} set={setSearch} label={t("제목, ID, 모델 검색", "Search title, ID, model")} />
       <select aria-label={t("작업 상태", "Task status")} value={status} onChange={e => setStatus(e.target.value)}>
         <option value="">{t("모든 상태", "All statuses")}</option>
         {taskStates.map(s => <option key={s} value={s}>{term(s)}</option>)}
+      </select>
+      <select aria-label={t("보관함", "Archive")} value={archive} onChange={e => setArchive(e.target.value as ArchiveFilter)}>
+        <option value="hide">{t("보관된 작업 숨김", "Hide archived")}</option>
+        <option value="all">{t("모든 작업", "All tasks")}</option>
+        <option value="only">{t("보관된 작업만", "Archived only")}</option>
       </select>
       <select aria-label={t("정렬", "Sort")} value={order} onChange={e => setOrder(e.target.value)}>
         <option value="latest">{t("최근 변경순", "Last updated")}</option>
@@ -262,7 +322,11 @@ export function Tasks() {
     </div>
     {!data.tasks.length ? <Panel><Empty icon={ListChecks} title={t("아직 작업이 없습니다", "No tasks yet")}
       hint={t("작업 지시를 입력하면 모델과 실행 전략을 자동으로 선택합니다.", "Enter a task and CatDori selects a model and strategy.")} /></Panel> :
-      !visible.length ? <NoResults reset={() => { setSearch(""); setStatus(""); }} /> :
-      board ? <Board items={visible} /> : <Panel><TaskRows tasks={visible} /></Panel>}
+      !visible.length ? (archive === "hide" && archivedCount > 0 && !search && !status
+        ? <Panel><Empty icon={Archive} title={t("활성 작업이 없습니다", "No active tasks")}
+          hint={t("모든 작업이 보관되어 있습니다. 보관함에서 확인할 수 있습니다.", "All tasks are archived. Show the archive to view them.")}>
+          <button type="button" className="text-button" onClick={() => setArchive("only")}>{t("보관함 보기", "View archive")}</button></Empty></Panel>
+        : <NoResults reset={reset} />) :
+      board ? <Board items={visible} archive={archive} /> : <Panel><TaskRows tasks={visible} /></Panel>}
   </>;
 }

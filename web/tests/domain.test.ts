@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  actionsFor, activity, attemptActive, attemptHistory, changes, day, dependenciesOf, divPct, gitURL, hasOMPWorker, hasRedaction, link, matches, periodStart,
+  actionsFor, activity, archiveFilters, attemptActive, attemptHistory, changes, day, dependenciesOf, divPct, filterArchived, gitURL, hasOMPWorker, hasRedaction, link, matches, periodStart,
   route, scopeByProject, summarize, usageBy, usageSince, workerStats,
 } from "../src/domain.ts";
 import { HubError, resource, validate } from "../src/api.ts";
@@ -53,6 +53,15 @@ test("task action states track the hub", () => {
   assert.deepEqual(actionsFor("running"), ["pause", "cancel"]);
   assert.deepEqual(actionsFor("waiting"), ["cancel"]);
   assert.deepEqual(actionsFor("paused"), ["resume", "cancel"]);
+});
+
+test("archive filters hide archived tasks by default and select them on demand", () => {
+  const tasks = [{ id: "a" }, { id: "b", archived_at: "2026-01-01T00:00:00.000000000Z" }] as Task[];
+  assert.deepEqual([...archiveFilters], ["hide", "all", "only"]);
+  assert.deepEqual(filterArchived(tasks, "hide").map(task => task.id), ["a"]);
+  assert.deepEqual(filterArchived(tasks, "all").map(task => task.id), ["a", "b"]);
+  assert.deepEqual(filterArchived(tasks, "only").map(task => task.id), ["b"]);
+  assert.equal(filterArchived(tasks, "all"), tasks);
 });
 
 test("dependency traversal identifies indirect prerequisites and descendants without looping", () => {

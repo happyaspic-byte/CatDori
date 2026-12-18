@@ -145,7 +145,7 @@ export function TaskGuidance({ task, reviewOnly }: { task: Task; reviewOnly: boo
   const [message, page, id]: Guidance = atLimit
     ? [t(`허브 전체 실행 한도(${active}/${limit})에 도달했습니다. 설정에서 최대 에이전트 수를 확인하세요.`,
       `The hub has reached its concurrency limit (${active}/${limit}). Check Maximum agents in Settings.`), "settings"]
-    : guidance(task, reviewOnly && canRun, t);
+    : guidance(task, reviewOnly && canRun && !task.archived_at, t);
   const target = page === "workers" && id && !workers.has(id) ? "" : id;
   return <>
     <ReviewProgress task={task} />

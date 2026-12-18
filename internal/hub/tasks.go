@@ -249,7 +249,30 @@ func (q *transaction) action(t *Task, action string) error {
 	agents := children[planStep](q, "agent", t.ID)
 	status := t.Status
 	switch action {
+	case "archive", "unarchive":
+		// Archiving hides finished work without discarding its evidence,
+		// usage or review history. It never changes the execution state.
+		if action == "archive" {
+			if !terminal(status) {
+				return conflict("only completed, failed or canceled tasks can be archived")
+			}
+			if t.ArchivedAt != "" {
+				return conflict("task already archived")
+			}
+			t.ArchivedAt = stamp(q.now)
+			q.log("info", "task.archive", t.ID, short(redact.Text(t.Title), 512)+" — archived")
+		} else {
+			if t.ArchivedAt == "" {
+				return conflict("task is not archived")
+			}
+			t.ArchivedAt = ""
+			q.log("info", "task.unarchive", t.ID, short(redact.Text(t.Title), 512)+" — unarchived")
+		}
+		q.put("task", t.ID, t.ProjectID, *t)
 	case "pause", "cancel":
+		if t.ArchivedAt != "" {
+			return conflict("task is archived; unarchive it first")
+		}
 		if terminal(status) || action == "pause" && status != Running && status != Queued {
 			return conflict("action incompatible with task state")
 		}
@@ -272,6 +295,9 @@ func (q *transaction) action(t *Task, action string) error {
 		}
 		q.transition(t, next, "operator request")
 	case "resume", "retry":
+		if t.ArchivedAt != "" {
+			return conflict("task is archived; unarchive it first")
+		}
 		if err := q.checkPolicy(*t, must[Project](q, "project", t.ProjectID)); err != nil {
 			return err
 		}
@@ -467,6 +493,9 @@ func (q *transaction) follow(sid, text string) error {
 	t := must[Task](q, "task", s.TaskID)
 	if q.err != nil {
 		return q.err
+	}
+	if t.ArchivedAt != "" {
+		return conflict("task is archived; unarchive it first")
 	}
 	for _, a := range children[planStep](q, "agent", t.ID) {
 		if a.SessionID != sid {

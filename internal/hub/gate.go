@@ -175,6 +175,9 @@ func (q *transaction) systemStep(t *Task, mode string, stage int) {
 	q.transition(t, Queued, mode)
 }
 func (q *transaction) rollback(t *Task) error {
+	if t.ArchivedAt != "" {
+		return conflict("task is archived; unarchive it first")
+	}
 	if err := q.checkPolicy(*t, must[Project](q, "project", t.ProjectID)); err != nil {
 		return err
 	}

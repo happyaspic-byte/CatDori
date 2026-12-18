@@ -157,7 +157,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route := strings.TrimPrefix(r.URL.Path, prefix)
-	o := operation{method: r.Method, requestID: r.Header.Get("Idempotency-Key")}
+	o := operation{method: r.Method, requestID: r.Header.Get("Idempotency-Key"), query: r.URL.Query()}
 	if len(o.requestID) > 256 {
 		reject(w, 400, "idempotency key too long")
 		return
@@ -244,7 +244,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && o.resource == "projects" && o.action == "issues":
 		response, err = h.issues(ctx, o)
 	case r.Method == "GET":
-		response, err = h.query(ctx, user, o.resource, o.key, o.action)
+		response, err = h.queryArchived(ctx, user, o.resource, o.key, o.action, o.query.Get("archived"))
 	case r.Method == "POST" || r.Method == "PATCH" || r.Method == "DELETE":
 		response, err = h.mutate(ctx, o)
 	default:

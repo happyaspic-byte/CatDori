@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Archive completed, failed or canceled tasks from the Kanban Finished column
+  (individually or by selecting all) or a task's detail page. Archived tasks
+  are hidden from the default task list and Kanban; the Archive filter shows
+  archived tasks only or all tasks. Archiving never deletes evidence, usage or
+  review history. `catdori task list --archived all|only` and
+  `GET tasks?archived=all|only` show archived tasks through the CLI and API.
+  See the [dashboard guide](docs/operations/dashboard.md).
+
 ## 1.2.0
 
 - Split large text changes into resumable, read-only review sessions with

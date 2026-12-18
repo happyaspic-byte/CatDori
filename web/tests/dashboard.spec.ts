@@ -647,3 +647,47 @@ test("a session keeps its requested Persistent level and original worker on foll
   await expect(dialog).toHaveCount(0);
   expect(seen[1].body).toEqual({ model: "fixture/astra" });
 });
+
+test("kanban archive hides archived work by default, bulk archives finished tasks and restores from detail", async ({ page }) => {
+  const { button, seen, errors } = await open(page, "tasks");
+  const main = page.locator("main");
+  const archiveFilter = page.getByRole("combobox", { name: "Archive", exact: true });
+  await expect(main).not.toContainText("Old archived task");
+  await expect(main).toContainText("Review types");
+  await archiveFilter.selectOption("only");
+  await expect(main).toContainText("Old archived task");
+  await expect(main).toContainText("Archived");
+  await expect(main).not.toContainText("Review types");
+  await archiveFilter.selectOption("all");
+  await expect(main).toContainText("Old archived task");
+  await expect(main).toContainText("Review types");
+  await archiveFilter.selectOption("hide");
+  await expect(main).not.toContainText("Old archived task");
+
+  await page.locator("nav a[href='#/kanban']").click();
+  const board = page.locator(".board");
+  await expect(board).toContainText("Review types");
+  await expect(board).not.toContainText("Old archived task");
+  await expect(page.getByRole("checkbox", { name: "Select all" })).toBeVisible();
+  await page.getByRole("checkbox", { name: "Select Review types" }).check();
+  await expect(page.getByRole("button", { name: "Archive (1)" })).toBeEnabled();
+  await page.getByRole("checkbox", { name: "Select Review types" }).uncheck();
+  await expect(page.getByRole("button", { name: "Archive (0)" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Select all" }).check();
+  await expect(page.getByRole("button", { name: "Archive (1)" })).toBeEnabled();
+  await page.getByRole("button", { name: "Archive (1)" }).click();
+  await expect.poll(() => seen.map(item => item.path)).toContain("tasks/t2/archive");
+  await expect(board).not.toContainText("Review types");
+  await expect(page.locator(".toast")).toContainText("1 task archived.");
+  await page.getByRole("combobox", { name: "Archive", exact: true }).selectOption("all");
+  await expect(board).toContainText("Old archived task");
+  await expect(board.getByRole("checkbox", { name: "Select Old archived task" })).toHaveCount(0);
+
+  await page.goto("/#/tasks/t5");
+  await expect(page.locator("h1")).toHaveText("Old archived task");
+  await button("Unarchive").click();
+  await expect.poll(() => seen.map(item => item.path)).toContain("tasks/t5/unarchive");
+  await expect(button("Archive")).toBeVisible();
+  await expect(button("Unarchive")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -115,7 +116,19 @@ func (c *client) resources(root *cobra.Command) {
 	create.Flags().StringSliceVar(&in.Dependencies, "depends", nil, "required successful task IDs")
 	create.Flags().Float64Var(&in.EstimateUSD, "estimate", 0, "estimated cost per attempt in USD")
 	create.Flags().StringVar(&c.requestID, "request-id", "", "stable idempotency key for safe retransmission")
-	task := group("task", "Submit and control tasks", create, c.inspectCommand(), c.get("list", "List tasks", "tasks"), c.get("status ID", "Inspect a task", "tasks/{id}"),
+	var archived string
+	listTasks := cmd("list", "List tasks; archived tasks are hidden unless selected", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
+		if archived != "" && archived != "all" && archived != "only" {
+			return errors.New("use --archived all or --archived only")
+		}
+		path := "tasks"
+		if archived != "" {
+			path += "?archived=" + url.QueryEscape(archived)
+		}
+		return c.api(cmd, "GET", path, nil)
+	})
+	listTasks.Flags().StringVar(&archived, "archived", "", "show archived tasks: all or only (default hides them)")
+	task := group("task", "Submit and control tasks", create, c.inspectCommand(), listTasks, c.get("status ID", "Inspect a task", "tasks/{id}"),
 		c.get("attempts ID", "Inspect worker heartbeats, retries and test receipts", "tasks/{id}/attempts"),
 		c.get("evidence ID", "Show commit-bound test and review evidence", "tasks/{id}/evidence"))
 	for _, action := range []string{"pause", "resume", "cancel", "retry", "rollback"} {

@@ -83,6 +83,7 @@ type Task struct {
 	CreatedAt      string          `json:"created_at"`
 	UpdatedAt      string          `json:"updated_at"`
 	FinishedAt     string          `json:"finished_at"`
+	ArchivedAt     string          `json:"archived_at,omitempty"`
 	Commit         string          `json:"commit"`
 	Branch         string          `json:"branch"`
 	Result         string          `json:"result"`
