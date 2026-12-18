@@ -343,6 +343,11 @@ background catalog work. See [the reproduction commands](docs/testing/results.ko
   handling, review-only retry, worker wait reasons, mobile layouts and
   final approval. A follow-up test caught conflicting approval states during
   a dashboard refresh and passed after checking both sources.
+- VERIFIED · Independent review of `fd9c9e0` identified a stale model
+  action after a review moved to its next session and a visibility gap
+  at the global agent limit. Targeted regression tests now exercise
+  read-only historical sessions, searchable part numbers and global
+  capacity even when a worker has spare slots.
 - OPEN · [1.2.0](docs/releases/v1.2.0.md) requires review of the proposed
   commit, CI, post-merge integration tests and native package checks.
   Release assets carry the final results. No endurance or load run is

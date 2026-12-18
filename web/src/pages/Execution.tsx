@@ -5,6 +5,7 @@ import { link, latest, matches } from "../domain.ts";
 import { useLocale } from "../locale.tsx";
 import { useAction, useList } from "../live.ts";
 import { request, resource } from "../api.ts";
+import { reviewPartLabel } from "./TaskGuidance.tsx";
 import type { Agent, Message, Session } from "../types.ts";
 import {
   Back, CopyButton, CreateTask, Empty, ErrorMessage, Meta, NoResults, PageTitle, Paged, Panel,
@@ -79,13 +80,14 @@ function Chat({ session }: { session: Session }) {
 function SessionDetail({ item }: { item: Session }) {
   const { all, canRun, projects, tasks, workers, show } = useDashboard();
   const scoped = !!projects.get(item.project_id)?.allowed_models?.length;
-  const requested = all.agents.find(a => a.session_id === item.id)?.thinking;
+  const agent = all.agents.find(a => a.task_id === item.task_id && a.session_id === item.id);
+  const requested = agent?.thinking;
   const { t, date, num, usd, term } = useLocale();
   const task = tasks.get(item.task_id);
   return <>
     <Back page="sessions" />
-    <PageTitle title={term(item.role) + " · " + (task?.title || item.id)}>
-      {canRun && item.status === "running" && <>
+    <PageTitle title={[term(item.role), reviewPartLabel(item.review_part, t), task?.title || item.id].filter(Boolean).join(" · ")}>
+      {canRun && agent && item.status === "running" && <>
         {(["state", "compact"] as const).map(action => {
           if (scoped && action === "compact") return null;
           const label = action === "state" ? t("상태 요청", "Request state") : t("컨텍스트 압축", "Compact context");
@@ -96,7 +98,7 @@ function SessionDetail({ item }: { item: Session }) {
           })}>{label}</button>;
         })}
       </>}
-      {canRun && <button type="button" className="btn" onClick={() => show({ kind: "model", session: item })}><Pencil size={15} />
+      {canRun && agent && <button type="button" className="btn" onClick={() => show({ kind: "model", session: item })}><Pencil size={15} />
         {t("모델 변경", "Change model")}</button>}
     </PageTitle>
     <div className="detail-grid">
@@ -175,8 +177,9 @@ export function Execution() {
     if (!item) return <><Back page={route.page} /><Empty title={t("기록을 찾을 수 없습니다", "Record not found")} /></>;
     return "stage" in item ? <AgentDetail item={item} /> : <SessionDetail item={item} />;
   }
+  const part = (row: Session | Agent) => "stage" in row ? "" : reviewPartLabel(row.review_part, t);
   const filtered = latest(all.filter(row => (!taskId || row.task_id === taskId) && (!role || role === row.role) &&
-    matches(q, row.role, row.id, row.task_id, tasks.get(row.task_id)?.title, row.model, row.status, term(row.status), term(row.role))));
+    matches(q, row.role, part(row), row.id, row.task_id, tasks.get(row.task_id)?.title, row.model, row.status, term(row.status), term(row.role))));
   return <>
     <PageTitle description={isAgent ? t("역할별 진행 상황과 실행 증거를 확인합니다.", "Inspect role assignments, progress and execution evidence.") :
       t("세션을 열어 대화와 컨텍스트 사용량을 확인하세요.", "Open a session to inspect messages and context usage.")} />
@@ -197,7 +200,7 @@ export function Execution() {
             <th>{t("업데이트", "Updated")}</th></tr></thead>
           <tbody>{items.map(row => <tr key={row.id}>
             <td><a className="row-title" href={link(route.page, row.id)}>
-              {"stage" in row ? row.stage + " · " : ""}{term(row.role)} · {tasks.get(row.task_id)?.title ?? row.id}
+              {"stage" in row ? row.stage + " · " : ""}{[term(row.role), part(row), tasks.get(row.task_id)?.title ?? row.id].filter(Boolean).join(" · ")}
             </a><small>{row.id}</small></td>
             <td><Status value={row.status} /><small>{workers.get(row.worker_id)?.name}</small></td>
             <td>{row.model || term("auto")}<small>{row.thinking}</small></td>

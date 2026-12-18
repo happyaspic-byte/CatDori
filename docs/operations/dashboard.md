@@ -21,9 +21,13 @@ PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이
 
 **작업** 상세에서 보류 사유와 관련 화면 링크를 확인할 수 있습니다.
 워커 슬롯이 모두 사용 중이면 빈 슬롯이 생길 때 자동으로 실행됩니다.
+**워커 → 상세 보기 → 설정 → 최대 동시 세션**은 워커 한 대의 한도입니다.
+**워커** 상단의 **허브 전체 실행**은 전체 워커가 공유하는 사용량과 한도입니다.
+버튼을 누르면 **설정 → 최대 에이전트 수**로 이동합니다.
 이미 작성이 끝났고 독립 리뷰만 실패했다면 **리뷰 재시도**가 표시됩니다.
 작업 커밋과 조회 명령을 Git 패널에서 복사할 수 있습니다.
-**부분 리뷰**와 **종합 리뷰**는 실행 이력에서 따로 확인합니다.
+**부분 리뷰**와 **종합 리뷰**는 실행 이력과 세션 목록에서 따로 확인합니다.
+완료된 이전 부분의 대화는 보존됩니다. 모델 변경은 현재 세션에서 할 수 있습니다.
 [이전 버전의 리뷰 복구](../releases/v1.2.0.md) 절차를 참고하세요.
 
 ### 프로젝트별 모델 선택
@@ -87,10 +91,15 @@ Automatic PR creation requires a short base branch name and test command.
 Automatic merge also requires CI check names. Both features are optional.
 
 Open a blocked task for a reason and a link to the relevant page. Tasks
-waiting for a worker slot start when one becomes available. **Retry review**
+waiting for a worker slot start when one becomes available. **Workers →
+View details → Settings → Concurrent sessions** limits one worker. **Hub concurrency**
+at the top of **Workers** shows the total in use and the shared limit.
+It links to **Settings → Maximum agents**. **Retry review**
 appears if only the independent review failed after a completed author step.
 Copy the commit or inspection command from the Git panel. Execution history
-distinguishes part approvals and the final review. See
+distinguishes part approvals and the final review. The session list is
+searchable by review part. Earlier part transcripts remain readable.
+Change the model through the current session. See
 [review recovery after an upgrade](../releases/v1.2.0.md).
 
 ### Project model selection

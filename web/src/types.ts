@@ -51,6 +51,7 @@ export const roles = [
 
 export type TaskState = (typeof taskStates)[number];
 export type ReviewPlan = { parts: number; bytes: number; digest: string };
+export type ReviewPart = ReviewPlan & { number: number };
 export type Task = {
   id: string;
   project_id: string;
@@ -114,11 +115,12 @@ export type Attempt = {
   sha: string;
   cursor: number;
   misses: number;
-  review_part?: ReviewPlan & { number: number };
+  review_part?: ReviewPart;
   test?: TestReceipt;
 };
 
 export type Session = {
+  review_part?: ReviewPart;
   id: string;
   task_id: string;
   project_id: string;
@@ -287,6 +289,7 @@ export type Settings = {
   integrations: string[];
 };
 export type Snapshot = {
+  active_attempts?: number;
   user: User;
   users?: User[];
   version: string;

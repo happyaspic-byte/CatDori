@@ -118,3 +118,31 @@ func TestWorkerWaitPrefersClosestMatch(t *testing.T) {
 		}
 	})
 }
+
+func TestHubWideCapacity(t *testing.T) {
+	h, _ := reviewClock(t)
+	p := h.project(t)
+	check(t, h.change(t, "PATCH", "settings", "", "", map[string]any{"max_agents": 1}))
+	input := Input{ProjectID: p.ID, Prompt: "Explain the entry point", Kind: "question"}
+	h.submit(t, "tasks", input)
+	first := h.take(t)[0]
+	pending := h.submit(t, "tasks", input).(Task)
+	runs := h.take(t)
+	got := h.view(t)
+	if len(runs) != 1 || runs[0].ID != first.ID || got.Tasks[0].ID != pending.ID || got.Tasks[0].Status != Queued ||
+		got.ActiveAttempts != 1 || got.Settings.MaxAgents != 1 || got.Workers[0].Slots <= 1 {
+		t.Fatalf("hub admission was confused with worker capacity: %d active, %d slots", got.ActiveAttempts, got.Workers[0].Slots)
+	}
+	h.finish(t, first)
+	h.test(t, func(q *transaction) {
+		w := must[node](q, "worker", "local")
+		w.Active = 1
+		q.put("worker", w.ID, "", w)
+	})
+	if got := h.view(t); got.ActiveAttempts != 0 || got.Workers[0].Active != 1 {
+		t.Fatal("a stale worker probe inflated the hub reservation count")
+	}
+	if runs := h.take(t); len(runs) != 1 || runs[0].TaskID != pending.ID {
+		t.Fatal("pending job did not start after hub capacity became available")
+	}
+}

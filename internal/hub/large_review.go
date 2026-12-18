@@ -47,6 +47,11 @@ func (q *transaction) reviewStarted(t *Task, r *attempt, part worker.ReviewPart)
 	r.ReviewPart = &part
 	if t.ReviewProgress == nil {
 		t.ReviewProgress = &ReviewProgress{Parts: part.Parts, Bytes: part.Bytes, Digest: part.Digest}
+		// Preserve the first part's label after its agent moves to the
+		// next session. Later sessions have a cursor when created.
+		session := must[Session](q, "session", r.Job.Session)
+		session.ReviewPart = &part
+		q.put("session", session.ID, t.ID, session)
 		q.log("info", "git.review.plan", t.ID, fmt.Sprintf("%s · %d parts · %d bytes", t.Commit, part.Parts, part.Bytes))
 	}
 }

@@ -445,7 +445,9 @@ function WorkerEditor({ worker }: { worker?: Worker }) {
       <input required className="mono" value={root} onChange={e => setRoot(e.target.value)} placeholder="/srv/projects" />
     </Field></>}
     <div className="form-grid">
-      <Field label={t("최대 동시 세션", "Concurrent sessions")}>
+      <Field label={t("최대 동시 세션", "Concurrent sessions")}
+        hint={t(`모든 워커에 허브 전체 한도 ${all.settings.max_agents}개가 적용됩니다.`,
+          `All workers share a hub limit of ${all.settings.max_agents}.`)}>
         <input type="number" min={1} max={32} required value={slots} onChange={e => setSlots(e.target.value)} />
       </Field>
       <Field label={t("가중치", "Weight")}>
@@ -493,7 +495,9 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
   const session = item.kind === "model" ? item.session : undefined;
   const allowed = session && projects.get(session.project_id)?.allowed_models;
   const live = session && ["running", "waiting"].includes(session.status);
-  const requested = session && all.agents.find(a => a.session_id === session.id)?.thinking;
+  const agent = session && all.agents.find(a => a.task_id === session.task_id && a.session_id === session.id);
+  const requested = agent?.thinking;
+  const retired = !!session && !agent;
   const role = item.kind === "role" ? item.role : "";
   const policy: Policy | undefined = all.settings.roles?.[role];
   const [model, setModel] = useState(session?.model ?? policy?.model ?? "");
@@ -501,7 +505,7 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
   const [thinking, setThinking] = useState(initialThinking);
   const [failover, setFailover] = useState((policy?.failover ?? []).join("\n"));
   return <EditorDialog title={session ? t("세션 모델 변경", "Change session model") : term(role) + " · " + term("model")}
-    disabled={!!(allowed?.length && model && !allowed.includes(model))}
+    disabled={retired || !!(allowed?.length && model && !allowed.includes(model))}
     submit={t("변경 저장", "Save changes")} save={async () => {
       const payload = { model: model.trim(), thinking };
       if (session) {
@@ -511,7 +515,9 @@ function ModelEditor({ item }: { item: Extract<Editor, { kind: "model" | "role" 
         await request(resource("sessions", session.id), "PATCH", update);
       } else await request("settings", "PATCH", { roles: { ...all.settings.roles, [role]: { ...payload, failover: lines(failover) } } });
     }}>
-    {session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
+    {retired ? <p className="notice" role="status">{t("이 세션은 종료되었습니다. 다음 세션에서 모델을 변경하세요.",
+      "This session has ended. Change the model in the next session.")}</p> :
+      session && <small>{t("다음 턴부터 적용됩니다.", "Applies from the next turn.")}</small>}
     <div className="form-grid">
       <ModelFields persistent={session && projects.get(session.project_id)?.persistent} allowed={allowed} assignedWorker={session?.worker_id} live={live} model={model} setModel={setModel} thinking={thinking} setThinking={setThinking} />
     </div>

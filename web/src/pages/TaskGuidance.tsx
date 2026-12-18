@@ -3,7 +3,7 @@ import { useDashboard } from "../context.ts";
 import { link } from "../domain.ts";
 import type { Page } from "../domain.ts";
 import { useLocale } from "../locale.tsx";
-import type { Agent, Attempt, ReviewPlan, Task } from "../types.ts";
+import type { Agent, ReviewPart, ReviewPlan, Task } from "../types.ts";
 
 type Translate = ReturnType<typeof useLocale>["t"];
 
@@ -23,7 +23,7 @@ function validPlan(plan: ReviewPlan) {
     Number.isSafeInteger(plan.bytes) && plan.bytes > 0 && plan.bytes <= 8 * 1024 * 1024 && /^[a-f0-9]{64}$/.test(plan.digest);
 }
 
-export function reviewPartLabel(part: Attempt["review_part"], t: Translate) {
+export function reviewPartLabel(part: ReviewPart | undefined, t: Translate) {
   if (!part || !validPlan(part) || !Number.isInteger(part.number) || part.number < 1 || part.number > part.parts + 1) return "";
   if (part.number === part.parts + 1) return t("종합 리뷰", "Final review");
   return t("부분 리뷰", "Review part") + " " + part.number + "/" + part.parts;
@@ -136,8 +136,16 @@ function guidance(task: Task, reviewOnly: boolean, t: Translate): Guidance {
 
 export function TaskGuidance({ task, reviewOnly }: { task: Task; reviewOnly: boolean }) {
   const { t, term } = useLocale();
-  const { workers, canRun } = useDashboard();
-  const [message, page, id] = guidance(task, reviewOnly && canRun, t);
+  const { all, tasks, workers, canRun } = useDashboard();
+  const active = all.active_attempts;
+  const limit = all.settings.max_agents;
+  const atLimit = task.status === "queued" && !task.reason && !all.restore_pending &&
+    active !== undefined && limit > 0 && active >= limit &&
+    !task.dependencies?.some(id => tasks.get(id)?.status !== "completed");
+  const [message, page, id]: Guidance = atLimit
+    ? [t(`허브 전체 실행 한도(${active}/${limit})에 도달했습니다. 설정에서 최대 에이전트 수를 확인하세요.`,
+      `The hub has reached its concurrency limit (${active}/${limit}). Check Maximum agents in Settings.`), "settings"]
+    : guidance(task, reviewOnly && canRun, t);
   const target = page === "workers" && id && !workers.has(id) ? "" : id;
   return <>
     <ReviewProgress task={task} />

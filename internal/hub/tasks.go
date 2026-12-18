@@ -198,6 +198,10 @@ func (q *transaction) step(t *Task, step routing.Step, mode string) planStep {
 func (q *transaction) newSession(a *planStep, t *Task) {
 	a.SessionID = id()
 	s := Session{ID: a.SessionID, TaskID: t.ID, ProjectID: t.ProjectID, Role: a.Role, Status: a.Status, Model: a.Model, Thinking: a.Thinking, CostKnown: true, UpdatedAt: stamp(q.now)}
+	if a.Mode == "review" && t.ReviewProgress != nil {
+		part := t.ReviewProgress.next()
+		s.ReviewPart = &part
+	}
 	q.put("session", s.ID, t.ID, s)
 }
 

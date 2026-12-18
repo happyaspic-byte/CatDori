@@ -84,6 +84,10 @@ func TestSplitReviewPublication(t *testing.T) {
 				(e.Reviewer == j.Session) != (number == 3) || e.PushedSHA != "" {
 				t.Fatalf("premature or missing verification at %d: %+v", number, progress)
 			}
+			session := must[Session](q, "session", j.Session)
+			if session.Status != Completed || session.ReviewPart == nil || *session.ReviewPart != *want.ReviewPart {
+				t.Fatal("historical session no longer identifies its part")
+			}
 			receipt := must[attempt](q, "receipt", r.ID)
 			if receipt.ReviewPart == nil || *receipt.ReviewPart != *want.ReviewPart || receipt.Job.Prompt != "" {
 				t.Fatal("review metadata missing or prompt retained")

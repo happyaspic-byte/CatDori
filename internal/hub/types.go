@@ -92,6 +92,8 @@ type Task struct {
 	ReviewProgress *ReviewProgress `json:"review_progress,omitempty"`
 }
 type Session struct {
+	ReviewPart *worker.ReviewPart `json:"review_part,omitempty"`
+
 	ID             string  `json:"id"`
 	TaskID         string  `json:"task_id"`
 	ProjectID      string  `json:"project_id"`
@@ -234,6 +236,7 @@ type Settings struct {
 	TimeoutSec    int                     `json:"timeout_sec"`
 }
 type Snapshot struct {
+	ActiveAttempts int        `json:"active_attempts"`
 	Users          []User     `json:"users,omitempty"`
 	RestorePending bool       `json:"restore_pending"`
 	User           User       `json:"user"`

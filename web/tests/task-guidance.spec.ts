@@ -167,3 +167,57 @@ test("a blocked task distinguishes capacity from missing tools and links to the 
   expect(errors).toEqual([]);
 
 });
+
+test("retired review sessions stay readable and cannot submit late model changes", async ({ page }) => {
+  const { state, seen, invalidate, errors } = await simulator(page);
+  const session = state.sessions[0];
+  const reviewer = state.agents[0];
+  Object.assign(session, { role: "reviewer", review_part: { ...plan, number: 1 } });
+  Object.assign(reviewer, { role: "reviewer", read_only: true });
+  await page.goto("/#/sessions/s1");
+  await expect(page.locator(".connection")).toHaveText("실시간");
+  await page.getByRole("button", { name: "모델 변경" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "변경 저장" })).toBeEnabled();
+  session.status = "completed";
+  reviewer.session_id = "s2";
+  state.sessions.push({ ...session, id: "s2", status: "running", review_part: { ...plan, number: 2 } });
+  invalidate();
+  await expect(dialog.getByRole("button", { name: "변경 저장" })).toBeDisabled();
+  await expect(dialog).toContainText("다음 세션");
+  await dialog.getByRole("button", { name: "닫기", exact: true }).last().click();
+  await expect(page.getByRole("button", { name: "모델 변경" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("부분 리뷰 1/3");
+  await expect(page.locator(".chat-hint")).toBeVisible();
+  await page.goto("/#/sessions");
+  await expect(page.locator(".data-table a[href='#/sessions/s1']")).toContainText("부분 리뷰 1/3");
+  await expect(page.locator(".data-table a[href='#/sessions/s2']")).toContainText("부분 리뷰 2/3");
+  await page.getByLabel("작업, 모델, ID 검색").fill("부분 리뷰 2/3");
+  await expect(page.locator(".data-table tbody tr")).toHaveCount(1);
+  expect(seen).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("the hub-wide cap is distinct from worker slots and clears on release", async ({ page }) => {
+  const { state, invalidate, seen, errors } = await simulator(page);
+  const task = state.tasks[2];
+  task.dependencies = [];
+  task.reason = "";
+  state.workers[0].slots = 8;
+  state.workers[0].active = 2;
+  state.active_attempts = state.settings.max_agents = 2;
+  await openTask(page, task.id, task.title);
+  const status = page.locator(".panel").first();
+  await expect(status).toContainText("허브 전체 실행 한도");
+  await expect(status).toContainText("2/2");
+  await expect(status.getByRole("link", { name: "설정" })).toHaveAttribute("href", "#/settings");
+  state.active_attempts = 1;
+  invalidate();
+  await expect(status).not.toContainText("허브 전체 실행 한도");
+  await page.goto("/#/workers");
+  await expect(page.locator("main a[href='#/settings']")).toContainText("1/2");
+  await page.locator("main a[href='#/settings']").click();
+  await expect(page.getByLabel("최대 에이전트 수")).toHaveValue("2");
+  expect(seen).toEqual([]);
+  expect(errors).toEqual([]);
+});
