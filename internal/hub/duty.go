@@ -263,7 +263,10 @@ func (h *Hub) probe(ctx context.Context, w node) error {
 			current.DiskMB = info.DiskMB
 			current.FreeMB = info.DiskFreeMB
 			current.Active = info.Active
-			current.Tools = slices.Sorted(maps.Keys(info.Tools))
+			current.SplitReviews = info.Tools[worker.ReviewCapability] == "1"
+			current.Tools = slices.DeleteFunc(slices.Sorted(maps.Keys(info.Tools)), func(name string) bool {
+				return name == worker.ReviewCapability
+			})
 			if inspect {
 				current.Caps = caps
 				current.OMPVersion = caps.Version
@@ -364,24 +367,79 @@ func offersModels(n node, p Project, a planStep, steps []planStep) bool {
 	return true
 }
 
-// supports only checks assignment constraints. A busy worker remains a
-// valid destination for a queued retry, subject to admission at dispatch.
-func supports(n node, p Project, t Task, a planStep, steps []planStep, s Settings) bool {
-	if projectDir(p, n) == "" || a.WorkerID != "" && a.WorkerID != n.ID || t.WorkerID != "" && t.WorkerID != n.ID {
-		return false
+// Report the first unmet requirement of the closest match. Taking the
+// maximum across workers makes the reason independent of their order.
+type workerMatch uint8
+
+const (
+	noOnlineWorker workerMatch = iota
+	wrongWorker
+	noProjectAccess
+	noOMP
+	missingModel
+	missingTools
+	missingSplitReview
+	workerEligible
+)
+
+// A busy worker remains a valid destination for a queued retry. Check
+// capacity separately at dispatch, using the scheduler's reservations.
+func matchWorker(n node, p Project, t Task, a planStep, steps []planStep, s Settings) workerMatch {
+	if a.WorkerID != "" && a.WorkerID != n.ID || t.WorkerID != "" && t.WorkerID != n.ID {
+		return wrongWorker
 	}
-	if (a.Mode == "run" || a.Mode == "review") && (n.OMPVersion == "" || n.Error != "" || !offersModels(n, p, a, steps)) {
-		return false
+	if projectDir(p, n) == "" {
+		return noProjectAccess
+	}
+	if a.Mode == "run" || a.Mode == "review" {
+		if n.OMPVersion == "" || n.Error != "" {
+			return noOMP
+		}
+		if !offersModels(n, p, a, steps) {
+			return missingModel
+		}
+	}
+	if a.Mode == "review" && t.ReviewProgress != nil && n.Host != "" && !n.SplitReviews {
+		return missingSplitReview
 	}
 	if routing.NeedsSuperkit(a.Workflow) && (!s.Superkit || !n.Caps.Superkit) {
-		return false
+		return missingTools
 	}
 	for _, tool := range routing.Requirements(a.Workflow) {
 		if !slices.Contains(n.Caps.Tools, tool) {
-			return false
+			return missingTools
 		}
 	}
-	return true
+	return workerEligible
+}
+
+func (m workerMatch) waitReason(p Project, choices []routing.Worker) string {
+	switch m {
+	case wrongWorker:
+		return "waiting for the original worker"
+	case noProjectAccess:
+		return "waiting for a worker with project access"
+	case noOMP:
+		return "waiting for OMP on a worker"
+	case missingModel:
+		if len(p.AllowedModels) > 0 {
+			return "waiting for an online worker with an allowed project model"
+		}
+		return "waiting for a worker with the selected models"
+	case missingTools:
+		return "waiting for a worker with the required workflow tools"
+	case missingSplitReview:
+		return "waiting for the original worker to support split reviews"
+	case workerEligible:
+		for _, w := range choices {
+			if w.Active < w.Limit {
+				return "waiting for worker resources"
+			}
+		}
+		return "waiting for a free worker slot"
+	default:
+		return "waiting for an online worker"
+	}
 }
 
 // Prefer the first configured failover which can run with the existing
@@ -397,7 +455,7 @@ func (q *transaction) selectFailover(t Task, a *planStep) {
 		candidate := *a
 		candidate.Model = model
 		if slices.ContainsFunc(nodes, func(n node) bool {
-			return n.Status == "online" && n.Identity != "" && supports(n, p, t, candidate, steps, s)
+			return n.Status == "online" && n.Identity != "" && matchWorker(n, p, t, candidate, steps, s) == workerEligible
 		}) {
 			selected = i
 			break
@@ -504,22 +562,25 @@ func (h *Hub) dispatch(q *transaction, nodes []node) {
 				continue
 			}
 			var choices []routing.Worker
-			waitingForModel := isOMP && len(p.AllowedModels) > 0
+			best := noOnlineWorker
+			if a.WorkerID != "" || t.WorkerID != "" {
+				best = wrongWorker
+			}
 			for _, n := range nodes {
 				c := loads[n.ID]
-				if waitingForModel && c.load.Online && projectDir(p, n) != "" && p.offers(n, a.Model) {
-					waitingForModel = false
+				if !c.load.Online {
+					continue
 				}
-				if c.load.Online && supports(n, p, t, a, steps, settings) {
+				match := matchWorker(n, p, t, a, steps, settings)
+				best = max(best, match)
+				if match == workerEligible {
 					choices = append(choices, c.load)
 				}
 			}
 			choice, ok := routing.Choose(choices, routing.Need{Heavy: t.Heavy, MemoryMB: t.MemoryMB, DiskMB: t.DiskMB})
 			if !ok {
-				if !running && waitingForModel {
-					q.hold(&t, "waiting for an online worker with an allowed project model")
-				} else if !running {
-					q.hold(&t, "waiting for an eligible worker, selected model, OMP capabilities or capacity")
+				if !running {
+					q.hold(&t, best.waitReason(p, choices))
 				}
 				break
 			}
@@ -584,7 +645,16 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 			if a.Mode == "review" {
 				subject, reference = "the changed code at commit "+t.Commit, t.Commit
 			}
-			b.WriteString("Independently inspect " + subject + ". Identify concrete defects and verify the requested outcome. Do not accept the author’s claims as evidence. End with exactly CATDORI_APPROVE " + reference + " only if approved, otherwise CATDORI_REJECT.\n")
+			b.WriteString("Independently inspect " + subject + ". Identify concrete defects and verify the requested outcome. Do not accept the author’s claims as evidence.\n")
+			if a.Mode == "review" && (n.Host == "" || n.SplitReviews) {
+				part := t.ReviewProgress.next()
+				j.ReviewPart = &part
+				if part.Number > part.Parts {
+					writeReviewNotes(&b, a.ReviewNotes)
+				}
+			} else {
+				b.WriteString("End with exactly CATDORI_APPROVE " + reference + " only if approved, otherwise CATDORI_REJECT.\n")
+			}
 		}
 		b.WriteString("Request (" + t.Source + "):\n" + prompt + "\n")
 		for _, prior := range steps {
@@ -620,6 +690,11 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	}
 	a.Status = Running
 	a.Progress = 5
+	var part *worker.ReviewPart
+	if j.ReviewPart != nil && j.ReviewPart.Valid() {
+		part = j.ReviewPart
+		a.Progress = t.ReviewProgress.percent(5)
+	}
 	a.AttemptID = j.ID
 	a.WorkerID = n.ID
 	a.Tries++
@@ -631,7 +706,7 @@ func (h *Hub) reserve(q *transaction, p Project, t *Task, a *planStep, steps []p
 	}
 	t.Attempts++
 	t.Progress = max(1, t.Progress)
-	q.put("active", j.ID, t.ID, attempt{ID: j.ID, Number: a.Attempts, AgentID: a.ID, TaskID: t.ID, WorkerID: n.ID, Target: h.target(n), Job: j, Started: q.now, State: Queued, Budget: budget})
+	q.put("active", j.ID, t.ID, attempt{ID: j.ID, ReviewPart: part, Number: a.Attempts, AgentID: a.ID, TaskID: t.ID, WorkerID: n.ID, Target: h.target(n), Job: j, Started: q.now, State: Queued, Budget: budget})
 	q.transition(t, Running, "")
 	q.log("info", "dispatch", t.ID, fmt.Sprintf("%s · %s · %s", a.Role, n.Name, j.ID))
 }

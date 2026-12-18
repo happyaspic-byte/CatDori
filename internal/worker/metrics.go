@@ -31,7 +31,7 @@ func sample(ctx context.Context, t Target) (HostInfo, error) {
 	}
 	h := HostInfo{
 		OS: runtime.GOOS, Arch: runtime.GOARCH, CPUs: runtime.NumCPU(),
-		CPU: -1, Tools: make(map[string]string),
+		CPU: -1, Tools: map[string]string{ReviewCapability: "1"},
 	}
 	for _, name := range []string{
 		"omp", "bun", "git", "gh", "ssh", "go", "node", "npm", "pnpm", "python3",

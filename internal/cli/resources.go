@@ -115,7 +115,7 @@ func (c *client) resources(root *cobra.Command) {
 	create.Flags().StringSliceVar(&in.Dependencies, "depends", nil, "required successful task IDs")
 	create.Flags().Float64Var(&in.EstimateUSD, "estimate", 0, "estimated cost per attempt in USD")
 	create.Flags().StringVar(&c.requestID, "request-id", "", "stable idempotency key for safe retransmission")
-	task := group("task", "Submit and control tasks", create, c.get("list", "List tasks", "tasks"), c.get("status ID", "Inspect a task", "tasks/{id}"),
+	task := group("task", "Submit and control tasks", create, c.inspectCommand(), c.get("list", "List tasks", "tasks"), c.get("status ID", "Inspect a task", "tasks/{id}"),
 		c.get("attempts ID", "Inspect worker heartbeats, retries and test receipts", "tasks/{id}/attempts"),
 		c.get("evidence ID", "Show commit-bound test and review evidence", "tasks/{id}/evidence"))
 	for _, action := range []string{"pause", "resume", "cancel", "retry", "rollback"} {

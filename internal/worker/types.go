@@ -72,8 +72,9 @@ type Job struct {
 	SHA          string      `json:"sha,omitempty"`      // exact commit for non-run modes
 
 	// RequireHistory prevents a retry or follow-up from losing the prior conversation.
-	RequireHistory bool     `json:"require_history,omitempty"`
-	AllowedModels  []string `json:"allowed_models,omitempty"`
+	RequireHistory bool        `json:"require_history,omitempty"`
+	AllowedModels  []string    `json:"allowed_models,omitempty"`
+	ReviewPart     *ReviewPart `json:"review_part,omitempty"`
 }
 
 const (
@@ -103,20 +104,21 @@ type Event struct {
 // Snapshot.Cursor is the last returned event sequence, to pass to Poll.
 // If More is true, drain the next pages before consuming any final result.
 type Snapshot struct {
-	ID        string             `json:"id"`
-	Identity  string             `json:"identity"`
-	State     string             `json:"state"`
-	Error     string             `json:"error,omitempty"`
-	Heartbeat time.Time          `json:"heartbeat"`
-	Progress  time.Time          `json:"progress"`
-	Stage     string             `json:"stage"`
-	Result    omp.Result         `json:"result"`
-	Worktree  gitops.Worktree    `json:"worktree"`
-	SHA       string             `json:"sha,omitempty"`
-	Test      *gitops.TestResult `json:"test,omitempty"`
-	Events    []Event            `json:"events,omitempty"`
-	Cursor    int64              `json:"cursor"`
-	More      bool               `json:"more,omitempty"`
+	ID         string             `json:"id"`
+	Identity   string             `json:"identity"`
+	State      string             `json:"state"`
+	Error      string             `json:"error,omitempty"`
+	Heartbeat  time.Time          `json:"heartbeat"`
+	Progress   time.Time          `json:"progress"`
+	Stage      string             `json:"stage"`
+	Result     omp.Result         `json:"result"`
+	Worktree   gitops.Worktree    `json:"worktree"`
+	SHA        string             `json:"sha,omitempty"`
+	Test       *gitops.TestResult `json:"test,omitempty"`
+	Events     []Event            `json:"events,omitempty"`
+	Cursor     int64              `json:"cursor"`
+	More       bool               `json:"more,omitempty"`
+	ReviewPart *ReviewPart        `json:"review_part,omitempty"`
 }
 
 func (s Snapshot) Terminal() bool {

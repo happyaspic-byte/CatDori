@@ -180,6 +180,9 @@ func admit(t Target, j Job) (assignment, error) {
 		j.TurnBudget < 0 || math.IsNaN(j.TurnBudget) || math.IsInf(j.TurnBudget, 0) {
 		return a, errors.New("invalid worker limit")
 	}
+	if j.ReviewPart != nil && (j.Mode != "review" || *j.ReviewPart != (ReviewPart{}) && !j.ReviewPart.Valid()) {
+		return a, errors.New("invalid split review request")
+	}
 	switch j.Mode {
 	case "", "run":
 		if (j.Fetch || j.Commit || len(j.Test) != 0) && !j.Worktree {

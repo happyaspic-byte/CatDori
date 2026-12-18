@@ -67,7 +67,7 @@ func (l *ledger) perform(ctx context.Context, a assignment, s *Snapshot, inbox <
 			return l.turn(ctx, a, project, s, inbox)
 		}
 	}
-	trees, err := privateDir(filepath.Join(l.dir, "trees", digest([]byte(project))))
+	trees, err := privateDir(treeRoot(l.dir, project))
 	if err != nil {
 		return err
 	}
@@ -126,16 +126,7 @@ func (l *ledger) perform(ctx context.Context, a assignment, s *Snapshot, inbox <
 	}
 	switch j.Mode {
 	case "review":
-		diff, err := s.Worktree.ReviewContext(ctx, j.SHA)
-		if err != nil {
-			return err
-		}
-		a.Job.Prompt += "\n" + diff
-		if err := l.turn(ctx, a, s.Worktree.Path, s, inbox); err != nil {
-			return err
-		}
-		// A verdict cannot cover a changed checkout.
-		return s.Worktree.Check(ctx, j.SHA)
+		return l.review(ctx, a, s, inbox)
 	case "verify":
 		return l.verify(ctx, j, s)
 	case "push":

@@ -15,11 +15,14 @@ import (
 )
 
 func approved(text, reference string) bool {
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	return reference != "" && strings.TrimSpace(lines[len(lines)-1]) == "CATDORI_APPROVE "+reference
+	return reference != "" && lastLineIs(text, "CATDORI_APPROVE "+reference)
+}
+func lastLineIs(text, verdict string) bool {
+	text = strings.TrimSpace(text)
+	return strings.TrimSpace(text[strings.LastIndexByte(text, '\n')+1:]) == verdict
 }
 
-func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot) error {
+func (q *transaction) verify(t *Task, a *planStep, p Project, request *worker.Job, s worker.Snapshot) error {
 	e, _ := get[evidence](q, "evidence", t.ID)
 	switch a.Mode {
 	case "run":
@@ -43,7 +46,7 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 		if s.SHA == "" || s.Worktree.SHA != s.SHA || s.Worktree.Branch == "" {
 			return errors.New("worker did not return a verified worktree commit")
 		}
-		e = evidence{Author: a.SessionID}
+		e = evidence{Author: a.SessionID, BaseSHA: s.Worktree.Base}
 		if s.Worktree.Base == s.SHA {
 			if t.Kind != "analysis" && t.Workflow != "super-plan" && (t.Kind != "test" || len(p.Test) == 0) {
 				return errors.New("no changed commit to verify; inspect the worktree and task request")
@@ -52,7 +55,6 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 				return errors.New("no plan or analysis was delivered")
 			}
 			e.Unchanged = true
-			e.BaseSHA = s.SHA
 		}
 		if len(p.Test) > 0 {
 			if !testPassed(s.Test, s.SHA, p.Test) {
@@ -79,15 +81,9 @@ func (q *transaction) verify(t *Task, a *planStep, p Project, s worker.Snapshot)
 			q.log("info", "git.commit", t.ID, t.Commit)
 		}
 	case "review":
-		if a.Role != "reviewer" || s.SHA != t.Commit || t.Commit == "" || a.SessionID == e.Author || e.Author == "" {
-			return errors.New("independent review does not cover this commit")
+		if err := q.checkReview(t, a, &e, request, s); err != nil {
+			return err
 		}
-		if !approved(s.Result.Text, t.Commit) {
-			return errors.New("independent reviewer did not approve this commit; inspect review transcript")
-		}
-		e.Reviewer = a.SessionID
-		e.ReviewSHA = t.Commit
-		q.log("info", "git.review", t.ID, t.Commit+" · "+a.SessionID)
 	case "push":
 		if s.SHA != t.Commit || s.SHA != e.TestSHA || s.SHA != e.ReviewSHA {
 			return errors.New("publication evidence changed")
@@ -119,7 +115,7 @@ func testPassed(t *gitops.TestResult, sha string, argv []string) bool {
 	return sha != "" && t != nil && t.SHA == sha && t.Passed && t.ExitCode == 0 && t.OutputSHA256 != "" && len(argv) > 0 && t.CommandSHA256 == instance.Digest(strings.Join(argv, "\x00"))
 }
 func (e evidence) ready(t Task, p Project) bool {
-	return e.Author != "" && e.Reviewer != "" && e.Author != e.Reviewer && e.TestSHA == t.Commit && e.ReviewSHA == t.Commit && testPassed(e.Test, t.Commit, p.Test)
+	return (t.ReviewProgress == nil || t.ReviewProgress.Complete && t.ReviewProgress.Approved == t.ReviewProgress.Parts) && e.Author != "" && e.Reviewer != "" && e.Author != e.Reviewer && e.TestSHA == t.Commit && e.ReviewSHA == t.Commit && testPassed(e.Test, t.Commit, p.Test)
 }
 func (q *transaction) advance(t *Task, p Project) {
 	q.progress(t)

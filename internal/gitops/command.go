@@ -42,6 +42,12 @@ func command(ctx context.Context, dir string, git bool, name string, args ...str
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1")
 	if git {
 		cmd.Env = append(cmd.Env, "LC_ALL=C")
+		if ctx.Value(inspecting{}) != nil {
+			// A diagnostic cannot fetch missing objects from a partial clone,
+			// refresh the index or invoke a repository fsmonitor hook.
+			cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0",
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false")
+		}
 	}
 	return cmd
 }

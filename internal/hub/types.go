@@ -59,26 +59,37 @@ type Input struct {
 	EstimateUSD  float64  `json:"estimate_usd"`
 }
 
+// ReviewProgress accounts for partial verdicts only. Only a separate
+// cross-file verdict may set Complete and the commit's review SHA.
+type ReviewProgress struct {
+	Parts    int    `json:"parts"`
+	Approved int    `json:"approved"`
+	Bytes    int    `json:"bytes"`
+	Digest   string `json:"digest"`
+	Complete bool   `json:"complete"`
+}
+
 type Task struct {
 	Input
-	ID         string  `json:"id"`
-	Status     string  `json:"status"`
-	Reason     string  `json:"reason"`
-	Progress   int     `json:"progress"`
-	WorkerID   string  `json:"worker_id"`
-	Heavy      bool    `json:"heavy"`
-	MemoryMB   int     `json:"memory_mb"`
-	DiskMB     int     `json:"disk_mb"`
-	Attempts   int     `json:"attempts"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
-	FinishedAt string  `json:"finished_at"`
-	Commit     string  `json:"commit"`
-	Branch     string  `json:"branch"`
-	Result     string  `json:"result"`
-	Cost       float64 `json:"cost"`
-	CostKnown  bool    `json:"cost_known"`
-	Source     string  `json:"source"`
+	ID             string          `json:"id"`
+	Status         string          `json:"status"`
+	Reason         string          `json:"reason"`
+	Progress       int             `json:"progress"`
+	WorkerID       string          `json:"worker_id"`
+	Heavy          bool            `json:"heavy"`
+	MemoryMB       int             `json:"memory_mb"`
+	DiskMB         int             `json:"disk_mb"`
+	Attempts       int             `json:"attempts"`
+	CreatedAt      string          `json:"created_at"`
+	UpdatedAt      string          `json:"updated_at"`
+	FinishedAt     string          `json:"finished_at"`
+	Commit         string          `json:"commit"`
+	Branch         string          `json:"branch"`
+	Result         string          `json:"result"`
+	Cost           float64         `json:"cost"`
+	CostKnown      bool            `json:"cost_known"`
+	Source         string          `json:"source"`
+	ReviewProgress *ReviewProgress `json:"review_progress,omitempty"`
 }
 type Session struct {
 	ID             string  `json:"id"`
@@ -245,6 +256,7 @@ type Snapshot struct {
 
 // The durable private records below are deliberately separate from the above DTOs.
 type node struct {
+	SplitReviews bool
 	Worker
 	Identity     string
 	LastAssigned time.Time
@@ -252,6 +264,7 @@ type node struct {
 	Caps         omp.Capabilities
 }
 type planStep struct {
+	ReviewNotes []string `json:",omitempty"`
 	Agent
 	HasHistory bool
 	Attempts   int
@@ -263,6 +276,7 @@ type planStep struct {
 	Prompt     string
 }
 type attempt struct {
+	ReviewPart     *worker.ReviewPart `json:",omitempty"`
 	Finished       time.Time
 	Heartbeat      time.Time
 	Stage          string
