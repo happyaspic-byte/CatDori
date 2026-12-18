@@ -1,0 +1,50 @@
+project: CatDori
+version: 1.2.0
+language: ko
+repository: "https://github.com/happyaspic-byte/CatDori"
+release: "https://github.com/happyaspic-byte/CatDori/releases/tag/v1.2.0"
+source: f8d000dc039786427f575c81f8b67718769089bc
+previous: 4a52c17850506fdb3ed24ff8605e324ad44016aa
+pr: "https://github.com/happyaspic-byte/CatDori/pull/7"
+reviewed: edc59086a58b223742cc37f5990f4aa09f460156
+commits[5]{sha,title}:
+  a1fb0b5f7d978cbaecab8792987648a0c4c52ecf,Resume bounded Git reviews on the original commit and inspect saved worktrees
+  648c171eae6bb94430a57e2de7356fffb9482281,"Explain project requirements, worker waits and review recovery on the dashboard"
+  fd9c9e0177d6116062a8664b22825312ef491005,Document review recovery and prepare CatDori 1.2.0
+  edc59086a58b223742cc37f5990f4aa09f460156,"Label review sessions, retire stale controls and show the shared agent limit"
+  f8d000dc039786427f575c81f8b67718769089bc,Resume large Git reviews and explain project setup and worker waits (#7)
+changes[6]: "프로젝트별 허용 모델과 자동 선택, Persistent 모드와 도구 승인 정책을 유지합니다.",OMP 19.7.0의 소수 밀리초 재시도 대기 시간을 처리합니다.,대용량 텍스트 변경을 나누고 커밋별로 승인된 부분을 저장합니다. 재시도 시 처음 미승인된 부분부터 시작합니다. 마지막에는 변경 전체를 종합 검토합니다.,작업 화면에서 작성 커밋과 검증 근거를 확인하고 리뷰만 실패했을 때 리뷰를 재시도할 수 있습니다. catdori task inspect로 워크트리와 커밋을 대조할 수 있습니다.,"누락된 입력란으로 이동하고 GitHub 복제 주소를 저장소 이름으로 변환합니다. 워커 슬롯, 허브 한도, 모델, 도구별로 대기 원인을 알려 줍니다.",각 리뷰 세션과 시도에 부분 번호를 표시하며 종료된 세션에서 모델 변경을 차단합니다.
+architecture:
+  entry: "Go 실행 파일 안에 CLI, 허브, 로컬 워커와 한영 React 대시보드를 포함합니다."
+  flow: CLI·REST·메신저 → 사용자 권한 확인 → SQLite WAL → 스케줄러 → 로컬·SSH 워커 → OMP RPC v2
+  runtime: OMP 19.7.0과 선택형 Superkit 0.7.6을 사용합니다. 모델 호출과 원본 세션은 OMP가 관리합니다.
+  storage: "허브 DB, 워커 실행 기록, OMP 세션과 Git 저장소를 구분합니다. 허브가 실행 ID에 따라 결과와 비용을 대조하고 WebSocket으로 갱신을 알립니다."
+  review: 원본과 작성 커밋 및 변경 내용에 묶인 검토 계획을 저장합니다. 부분별 읽기 전용 세션과 종합 리뷰가 일치해야 리뷰를 완료합니다.
+verification[8]: 두 독립 검토에서 마지막 수정 커밋을 승인했습니다. PR과 병합 후 CI 및 6개 대상의 기본 실행 검사를 통과했습니다.,병합 후 make check와 브라우저 34개가 통과했습니다. 내장 허브 브라우저 시나리오도 개발 빌드와 배포 빌드 양쪽에서 통과했습니다.,독립 실행형 OMP 및 로컬 모의 모델을 사용한 Go 통합 검사 묶음에서 최상위 테스트 136개가 통과했습니다. 이 중 컴파일한 허브를 사용하는 테스트가 15개입니다. GitHub에서는 고정된 npm판 OMP로 통합 검사를 실행했습니다.,1.1.1의 96 KiB 리뷰 제한을 재현하고 1.2.0에서 같은 커밋으로 리뷰를 마쳤습니다. 두 번째 부분 반려와 허브 재시작 후 작성 및 첫 부분을 반복하지 않았습니다.,"임시 프로젝트의 한글 화면과 API 양쪽으로 재시도를 확인했습니다. 4개 허용 모델 ID, 자동 선택, Persistent, 자동 승인, 테스트 명령 미설정 조건을 포함합니다.",375px 화면에서 프로젝트 입력 누락 안내와 GitHub 주소 변환을 확인했습니다. 실제 허브가 두 작업을 차례로 처리하며 허브 한도와 워커 슬롯에 대해 서로 다른 안내를 제공했습니다.,"루프백 SSH 워커가 구버전이면 진행 중인 분할 리뷰를 보류하고, 같은 워커가 지원 버전으로 복귀한 후 원래 커밋에서 이어갔습니다.","로컬 배포 파일로 중지 상태 업데이트, 롤백, 실행 중 재시작 업데이트와 설정 보존을 확인했습니다. GitHub 빌드와 로컬 패키지 파일 10개가 바이트 단위로 일치합니다."
+measures:
+  host: "Debian 13 Linux amd64, CPU 한도 4코어, 메모리 32 GiB"
+  time_to_first_healthy_ms: 26.5
+  resident_kib: 22576
+  context: 임시 홈에서 모델과 프로젝트가 없는 새 허브를 한 번 시작했습니다. 약 20ms 간격으로 상태를 확인하고 CLI 상태 조회와 대시보드 응답 후 허브 RSS를 기록했습니다. 다른 검사와 동시에 실행한 단일 관측값입니다.
+  integration_seconds:
+    "internal/omp": 465.76
+    "internal/worker": 207.612
+    "internal/worker/workertest": 1.044
+    "tests/e2e": 261.667
+  linux_amd64_bytes: 22786172
+platforms[6]: linux-amd64,linux-arm64,darwin-amd64,darwin-arm64,windows-amd64,windows-arm64
+build: make package VERSION=1.2.0
+build_run: "https://github.com/happyaspic-byte/CatDori/actions/runs/50342848339"
+checksums: 952393bb2a82b8d548936e750b7cf39adb0be2d34c4593308b4c17b02586da5c
+outstanding[2]: 검토 범위에서 해결되지 않은 배포 차단 문제는 발견되지 않았습니다.,부분별 호출과 종합 리뷰에는 추가 모델 비용이 발생할 수 있습니다. 기존 실패 작업은 수동으로 재시도해야 합니다.
+limits[4]: 자동 분할은 최대 8 MiB와 128개 부분까지 지원합니다. 바이너리나 분할이 어려운 긴 줄은 별도 검토가 필요합니다.,"모델 응답은 로컬에서 모의했습니다. 실제 유료 모델, 외부 메신저, 운영 서버, 외부 워커와 타 프로젝트 게시는 시험하지 않았습니다.","이 릴리스에서 부하·장시간 시험은 실행하지 않았습니다. 전체 통합 시험은 Linux amd64에서 진행했고 나머지 플랫폼은 기본 기동과 종료, 접근 제어, 화면과 라이선스 제공 검사를 수행했습니다.",task inspect는 워크트리 위치와 커밋을 비교하며 미커밋 파일의 상태와 제품 코드의 품질은 별도로 확인해야 합니다.
+install[5]: 배포 파일과 체크섬을 확인하고 설치 계정으로 실행합니다.,bash install.sh --version v1.2.0,catdori setup,catdori start,catdori health
+upgrade[6]: 진행 중인 실행을 마친 후 백업합니다. 별도 SSH 워커는 그 호스트에서도 업데이트하세요.,catdori update --restart,catdori version,catdori health,catdori task inspect TASK_ID,작성 완료와 커밋이 확인되고 리뷰만 실패했다면 작업 상세에서 리뷰 재시도를 선택합니다.
+rollback: catdori rollback --restart
+future[2]: 실제 공급자별 문맥 크기와 비용 차이에 맞춘 리뷰 크기 안내,운영자가 직접 검토해야 하는 대형 바이너리와 단일 행의 처리 안내 개선
+features[15]: "프로젝트별 작업·대화, 단계별 병렬 조사, 단일 작성자와 독립 검수, 우선순위·의존성·예약 실행","역할 10개와 작업 유형 10개, 모델 목록 및 사고 수준, 실행 중 모델 변경, 장애 대체와 세션 복원","작업 감시, 재촉·에스컬레이션, 제한적 재시도와 중단·재개·취소, 체크포인트 및 인계","로컬·SSH 워커의 CPU·메모리·디스크·도구 감시, 동적 동시성, 단절 시 원래 실행 결과 대조","Discord·Telegram·Slack의 대화와 스레드, 질문과 승인, 진행 알림 및 결과 파일","Git 워크트리와 커밋, 이슈와 PR, 동일 SHA 테스트와 독립 검수, 선택형 자동 병합, 병합 후 회귀와 되돌리기","작업·세션·모델·프로젝트·워커별 사용량, 일·월 예산과 미확인 비용 표시, 실행별 재시도 비용","실시간 대시보드 15개 메뉴, 모바일 대응과 테마, 검색과 필터, 역할별 제어, CLI JSON 출력","설치·초기 설정과 진단, systemd 사용자 서비스와 선택형 주간 타이머, 백업·복원 검토, 업데이트·롤백·제거","프로젝트별 허용 모델과 자동 선택, Persistent 모드와 도구 승인 정책을 유지합니다.",OMP 19.7.0의 소수 밀리초 재시도 대기 시간을 처리합니다.,대용량 텍스트 변경을 나누고 커밋별로 승인된 부분을 저장합니다. 재시도 시 처음 미승인된 부분부터 시작합니다. 마지막에는 변경 전체를 종합 검토합니다.,작업 화면에서 작성 커밋과 검증 근거를 확인하고 리뷰만 실패했을 때 리뷰를 재시도할 수 있습니다. catdori task inspect로 워크트리와 커밋을 대조할 수 있습니다.,"누락된 입력란으로 이동하고 GitHub 복제 주소를 저장소 이름으로 변환합니다. 워커 슬롯, 허브 한도, 모델, 도구별로 대기 원인을 알려 줍니다.",각 리뷰 세션과 시도에 부분 번호를 표시하며 종료된 세션에서 모델 변경을 차단합니다.
+comparisons[4]{project,sha,change}:
+  Cataly,4ba005846c932248fd179c115f89df3ebe196628,실행 소유자와 알림 경로를 영속화하고 재연결·설정 변경 후 중복과 오발송을 방지한다.
+  Dori Superagent,91de5e8c28518d67e5a1a3b3e0d6b6da1c738bbc,"모델과 분리한 상태 감시 및 자원 제어, 커밋에 연결한 완료 검증을 독립 구현했다."
+  oh-my-pi,b9a42ecc92b3e6c02490e3eba175cb0b4670337e,공식 RPC SDK와 관찰 확장을 분리하고 실행별 스트림과 최종 사용량을 대조한다.
+  omp-superkit,fbc8293c0cd56be6329aac4f8d89b23e6a3dea76,실제 도구와 현재 턴의 활성화 근거를 확인한다. 미설치 환경에서도 기본 OMP를 지원한다.
