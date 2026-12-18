@@ -43,7 +43,7 @@ function ProjectDetail({ item }: { item: Project }) {
         <Meta items={[
           [t("저장소", "Repository"), item.repo], [t("기본 브랜치", "Base branch"), item.base],
           ["Auto PR", term(item.auto_pr ? "enabled" : "disabled")],
-          ["Auto Merge", term(item.auto_merge ? "enabled" : "disabled")],
+          [t("병합 권한 (Auto-merge)", "Merge permission (Auto-merge)"), term(item.auto_merge ? "enabled" : "disabled")],
           [t("필수 검사", "Required checks"), item.required_checks?.join(", ")],
         ]} />
       </Panel>

@@ -14,6 +14,11 @@ PR 생성과 자동 병합은 각각 설정해야 합니다. 워커와 연결이
 원래 작업의 실행 결과를 확인할 때까지 같은 작업을 다른 워커에 보내지 않습니다.
 끝난 작업은 칸반이나 작업 상세에서 보관할 수 있습니다. 보관한 작업은 기본
 목록에서 숨겨지지만 검증 근거, 사용량, 리뷰 기록은 그대로 남습니다.
+저장소 감시(`catdori watch`)는 등록한 GitHub 저장소의 열린 PR과 이슈를 주기적으로
+확인해 개정마다 한 번만 기록하고 읽기 전용 `review`·`analysis` 작업(또는 `act`
+모드의 수정 작업)으로 분류합니다. `observe` 모드는 GitHub에 쓰지 않으며, 병합은
+프로젝트의 **병합 권한 (Auto-merge)** 스위치와 기존 검증 게이트를 모두 통과해야만
+일어납니다.
 
 ## Ubuntu에서 시작하기
 
@@ -83,6 +88,7 @@ catdori usage --json
 | 워커 추가와 재연결 | [SSH 워커](docs/operations/workers.md) |
 | 메인 대화, 작업 스레드, 승인과 결과물 | [Discord·Telegram·Slack](docs/operations/messaging.md) |
 | 작업 보드, 세션, 사용량과 해결 기록 | [대시보드](docs/operations/dashboard.md) |
+| GitHub 검증, 병합 권한과 저장소 감시 | [Git과 GitHub 운영](docs/operations/git.md) |
 | 서비스 등록과 자동 시작 | [systemd](docs/operations/systemd.md) |
 | 데이터 및 실행 파일 복구 | [백업·복원](docs/operations/backup.md) · [업데이트·롤백](docs/operations/update.md) |
 | 개발과 검증 | [빌드](docs/development/README.md) · [API](docs/api/README.md) · [테스트](docs/testing/README.md) |

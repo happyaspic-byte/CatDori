@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/happyaspic-byte/CatDori/internal/githubwatch"
 	"github.com/happyaspic-byte/CatDori/internal/messaging"
 	"github.com/happyaspic-byte/CatDori/internal/omp"
 	"github.com/happyaspic-byte/CatDori/internal/redact"
@@ -108,8 +109,11 @@ func (h *Hub) duty(ctx context.Context) error {
 	var reviews []string
 	var acks []attempt
 	var notices []messaging.BoundNotice
+	var watches []githubwatch.Watch
+	var comments []githubwatch.Item
 	err := h.run(ctx, func(q *transaction) error {
 		q.scheduled()
+		watches, comments = q.watchTick()
 		nodes := all[node](q, "worker")
 		for _, w := range nodes {
 			if q.now.Sub(parse(w.UpdatedAt)) >= 15*time.Second {
@@ -162,6 +166,12 @@ func (h *Hub) duty(ctx context.Context) error {
 			}
 			return h.run(c, func(q *transaction) error { q.remove("ack", r.ID); return nil })
 		})
+	}
+	for _, item := range watches {
+		h.launch(ctx, "watch/"+item.ID, 2*time.Minute, func(c context.Context) error { return h.pollWatch(c, item.ID) })
+	}
+	for _, item := range comments {
+		h.launch(ctx, "watch-comment/"+item.ID, time.Minute, func(c context.Context) error { return h.postWatchComment(c, item.ID) })
 	}
 	if len(notices) > 0 {
 		h.launch(ctx, "notices", 20*time.Second, func(c context.Context) error {
