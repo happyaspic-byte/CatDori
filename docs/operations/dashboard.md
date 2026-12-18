@@ -9,7 +9,7 @@
 3. **워커**에서 온라인 상태와 OMP 버전을 확인합니다. **모델**의 목록은 워커가 보고한 OMP 모델에 따라 달라집니다. 연결에 문제가 있으면 워커 상세에서 **상태 확인**을 누르고 오류를 확인합니다. [SSH 워커 등록법](workers.md)을 참고하세요.
 4. **프로젝트 추가**에서 기존 디렉터리를 지정합니다. 절대 경로는 로컬 전용입니다. 원격 워커에서도 실행하려면 **원격 워커 경로**에서 해당 워커의 상대 경로를 명시하세요. 상대 경로로 등록하면 SSH 전용입니다. **Git worktree로 작업 격리**는 커밋이 있는 Git 프로젝트에서 사용합니다. 쓰기 작업은 독립 브랜치에서 자동 커밋됩니다. 격리를 끄면 프로젝트 파일을 직접 변경할 수 있습니다. 테스트는 실행 파일과 인수를 각각 입력하세요. `go test ./...`는 `go`, `test`, `./...` 세 항목입니다. 권한과 CI를 확인할 때까지 자동 병합을 꺼 두세요.
 5. **작업 생성**에서 직접 검토한 지시를 입력하고 **대기열에 추가**를 누릅니다. 우선순위는 0~100이며 큰 수가 우선입니다. 선행 작업은 같은 프로젝트에서 선택합니다. 모델, 추론 수준, 워크플로를 비워 두면 자동 정책을 사용합니다. 워크트리 쓰기 작업에는 별도 검토 단계가 추가될 수 있습니다.
-6. **작업**이나 **칸반**에서 작업을 엽니다. 상태에 따라 일시 정지, 재개, 취소, 재시도가 제공됩니다. 대기열, 보류, 일시 정지 상태에서 우선순위를 바꿀 수 있습니다. 실행을 시작한 뒤에는 기존 지시와 의존성을 유지합니다. 원격 작업의 중단 결과가 아직 확인되지 않았다면 재개가 보류될 수 있습니다.
+6. **작업**이나 **칸반**에서 작업을 엽니다. 상태에 따라 일시 정지, 재개, 취소, 재시도가 제공됩니다. 대기열, 보류, 일시 정지 상태에서 우선순위를 바꿀 수 있습니다. 실행을 시작한 뒤에는 기존 지시와 의존성을 유지합니다. 원격 작업의 중단 결과가 아직 확인되지 않았다면 재개가 보류될 수 있습니다. 완료·실패·취소된 작업은 삭제하지 않고 **보관**할 수 있습니다. 보관된 작업은 기본 **작업** 목록과 **칸반**에서 숨겨지며, 도구 모음의 **보관함** 필터에서 **보관된 작업만** 또는 **모든 작업**을 선택해 다시 볼 수 있습니다. 칸반 **종료** 칸에서는 작업을 선택하거나 **전체 선택**한 뒤 **보관**으로 여러 개를 한 번에 정리할 수 있고, 작업 상세에서는 **보관**과 **보관 해제**를 할 수 있습니다. 보관은 실행 상태를 바꾸지 않으므로 대기 중·실행 중인 작업은 보관할 수 없고, 보관된 작업은 보관을 해제하기 전까지 재시도, 재개, 취소, 되돌리기, 세션 추가 지시를 받지 않습니다. 보관된 작업도 상세 화면에서 실행 이력, 검증 근거, 사용량과 리뷰 기록을 그대로 확인할 수 있습니다. 삭제 기능은 없습니다.
 
 ### 입력과 대기 사유 확인
 
@@ -63,7 +63,7 @@ PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이
 - **일정**은 UTC 기준 5필드 cron입니다. 다음 실행 시각은 브라우저 현지 시각으로 표시됩니다. 새 일정은 기본적으로 비활성입니다. **로그**는 최근 이벤트 중 최대 500건을 표시합니다. 흐름 정지는 화면만 멈춥니다. 내보낸 JSON에도 민감한 작업 내용이 포함될 수 있습니다.
 - **사용량 및 비용**은 UTC 일간·월간 구간 및 7일·전체 구간을 제공합니다. 비용 미확인 건은 별도로 세고 알려진 비용만 합산합니다. 보고된 총 토큰 수가 없으면 입력, 출력, 캐시 읽기와 쓰기를 합산합니다. 출력에 포함될 수 있는 추론 토큰은 별도로 더하지 않습니다. 토큰 미확인 경고가 있으면 추정값 또는 누락된 사용량이 있을 수 있습니다. **실행 시도**로 집계하면 단계별 첫 시도와 재시도 비용을 구분할 수 있습니다. **재시도만** 필터는 시도 번호가 없는 이전 기록을 제외합니다. 예산은 전체 허브에 적용되며 0은 제한 없음입니다. 워커 차트는 워커 전체의 측정값입니다.
 - 관리자에게는 **설정**에 허브 사용자 이름과 권한이 표시됩니다. 복원 후에는 각 계정이 여전히 필요한지 확인하세요. 계정을 관리할 때는 허브를 중지한 상태에서 `catdori user add NAME --role viewer` 또는 `catdori user revoke NAME`을 실행하세요. 기본 관리자 계정은 삭제할 수 없습니다.
-- **설정**에서 테마, 언어, 역할별 모델, 대체 순서, 예산과 승인 정책을 관리합니다. 조회자는 읽기만 가능하고 운영자는 작업, 세션 및 일정을 관리합니다. 프로젝트, 워커, 승인 결정, 이슈 게시, 병합 되돌리기 및 허브 설정은 관리자 권한이 필요합니다.
+- **설정**에서 테마, 언어, 역할별 모델, 대체 순서, 예산과 승인 정책을 관리합니다. 조회자는 읽기만 가능하고 운영자는 작업(보관·보관 해제 포함), 세션 및 일정을 관리합니다. 프로젝트, 워커, 승인 결정, 이슈 게시, 병합 되돌리기 및 허브 설정은 관리자 권한이 필요합니다.
 
 ### 연결 복구
 
@@ -80,7 +80,7 @@ PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이
 3. Open **Workers** and check the online state and OMP version. **Models** lists the models reported by OMP on those workers. Open the worker and select **Probe** to refresh diagnostics. See [SSH enrollment](workers.md).
 4. **Add project** registers an existing directory. An absolute path targets the local hub. To run the same project remotely, explicitly map a relative directory under **Remote worker paths** for each worker. A relative project path is SSH-only. Enable Git worktree isolation for a repository with committed history. Writer tasks commit changes on separate branches. Disabling isolation permits direct changes to the project directory. Enter a trusted test executable and each argument separately. For `go test ./...` enter `go`, `test` and `./...`. Keep auto-merge disabled until you verify permissions and CI requirements.
 5. Select **New task**, enter trusted instructions and **Enqueue task**. Higher numbers have priority on the 0–100 scale. Dependencies must belong to the same project. Leave model, thinking and workflow unset to use automatic routing. A worktree write can add an independent review step.
-6. Open the task in **Tasks** or **Kanban**. Pause, resume, cancel and retry depend on the current state. Queued, blocked and paused tasks support priority changes. Started tasks keep their instructions and dependencies. A pending worker receipt can delay resumption.
+6. Open the task in **Tasks** or **Kanban**. Pause, resume, cancel and retry depend on the current state. Queued, blocked and paused tasks support priority changes. Started tasks keep their instructions and dependencies. A pending worker receipt can delay resumption. Completed, failed and canceled tasks can be **archived** instead of deleted. Archived tasks are hidden from the default **Tasks** list and **Kanban**. Use the **Archive** filter in the toolbar to show **Archived only** or **All tasks**. In the Kanban **Finished** column, select tasks or **Select all** and use **Archive** to clear several at once; a task's detail page offers **Archive** and **Unarchive**. Archiving never changes the execution state, so queued or running tasks cannot be archived, and archived tasks reject retry, resume, cancel, revert and session follow-ups until unarchived. Archived tasks keep their execution history, commit evidence, usage and review records available from the detail page. There is no hard delete.
 
 ### Missing fields and blocked tasks
 
@@ -139,7 +139,7 @@ Editing other fields preserves existing instructions and project test commands c
 - **Schedules** uses five-field UTC cron expressions. The next run appears in browser local time. New schedules start disabled by default. **Logs** covers up to 500 recent events. Pausing the stream only freezes the display. Exported JSON may include sensitive task content.
 - **Usage & Costs** offers UTC daily, monthly, seven-day and all-time windows. Unknown-price entries are counted separately. If no positive total is reported, the dashboard sums input, output, cache reads and cache writes. Reasoning may be included in output and is never added twice. Incomplete token records can include estimates or missing usage. Group by **Attempt** to separate the first attempt from later retries per step. **Retries only** excludes older entries without an attempt number. Budgets are hub-wide and zero means unlimited. Worker metrics show machine-wide usage.
 - Admins can review user names and access levels in **Settings**. Verify each account after a restore. While the hub is stopped, run `catdori user add NAME --role viewer` to grant access or `catdori user revoke NAME` to remove it. The bootstrap admin cannot be revoked.
-- Use **Settings** for theme, language, role models, failover order, budgets and approval policy. Viewers have read-only access. Operators can manage tasks, sessions and schedules. Admin access is required to manage projects and workers, answer approvals, post issues, prepare reverts or change hub settings.
+- Use **Settings** for theme, language, role models, failover order, budgets and approval policy. Viewers have read-only access. Operators can manage tasks (including archive and unarchive), sessions and schedules. Admin access is required to manage projects and workers, answer approvals, post issues, prepare reverts or change hub settings.
 
 ### Reconnection
 

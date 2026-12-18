@@ -12,7 +12,9 @@ A task can start with parallel research, hand the findings to one writer in
 an isolated Git worktree, run a trusted test command, then ask an independent
 reviewer to inspect the exact commit. Publishing a PR and automatic merging
 are separate opt-ins. A disconnected worker retains its assignment until the
-hub can reconcile its receipt.
+hub can reconcile its receipt. Finished tasks can be archived from the Kanban
+board or a task page; archiving hides them from default lists while keeping
+their evidence, usage and review history available.
 
 ## Install on Ubuntu
 

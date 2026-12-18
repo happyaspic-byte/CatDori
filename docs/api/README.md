@@ -62,7 +62,7 @@ empty. Use the string ID to join resources.
 | `projects`, `projects/{id}` | Project configuration including local root, remote overrides, Git and test policy |
 | `projects/{id}/issues`, `projects/{id}/lessons` | GitHub issues or local incident history with recurrence and resolution |
 | `workers`, `workers/{id}`, `workers/{id}/samples` | Capacity, last probe, scoped projects and recent telemetry. Memory and disk are MiB |
-| `tasks`, `tasks/{id}` | Latest tasks first, or one task with assigned worker, progress, result, commit and status reason |
+| `tasks`, `tasks/{id}` | Latest active tasks first, or one task with assigned worker, progress, result, commit, status reason and `archived_at` when archived. Add `?archived=all` to include archived tasks or `?archived=only` for archived tasks alone; an unknown value returns 400 |
 | `tasks/{id}/attempts` | Active and terminal attempts in start order, with heartbeat, stage, delivery misses, observed SHA and optional test receipt |
 | `tasks/{id}/evidence` | Accepted build, independent review, publication, merge, regression and revert evidence |
 | `agents`, `sessions`, `sessions/{id}` | Planned and assigned roles, workflow proof, model and thinking, active context and usage totals |
@@ -75,6 +75,12 @@ empty. Use the string ID to join resources.
 The snapshot's `active_attempts` counts current hub reservations across all
 workers. Compare it to `settings.max_agents`. A worker's `active` also takes
 its latest probe into account and may differ from the hub count.
+
+The snapshot always includes archived tasks with `archived_at` set so the
+dashboard can toggle its archive view and open archived task details. The
+`tasks` list hides archived tasks by default, and the `status` task counts
+exclude them. Archiving is recorded as `task.archive` and restoring as
+`task.unarchive` in `logs`; `archived_at` is omitted while a task is active.
 
 A worker's `succeeded` state reports its execution result. The hub still
 checks activation, tests and review before accepting a task. Inspect
@@ -129,7 +135,7 @@ idempotency guarantee. Read the resulting state before retrying.
 | `PATCH workers/{id}`, `POST workers/{id}/probe` | Update slots, weight, projects or `status` (`draining` or `unknown`), or request a fresh asynchronous probe |
 | `DELETE workers/{id}` | Remove an idle remote worker registration. Retains the remote files |
 | `POST tasks`, `PATCH tasks/{id}` | Task input shown above plus optional `workflow`, `agent_count`, `model`, `thinking`, `estimate_usd`. Priority 0–100, retries 0–5, prompt 1–64000 bytes. Same-project dependencies must be acyclic |
-| `POST tasks/{id}/{action}` | Empty object for `pause`, `resume`, `cancel`, `retry` or admin `rollback`. Wait for earlier receipts. A rollback creates and tests a local revert |
+| `POST tasks/{id}/{action}` | Empty object for `pause`, `resume`, `cancel`, `retry`, `archive`, `unarchive` or admin `rollback`. Wait for earlier receipts. `archive` accepts only completed, failed or canceled tasks; archived tasks reject other actions until `unarchive`. A rollback creates and tests a local revert |
 | `PATCH sessions/{id}` | `model` and/or `thinking`. The worker confirms actual state asynchronously |
 | `POST sessions/{id}/message` | `text` steers a running author or continues a completed single read-only conversation. Independent reviewers cannot be steered |
 | `POST sessions/{id}/state`, `POST sessions/{id}/compact` | Request live OMP state or context compaction while running |
@@ -170,6 +176,11 @@ the map and a supplied `paths` replaces remote overrides. Each role accepts
 `model`, `thinking` and up to eight `failover` selectors. Omit masked prompt
 values when editing other fields. See [routing](../operations/routing.md) and
 [Git policy](../operations/git.md) for effects and constraints.
+
+Archive and unarchive are task mutations: operators and administrators can
+call them, while viewers receive 403. Archived tasks keep their `tasks/{id}`,
+`attempts`, `evidence`, usage and pull records readable. They do not change
+the execution state and are never hard deleted.
 
 ## Observe and recover
 
