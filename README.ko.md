@@ -68,6 +68,10 @@ catdori usage --json
 테스트와 리뷰가 같은 커밋을 확인했는지는 `catdori task evidence 작업ID`에서
 확인할 수 있습니다. 자동 병합 정책을 켜기 전에 [Git 운영 절차](docs/operations/git.md)를 확인하세요.
 
+`catdori task inspect 작업ID`로 로컬 작업 폴더와 커밋, 테스트, 리뷰 상태를
+확인하세요. 큰 텍스트 변경은 부분별 검토 후 종합 리뷰를 진행합니다.
+이전 버전의 96 KiB 제한에 걸렸다면 [기존 리뷰를 이어서 실행](docs/releases/v1.2.0.md)할 수 있습니다.
+
 ## 운영 문서
 
 | 작업 | 문서 |

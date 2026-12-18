@@ -11,6 +11,21 @@
 5. **작업 생성**에서 직접 검토한 지시를 입력하고 **대기열에 추가**를 누릅니다. 우선순위는 0~100이며 큰 수가 우선입니다. 선행 작업은 같은 프로젝트에서 선택합니다. 모델, 추론 수준, 워크플로를 비워 두면 자동 정책을 사용합니다. 워크트리 쓰기 작업에는 별도 검토 단계가 추가될 수 있습니다.
 6. **작업**이나 **칸반**에서 작업을 엽니다. 상태에 따라 일시 정지, 재개, 취소, 재시도가 제공됩니다. 대기열, 보류, 일시 정지 상태에서 우선순위를 바꿀 수 있습니다. 실행을 시작한 뒤에는 기존 지시와 의존성을 유지합니다. 원격 작업의 중단 결과가 아직 확인되지 않았다면 재개가 보류될 수 있습니다.
 
+### 입력과 대기 사유 확인
+
+프로젝트와 작업 창에서 저장할 수 없을 때 **입력 확인**에 표시된 항목을 누르면
+해당 입력란으로 이동합니다. GitHub 저장소에는 `owner/repo` 또는 인증 정보가
+없는 GitHub HTTPS·SSH 복제 주소를 입력하세요. 주소는 `owner/repo`로 변환됩니다.
+PR 자동 생성을 켜면 짧은 기본 브랜치 이름과 테스트 명령이 필요합니다. 자동 병합에는
+필수 CI 검사 이름도 입력하세요. 두 기능 모두 선택 사항입니다.
+
+**작업** 상세에서 보류 사유와 관련 화면 링크를 확인할 수 있습니다.
+워커 슬롯이 모두 사용 중이면 빈 슬롯이 생길 때 자동으로 실행됩니다.
+이미 작성이 끝났고 독립 리뷰만 실패했다면 **리뷰 재시도**가 표시됩니다.
+작업 커밋과 조회 명령을 Git 패널에서 복사할 수 있습니다.
+**부분 리뷰**와 **종합 리뷰**는 실행 이력에서 따로 확인합니다.
+[이전 버전의 리뷰 복구](../releases/v1.2.0.md) 절차를 참고하세요.
+
 ### 프로젝트별 모델 선택
 
 **프로젝트 → 프로젝트 열기 → 수정**에서 **선택한 모델만 사용**을 켭니다. 공급자, 이름 또는 ID로 검색해 모델을 하나 이상 체크한 뒤 **변경 저장**을 누릅니다. 새 프로젝트도 같은 방법으로 설정합니다. 기존 프로젝트의 실행 정책은 미완료 작업이 없고 해당 프로젝트의 일정이 꺼져 있을 때 변경할 수 있습니다. 정책을 변경했다면 새 작업을 만드세요.
@@ -62,6 +77,21 @@
 4. **Add project** registers an existing directory. An absolute path targets the local hub. To run the same project remotely, explicitly map a relative directory under **Remote worker paths** for each worker. A relative project path is SSH-only. Enable Git worktree isolation for a repository with committed history. Writer tasks commit changes on separate branches. Disabling isolation permits direct changes to the project directory. Enter a trusted test executable and each argument separately. For `go test ./...` enter `go`, `test` and `./...`. Keep auto-merge disabled until you verify permissions and CI requirements.
 5. Select **New task**, enter trusted instructions and **Enqueue task**. Higher numbers have priority on the 0–100 scale. Dependencies must belong to the same project. Leave model, thinking and workflow unset to use automatic routing. A worktree write can add an independent review step.
 6. Open the task in **Tasks** or **Kanban**. Pause, resume, cancel and retry depend on the current state. Queued, blocked and paused tasks support priority changes. Started tasks keep their instructions and dependencies. A pending worker receipt can delay resumption.
+
+### Missing fields and blocked tasks
+
+Click a requirement under **Check fields** in a project or task dialog
+to focus the field. The repository input accepts `owner/repo` or a GitHub
+HTTPS or SSH clone URL without credentials. It stores `owner/repo`.
+Automatic PR creation requires a short base branch name and test command.
+Automatic merge also requires CI check names. Both features are optional.
+
+Open a blocked task for a reason and a link to the relevant page. Tasks
+waiting for a worker slot start when one becomes available. **Retry review**
+appears if only the independent review failed after a completed author step.
+Copy the commit or inspection command from the Git panel. Execution history
+distinguishes part approvals and the final review. See
+[review recovery after an upgrade](../releases/v1.2.0.md).
 
 ### Project model selection
 
